@@ -1,51 +1,59 @@
-use anyhow::{Context, Result, bail, ensure};
-use std::collections::HashMap;
+mod file;
+
+use anyhow::{Context, Result, ensure};
+use std::{collections::HashMap, path::Path};
 
 pub type Options = HashMap<String, String>;
 
 #[derive(Default)]
 pub struct Ini {
     pub sections: Vec<(String, Options)>,
+    builtins: Options,
 }
 
 impl Ini {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let source = if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
-            let (pairs, remainder) = data.as_chunks::<2>();
-            ensure!(remainder.is_empty(), "truncated UTF-16 input");
-            let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-            String::from_utf16(&units)?
-        } else {
-            std::str::from_utf8(bytes)?
-                .trim_start_matches('\u{feff}')
-                .to_owned()
+    pub fn load(path: &Path) -> Result<Self> {
+        let dir = path.parent().context("missing skin directory")?;
+        let root = dir
+            .ancestors()
+            .find(|p| p.join("@Resources").is_dir())
+            .unwrap_or(dir);
+        let skins = root.parent().unwrap_or(root);
+        let folder = |path: &Path| format!("{}{}", path.display(), std::path::MAIN_SEPARATOR);
+        let mut ini = Self {
+            builtins: Options::from([
+                ("@".into(), folder(&root.join("@Resources"))),
+                ("currentpath".into(), folder(dir)),
+                (
+                    "currentfile".into(),
+                    path.file_name()
+                        .context("missing skin file")?
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                (
+                    "currentconfig".into(),
+                    dir.strip_prefix(skins)?.to_string_lossy().into_owned(),
+                ),
+                ("rootconfigpath".into(), folder(root)),
+                (
+                    "rootconfig".into(),
+                    root.strip_prefix(skins)?.to_string_lossy().into_owned(),
+                ),
+                ("skinspath".into(), folder(skins)),
+                ("crlf".into(), "\r\n".into()),
+            ]),
+            ..Self::default()
         };
+        ini.read_file(path, &mut Vec::new())?;
+        Ok(ini)
+    }
+
+    #[cfg(test)]
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut ini = Self::default();
-        let mut current = None;
-        for (index, line) in source.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with(';') {
-                continue;
-            }
-            if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                let name = name.trim().to_ascii_lowercase();
-                if !ini.sections.iter().any(|(n, _)| *n == name) {
-                    ini.sections.push((name.clone(), Options::new()));
-                }
-                current = ini
-                    .sections
-                    .iter_mut()
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, s)| s);
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                bail!("invalid INI line {}", index + 1)
-            };
-            let section = current
-                .as_deref_mut()
-                .context("option before first section")?;
-            section.insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+        for section in file::parse(bytes)? {
+            ini.sections.push((section.name, section.values));
         }
         Ok(ini)
     }
@@ -58,32 +66,79 @@ impl Ini {
             .with_context(|| format!("missing section [{name}]"))
     }
 
-    pub fn resolve(&self, options: &Options) -> Result<Options> {
+    fn section_mut(&mut self, name: &str) -> &mut Options {
+        let index = self
+            .sections
+            .iter()
+            .position(|(n, _)| n.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| {
+                self.sections
+                    .push((name.to_ascii_lowercase(), Options::new()));
+                self.sections.len() - 1
+            });
+        &mut self.sections[index].1
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<Options> {
+        let options = self.section(name)?;
         let mut merged = Options::new();
-        if let Some(names) = options.get("meterstyle") {
-            for name in names.split('|') {
-                merged.extend(self.section(name.trim())?.clone());
+        if let Some(styles) = options.get("meterstyle") {
+            for style in self
+                .expand(styles, name)?
+                .split('|')
+                .filter(|s| !s.trim().is_empty())
+            {
+                merged.extend(self.section(style.trim())?.clone());
             }
         }
         merged.extend(options.clone());
         for value in merged.values_mut() {
-            let mut rest = value.as_str();
-            let mut output = String::new();
-            while let Some((before, tail)) = rest.split_once('#') {
-                let Some((name, after)) = tail.split_once('#') else {
-                    break;
-                };
-                output.push_str(before);
-                let variable = self
-                    .section("variables")?
-                    .get(&name.to_ascii_lowercase())
-                    .with_context(|| format!("unknown variable #{name}#"))?;
-                output.push_str(variable);
-                rest = after;
+            if value.contains('#') {
+                *value = self.expand(value, name)?;
             }
-            output.push_str(rest);
-            *value = output;
         }
         Ok(merged)
+    }
+
+    fn expand(&self, input: &str, section: &str) -> Result<String> {
+        let mut output = String::new();
+        let variables = self.section("variables").ok();
+        let mut stack = vec![input];
+        let mut substitutions = 0;
+        while let Some(part) = stack.pop() {
+            ensure!(
+                stack.len() < 32 && substitutions < 4096 && output.len() <= 1_048_576,
+                "variable expansion limit in [{section}]"
+            );
+            let Some((before, tail)) = part.split_once('#') else {
+                output.push_str(part);
+                continue;
+            };
+            let Some((name, after)) = tail.split_once('#') else {
+                output.push_str(part);
+                continue;
+            };
+            output.push_str(before);
+            stack.push(after);
+            substitutions += 1;
+            let key = name.to_ascii_lowercase();
+            if let Some(literal) = name.strip_prefix('*').and_then(|s| s.strip_suffix('*')) {
+                output.push('#');
+                output.push_str(literal);
+                output.push('#');
+            } else if key == "currentsection" {
+                output.push_str(section);
+            } else if let Some(value) = self.builtins.get(&key) {
+                output.push_str(value);
+            } else if let Some(value) = variables.and_then(|v| v.get(&key)) {
+                stack.push(value);
+            } else {
+                output.push('#');
+                output.push_str(name);
+                stack.pop();
+                stack.push(&tail[name.len()..]);
+            }
+        }
+        Ok(output)
     }
 }

@@ -29,7 +29,8 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 ## 現在の対応範囲
 
-- UTF-8 と BOM 付き UTF-16LE の INI、Variables の単純置換、MeterStyle
+- UTF-8 と BOM 付き UTF-16LE の INI、`@Include`、変数の入れ子・エスケープ、MeterStyle
+- `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
 - Update、ローカル時刻の Time と chrono で解釈できる Format、複数の Measure を参照する %1・%2 など
 - W と H を指定した String、SolidColor の Image、相対座標 r / R
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
