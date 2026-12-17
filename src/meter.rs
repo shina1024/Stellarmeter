@@ -2,7 +2,9 @@ mod picture;
 pub use picture::{Fit, Picture};
 mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
+mod fill;
+pub use fill::{Fill, color, edges};
 mod label;
 pub use label::{Align, Label, Vertical};
 
@@ -12,7 +14,8 @@ pub struct Meter {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    pub color: u32,
+    pub fill: Fill,
+    pub padding: [f32; 4],
     pub kind: Kind,
 }
 
@@ -25,37 +28,6 @@ pub enum Kind {
     },
     Solid,
     Image(Picture),
-}
-
-pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
-    let Some(value) = opts.get(key) else {
-        return Ok(default);
-    };
-    if value.is_ascii() && !value.contains(',') && matches!(value.len(), 6 | 8) {
-        let raw = u32::from_str_radix(value, 16)?;
-        return Ok(if value.len() == 6 {
-            raw << 8 | 255
-        } else {
-            raw
-        });
-    }
-    let mut parts = [0, 0, 0, 255];
-    let mut count = 0;
-    let mut level = 0;
-    for part in value.split(|c| {
-        match c {
-            '(' => level += 1,
-            ')' => level -= 1,
-            _ => {}
-        };
-        c == ',' && level == 0
-    }) {
-        *parts.get_mut(count).context("too many color channels")? =
-            number(part)?.clamp(0., 255.) as u8;
-        count += 1;
-    }
-    ensure!(count >= 3, "expected RGB or RGBA for {key}");
-    Ok(u32::from_be_bytes(parts))
 }
 
 fn coordinate(value: &str, previous: f32, extent: f32) -> Result<f32> {
@@ -115,6 +87,9 @@ impl Meter {
             w.is_finite() && h.is_finite() && w > 0. && h > 0.,
             "requires positive W and H"
         );
+        let padding = edges(opts, "padding")?.map(|n| n as f32);
+        w += padding[0] + padding[2];
+        h += padding[1] + padding[3];
         let mut meter = Self {
             anchor: (0., 0.),
             x: 0.,
@@ -122,10 +97,16 @@ impl Meter {
             w,
             h,
             kind,
-            color: color(opts, "solidcolor", 0)?,
+            padding,
+            fill: Fill::parse(opts, 0)?,
         };
         meter.place(opts, prev.map(|m| (m, false)))?;
         Ok(meter)
+    }
+
+    pub fn content_size(&self) -> (f32, f32) {
+        let [left, top, right, bottom] = self.padding;
+        (self.w - left - right, self.h - top - bottom)
     }
 
     pub fn place(&mut self, opts: &Options, prev: Option<(&Self, bool)>) -> Result<()> {
