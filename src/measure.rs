@@ -22,6 +22,7 @@ use storage::Storage;
 
 enum Source {
     Cpu,
+    Input(String),
     Ram,
     Swap,
     Network(Network),
@@ -75,6 +76,17 @@ impl Measure {
                 );
                 Source::Cpu
             }
+            "inputtext" => Source::Input(String::new()),
+            "plugin"
+                if opts.get("plugin").is_some_and(|v| {
+                    v.rsplit(['\\', '/']).next().is_some_and(|n| {
+                        n.eq_ignore_ascii_case("inputtext")
+                            || n.eq_ignore_ascii_case("inputtext.dll")
+                    })
+                }) =>
+            {
+                Source::Input(String::new())
+            }
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
@@ -124,6 +136,17 @@ impl Measure {
                 return self.web_reading();
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
+            Source::Input(value) => {
+                text = Some(value.clone());
+                (
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .unwrap_or(0.),
+                    1.,
+                )
+            }
             Source::Cpu => (frame.sample.cpu(frame.cpu)?, 100.),
             Source::Ram | Source::Swap => {
                 let status = frame.sample.memory()?;

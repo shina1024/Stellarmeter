@@ -1,10 +1,12 @@
 mod background;
 mod bang;
 mod desktop;
+mod editor;
 mod fetch;
 mod formula;
 mod ini;
 mod input;
+mod launch;
 mod layer;
 mod measure;
 mod meter;
@@ -27,6 +29,8 @@ struct Widget {
     background: Option<Arc<RenderImage>>,
     timer: Option<Task<()>>,
     allow_web: bool,
+    allow_launch: bool,
+    editor: Option<editor::Editor>,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
 }
 
@@ -48,6 +52,7 @@ impl Widget {
         skin: Skin,
         path: PathBuf,
         allow_web: bool,
+        allow_launch: bool,
         background: Option<Arc<RenderImage>>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -61,6 +66,8 @@ impl Widget {
             locale,
             timer: None,
             allow_web,
+            allow_launch,
+            editor: None,
             jobs: Default::default(),
         };
         if let Err(error) = widget.refresh(cx) {
@@ -97,6 +104,7 @@ impl Widget {
         let image = background::load(&skin)?;
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
+        self.editor = None;
         self.skin = skin;
         self.jobs.clear();
         self.fetch(cx);
@@ -127,6 +135,7 @@ fn skin_path() -> Result<PathBuf> {
 fn main() -> Result<()> {
     let (mut desktop_mode, mut through, mut input) = (false, false, None);
     let mut allow_web = false;
+    let mut allow_launch = false;
     for arg in env::args_os().skip(1) {
         if arg == "--desktop" {
             desktop_mode = true;
@@ -134,8 +143,12 @@ fn main() -> Result<()> {
             through = true;
         } else if arg == "--allow-web" {
             allow_web = true;
+        } else if arg == "--allow-launch" {
+            allow_launch = true;
         } else if arg == "--help" {
-            println!("Stellarmeter [--desktop] [--click-through] [--allow-web] [skin.ini]");
+            println!(
+                "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [skin.ini]"
+            );
             return Ok(());
         } else if input.is_none() && !arg.to_string_lossy().starts_with("--") {
             input = Some(PathBuf::from(arg));
@@ -179,7 +192,13 @@ fn main() -> Result<()> {
                         cx.quit();
                     }
                 }
-                Widget::new(skin, path, allow_web, background, cx)
+                cx.observe_window_activation(window, |this: &mut Widget, window, cx| {
+                    if !window.is_window_active() {
+                        this.dismiss_editor(window, cx);
+                    }
+                })
+                .detach();
+                Widget::new(skin, path, allow_web, allow_launch, background, cx)
             })
         }) {
             eprintln!("Failed to open widget: {error:#}");

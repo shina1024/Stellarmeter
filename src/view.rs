@@ -5,7 +5,7 @@ use crate::{
 use gpui::{Context, prelude::*, *};
 
 impl Render for Widget {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut root = div().size_full().relative().overflow_hidden();
         let interactive = input::interactive(&self.skin.config);
         if !interactive {
@@ -98,6 +98,9 @@ impl Render for Widget {
             } else {
                 root.child(layer)
             };
+        }
+        if let Some(editor) = &mut self.editor {
+            root = root.child(editor.draw(window, cx));
         }
         if interactive {
             input::bind(root, None, cx).into_any_element()

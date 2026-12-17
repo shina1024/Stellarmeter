@@ -119,7 +119,8 @@ fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<Options> {
         if key == "url" && value.starts_with('[') && !value.starts_with("[&") {
             continue;
         }
-        if !key.ends_with("action")
+        if !key.starts_with("command")
+            && !key.ends_with("action")
             && !key.starts_with("iftrueaction")
             && !key.starts_with("iffalseaction")
             && value.contains('[')
