@@ -1,0 +1,178 @@
+use super::*;
+use crate::ini::Ini;
+
+fn fixture(source: &str) -> Result<Skin> {
+    let ini = Ini::parse(source.as_bytes())?;
+    Skin::from_ini(ini, Path::new("."))
+}
+
+#[test]
+fn conditional_effects_precede_later_measures_and_meters() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+Update=-1
+[Variables]
+State=0
+[First]
+Measure=Calc
+Formula=First + 1
+IfCondition=First > 1
+IfTrueAction=[!SetVariable State 7]
+IfFalseAction=[!SetVariable State 4]
+[Second]
+Measure=Calc
+Formula=#State# * 10
+DynamicVariables=1
+[Result]
+Meter=String
+W=60
+H=20
+MeasureName=Second
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "40");
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "70");
+    skin.execute("!SetVariable State 2", "first", morning())?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "20");
+    skin.execute(
+        "[!SetOption First IfConditionMode 1][!Update]",
+        "first",
+        morning(),
+    )?;
+    assert_eq!(layer(&skin, "result").text, "70");
+    Ok(())
+}
+
+#[test]
+fn on_change_ignores_first_read_and_numbered_conditions_keep_separate_state() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+[Probe]
+Measure=Calc
+Formula=Probe+1
+IfCondition=Probe=1
+IfTrueAction=[!SetVariable A [Probe]]
+IfCondition2=Probe>=2
+IfTrueAction2=[!SetVariable B [Probe]]
+IfAboveValue=2
+IfAboveAction=[!SetVariable Above [Probe]]
+IfEqualValue=2
+IfEqualAction=[!SetVariable Equal [Probe]]
+IfBelowValue=3
+IfBelowAction=[!SetVariable Below [Probe]]
+OnChangeAction=[!SetVariable Changed [Probe]]
+[Text]
+Meter=String
+Text=Value
+W=60
+H=20
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert!(!skin.ini.section("variables")?.contains_key("changed"));
+    for _ in 0..3 {
+        skin.tick(morning())?;
+    }
+    let opts = skin.ini.section("variables")?;
+    for (name, expected) in [
+        ("a", "1"),
+        ("b", "2"),
+        ("above", "3"),
+        ("equal", "2"),
+        ("below", "1"),
+        ("changed", "4"),
+    ] {
+        assert_eq!(opts[name], expected, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn matching_text_and_skin_callbacks_respect_order_and_refresh_once() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+OnRefreshAction=[!SetVariable Last Refresh]
+OnUpdateAction=[!SetVariable Last Update]
+[Clock]
+Measure=Time
+Format=%H:%M
+IfMatch=^06:
+IfMatchAction=[!SetVariable Morning Yes]
+IfNotMatchAction=[!SetVariable Morning No]
+OnUpdateAction=[!SetVariable Stage measure]
+[Text]
+Meter=String
+MeasureName=Clock
+W=100
+H=20
+OnUpdateAction=[!SetVariable Stage meter]
+"#,
+    )?;
+    skin.tick(morning())?;
+    let vars = skin.ini.section("variables")?;
+    assert_eq!(vars["morning"], "Yes");
+    assert_eq!(vars["last"], "Refresh");
+    assert_eq!(vars["stage"], "meter");
+    let mut later = morning();
+    later.now += chrono::Duration::hours(6);
+    skin.tick(later)?;
+    let vars = skin.ini.section("variables")?;
+    assert_eq!(vars["morning"], "No");
+    assert_eq!(vars["last"], "Update");
+    Ok(())
+}
+
+#[test]
+fn recursive_callback_is_bounded_and_does_not_poison_next_command() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+[V]
+Measure=Calc
+Formula=1
+IfCondition=V=1
+IfConditionMode=1
+IfTrueAction=[!UpdateMeasure V]
+[T]
+Meter=String
+W=100
+H=20
+"#,
+    )?;
+    assert!(skin.tick(morning()).is_err());
+    skin.execute(r#"[!SetOption V IfTrueAction ""][!Update]"#, "v", morning())?;
+    Ok(())
+}
+#[test]
+fn asynchronous_change_and_finish_actions_run_without_advancing_time() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+Update=-1
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/
+OnChangeAction=[!SetOption Result Text "Received [Feed]"]
+FinishAction=[!UpdateMeter Result][!Redraw]
+[Result]
+Meter=String
+Text=Pending
+W=100
+H=20
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "Pending");
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    let received = skin.measures.receive("feed", &job, Some(&["42".into()]))?;
+    skin.after_fetch(received, morning())?;
+    assert_eq!(layer(&skin, "result").text, "Received 42");
+    assert_eq!(skin.measures.counter, 1);
+    Ok(())
+}

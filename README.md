@@ -11,12 +11,15 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/Day.ini
+cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
 
 Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
+
+Counter.ini は定期更新を使わず、+1、-1、Reset で値を変えます。5 に達すると IfCondition で色と見出しを切り替えます。
 
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
@@ -51,6 +54,13 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。
+
+## 条件と更新
+
+- `IfCondition`、`IfTrueAction`、`IfFalseAction` と、文字列を対象にする `IfMatch`、`IfMatchAction`、`IfNotMatchAction` を処理します。2 以降の番号付き条件も使用できます。
+- 既定では真偽が切り替わるときに実行します。`IfConditionMode=1`、`IfMatchMode=1` は毎回実行します。`IfEqualValue`、`IfAboveValue`、`IfBelowValue` と対応する Action も使用できます。
+- Measure の `OnChangeAction` は初回以降の値の変化で実行します。`OnUpdateAction` は Measure、Meter、スキンに指定できます。`OnRefreshAction` は読み込み直後の更新の最後に実行します。
+- WebParser の成功時には `FinishAction` を処理します。1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
 
 ## 操作
 

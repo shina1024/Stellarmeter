@@ -15,6 +15,10 @@ pub struct Clock {
     pub locale: Locale,
 }
 
+pub struct WebUpdate {
+    pub name: String,
+    pub actions: Vec<String>,
+}
 pub struct Measures {
     entries: Vec<(Section, Measure)>,
     pub values: Readings,
@@ -50,41 +54,92 @@ impl Measures {
     pub fn sections(&mut self) -> impl Iterator<Item = &mut Section> {
         self.entries.iter_mut().map(|(section, _)| section)
     }
+}
+pub struct Pass {
+    index: usize,
+    sample: Sample,
+    clock: Clock,
+    target: Option<Target>,
+}
+pub struct Interrupted {
+    pub pass: Pass,
+    pub name: String,
+    pub actions: Vec<String>,
+}
 
-    pub fn update(&mut self, ini: &Ini, clock: Clock, target: Option<&Target>) -> Result<()> {
+impl Measures {
+    pub fn update(
+        &mut self,
+        ini: &Ini,
+        clock: Clock,
+        target: Option<Target>,
+    ) -> Result<Option<Interrupted>> {
         if target.is_none() {
             self.counter += 1;
         }
+        self.resume(
+            ini,
+            Pass {
+                index: 0,
+                sample: Sample::default(),
+                clock,
+                target,
+            },
+        )
+    }
+
+    pub fn resume(&mut self, ini: &Ini, mut pass: Pass) -> Result<Option<Interrupted>> {
         let mut frame = Frame {
-            now: clock.now,
-            locale: clock.locale,
+            now: pass.clock.now,
+            locale: pass.clock.locale,
             counter: self.counter,
-            sample: Sample::default(),
+            sample: pass.sample,
             cpu: &mut self.cpu,
         };
-        for (section, measure) in &mut self.entries {
-            if !section.due(target) {
+        for (section, measure) in self.entries.iter_mut().skip(pass.index) {
+            pass.index += 1;
+            if !section.due(pass.target.as_ref()) {
                 continue;
             }
-            if let Some(new) = section.update(ini, &self.values, Measure::parse)? {
+            if let Some(mut new) = section.update(ini, &self.values, Measure::parse)? {
+                new.events.inherit(&measure.events);
                 *measure = new;
             }
             if section.enabled("paused") {
                 continue;
             }
-            let next = if section.enabled("disabled") {
-                Reading::default()
-            } else {
-                measure
-                    .read(&mut frame, &self.values)
-                    .with_context(|| format!("[{}]", section.name))?
-            };
-            if let Some(value) = self.values.get_mut(&section.name) {
-                *value = next;
+            if section.enabled("disabled") {
+                if let Some(reading) = self.values.get_mut(&section.name) {
+                    *reading = Reading::default();
+                }
+                continue;
+            }
+            let next = measure
+                .read(&mut frame, &self.values)
+                .with_context(|| format!("[{}]", section.name))?;
+            let current = self
+                .values
+                .get_mut(&section.name)
+                .context("missing measure state")?;
+            let changed = current.value != next.value || current.text != next.text;
+            *current = next;
+            let actions = measure
+                .events
+                .evaluate(section, &self.values, changed)
+                .with_context(|| format!("[{}]", section.name))?;
+            if !actions.is_empty() {
+                pass.sample = frame.sample;
+                return Ok(Some(Interrupted {
+                    pass,
+                    name: section.name.clone(),
+                    actions,
+                }));
             }
         }
-        Ok(())
+        Ok(None)
     }
+}
+impl Measures {
     pub fn requests(&mut self, allow_web: bool) -> Vec<(String, Arc<Request>)> {
         self.entries
             .iter_mut()
@@ -103,7 +158,7 @@ impl Measures {
         name: &str,
         job: &Arc<Request>,
         response: Option<&[String]>,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<WebUpdate>> {
         let mut updated = Vec::new();
         if !self
             .entries
@@ -121,8 +176,20 @@ impl Measures {
             }
             if web.accepts(name, job) && web.apply(name, response) {
                 let next = measure.web_reading()?;
+                let prev = &self.values[&section.name];
+                let changed = prev.value != next.value || prev.text != next.text;
                 self.values.insert(section.name.clone(), next);
-                updated.push(section.name.clone());
+                let mut actions = measure.events.received(section, &self.values, changed)?;
+                if name == section.name
+                    && response.is_some()
+                    && let Some(finish) = section.options.get("finishaction")
+                {
+                    actions.push(finish.clone());
+                }
+                updated.push(WebUpdate {
+                    name: section.name.clone(),
+                    actions,
+                });
             }
         }
         Ok(updated)

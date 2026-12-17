@@ -1,3 +1,4 @@
+mod events;
 mod network;
 mod substitute;
 mod time;
@@ -42,7 +43,7 @@ pub struct Reading {
 pub type Readings = HashMap<String, Reading>;
 
 mod collection;
-pub use collection::{Clock, Measures};
+pub use collection::{Clock, Interrupted, Measures, Pass, WebUpdate};
 
 struct Frame<'a> {
     now: DateTime<Local>,
@@ -54,6 +55,7 @@ struct Frame<'a> {
 
 struct Measure {
     source: Source,
+    events: events::Events,
     min: f64,
     max: Option<f64>,
     invert: bool,
@@ -106,6 +108,7 @@ impl Measure {
         };
         Ok(Self {
             source,
+            events: events::Events::parse(opts)?,
             substitutions: Substitutions::parse(opts.get("substitute").map_or("", String::as_str))?,
             min: opts.get("minvalue").map_or(Ok(0.), |v| number(v))? / divisor,
             max: opts

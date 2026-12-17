@@ -42,24 +42,23 @@ impl Widget {
         }
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) -> Result<bool> {
-        let changed = self.skin.tick(self.clock())?;
-        self.fetch(cx);
-        Ok(changed)
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.skin.tick(self.clock()) {
+            Ok(effects) => self.apply_effects(effects, window, cx),
+            Err(error) => eprintln!("Update failed: {error:#}"),
+        }
     }
-
     fn new(
         skin: Skin,
         path: PathBuf,
         allow_web: bool,
         allow_launch: bool,
         background: Option<Arc<RenderImage>>,
-        cx: &mut Context<Self>,
     ) -> Self {
         let locale = sys_locale::get_locale()
             .and_then(|s| Locale::try_from(s.replace('-', "_").as_str()).ok())
             .unwrap_or(Locale::en_US);
-        let mut widget = Self {
+        Self {
             skin,
             path,
             background,
@@ -69,27 +68,15 @@ impl Widget {
             allow_launch,
             editor: None,
             jobs: Default::default(),
-        };
-        if let Err(error) = widget.refresh(cx) {
-            eprintln!("Measure failed: {error:#}");
         }
-        widget.start_timer(cx);
-        widget
     }
 
-    fn start_timer(&mut self, cx: &mut Context<Self>) {
+    fn start_timer(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.timer = self.skin.update.map(|interval| {
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 loop {
                     Timer::after(interval).await;
-                    if this
-                        .update(cx, |widget, cx| match widget.refresh(cx) {
-                            Ok(true) => cx.notify(),
-                            Ok(false) => {}
-                            Err(error) => eprintln!("Measure failed: {error:#}"),
-                        })
-                        .is_err()
-                    {
+                    if this.update_in(cx, Self::refresh).is_err() {
                         break;
                     }
                 }
@@ -100,15 +87,15 @@ impl Widget {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let mut skin = Skin::load(&self.path)?;
         skin.measures.counter = self.skin.measures.counter;
-        skin.tick(self.clock())?;
+        let effects = skin.tick(self.clock())?;
         let image = background::load(&skin)?;
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
         self.editor = None;
         self.skin = skin;
         self.jobs.clear();
-        self.fetch(cx);
-        self.start_timer(cx);
+        self.start_timer(window, cx);
+        self.apply_effects(effects, window, cx);
         cx.notify();
         Ok(())
     }
@@ -198,7 +185,10 @@ fn main() -> Result<()> {
                     }
                 })
                 .detach();
-                Widget::new(skin, path, allow_web, allow_launch, background, cx)
+                let mut widget = Widget::new(skin, path, allow_web, allow_launch, background);
+                widget.start_timer(window, cx);
+                cx.defer_in(window, Widget::refresh);
+                widget
             })
         }) {
             eprintln!("Failed to open widget: {error:#}");

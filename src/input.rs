@@ -59,36 +59,40 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         match self.skin.execute(command, name, self.clock()) {
-            Ok(effects) => {
-                if effects.close {
-                    window.remove_window();
-                    return;
-                }
-                for args in effects.open {
-                    if !self.allow_launch {
-                        eprintln!(
-                            "External action blocked. Enable --allow-launch for trusted skins."
-                        );
-                    } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
-                        eprintln!("Launch: {error:#}");
-                    }
-                }
-                if let Some((input, batch)) = effects.editor
-                    && let Err(error) = self.begin_edit(input, &batch, window, cx)
-                {
-                    eprintln!("InputText: {error:#}");
-                }
-                if effects.refresh
-                    && let Err(error) = self.reload(window, cx)
-                {
-                    eprintln!("Refresh: {error:#}");
-                }
-                self.fetch(cx);
-                if effects.redraw {
-                    cx.notify();
-                }
-            }
+            Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("[{name}] action: {error:#}"),
+        }
+    }
+    pub fn apply_effects(
+        &mut self,
+        effects: crate::runtime::Effects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if effects.close {
+            window.remove_window();
+            return;
+        }
+        for args in effects.open {
+            if !self.allow_launch {
+                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
+                eprintln!("Launch: {error:#}");
+            }
+        }
+        if let Some((input, batch)) = effects.editor
+            && let Err(error) = self.begin_edit(input, &batch, window, cx)
+        {
+            eprintln!("InputText: {error:#}");
+        }
+        if effects.refresh
+            && let Err(error) = self.reload(window, cx)
+        {
+            eprintln!("Refresh: {error:#}");
+        }
+        self.fetch(window, cx);
+        if effects.redraw {
+            cx.notify();
         }
     }
 }

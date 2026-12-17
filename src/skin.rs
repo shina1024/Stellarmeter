@@ -11,6 +11,7 @@ use std::{
 };
 
 pub struct Skin {
+    pub initialized: bool,
     pub update: Option<Duration>,
     pub background: Option<PathBuf>,
     pub width: f32,
@@ -27,6 +28,9 @@ impl Skin {
         let path = std::path::absolute(path)?;
         let ini = Ini::load(&path)?;
         let root = path.parent().context("missing skin directory")?;
+        Self::from_ini(ini, root)
+    }
+    pub(crate) fn from_ini(ini: Ini, root: &Path) -> Result<Self> {
         let config = ini.resolve("rainmeter")?;
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
@@ -75,6 +79,7 @@ impl Skin {
             "invalid or empty skin"
         );
         Ok(Self {
+            initialized: false,
             update,
             background,
             width,

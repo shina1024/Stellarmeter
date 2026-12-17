@@ -120,9 +120,9 @@ fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<Options> {
             continue;
         }
         if !key.starts_with("command")
-            && !key.ends_with("action")
-            && !key.starts_with("iftrueaction")
-            && !key.starts_with("iffalseaction")
+            && !key
+                .trim_end_matches(|c: char| c.is_ascii_digit())
+                .ends_with("action")
             && value.contains('[')
         {
             *value = expand(value, values);
