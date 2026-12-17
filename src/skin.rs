@@ -1,9 +1,11 @@
 use crate::ini::{Ini, Options};
+use crate::metrics::Measure;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{
     DateTime, Local, Locale,
     format::{Item, StrftimeItems},
 };
+use std::collections::HashMap;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -15,6 +17,8 @@ pub struct Skin {
     pub width: f32,
     pub height: f32,
     pub meters: Vec<Meter>,
+    pub measures: HashMap<String, Measure>,
+    pub margins: Option<[u32; 4]>,
 }
 
 pub struct Meter {
@@ -24,6 +28,9 @@ pub struct Meter {
     pub h: f32,
     pub color: u32,
     pub label: Option<Label>,
+    pub binding: Option<String>,
+    pub bar: Option<u32>,
+    pub percent: bool,
 }
 
 pub enum Align {
@@ -45,12 +52,15 @@ pub struct Label {
 }
 
 impl Label {
-    pub fn text(&self, now: DateTime<Local>, locale: Locale) -> String {
+    pub fn text(&self, now: DateTime<Local>, locale: Locale, number: Option<f64>) -> String {
         let text = match &self.format {
             Some(format) => self
                 .template
                 .replace("%1", &now.format_localized(format, locale).to_string()),
-            None => self.template.clone(),
+            None => match number {
+                Some(value) => self.template.replace("%1", &format!("{value:.0}")),
+                None => self.template.clone(),
+            },
         };
         if self.uppercase {
             text.to_uppercase()
@@ -59,10 +69,13 @@ impl Label {
         }
     }
 
-    fn parse(ini: &Ini, opts: &Options) -> Result<Self> {
+    fn parse(ini: &Ini, opts: &Options, numeric: bool) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
-        let format = if let Some(name) = opts.get("measurename") {
+        let format = if numeric {
+            None
+        } else if let Some(name) = opts.get("measurename") {
             let measure = ini.resolve(ini.section(name)?)?;
+
             ensure!(
                 measure
                     .get("measure")
@@ -82,7 +95,7 @@ impl Label {
         ensure!(size.is_finite() && size > 0., "invalid font size");
         Ok(Self {
             template: opts.get("text").cloned().unwrap_or_else(|| {
-                if format.is_some() {
+                if opts.contains_key("measurename") {
                     "%1".into()
                 } else {
                     String::new()
@@ -166,6 +179,21 @@ impl Skin {
             width = w as f32;
             height = h as f32;
         }
+        let margins = if config.get("backgroundmode").is_some_and(|m| m == "3") {
+            let values = config
+                .get("backgroundmargins")
+                .context("missing BackgroundMargins")?
+                .split(',')
+                .map(|v| v.trim().parse::<u32>())
+                .collect::<Result<Vec<_>, _>>()?;
+            Some(
+                <[u32; 4]>::try_from(values)
+                    .map_err(|_| anyhow::anyhow!("expected four background margins"))?,
+            )
+        } else {
+            None
+        };
+        let mut measures = HashMap::new();
         let mut meters = Vec::new();
         let mut prev = (0., 0., 0., 0.);
         for (name, section) in &ini.sections {
@@ -182,15 +210,37 @@ impl Skin {
                 w.is_finite() && h.is_finite() && w > 0. && h > 0.,
                 "[{name}] requires positive W and H"
             );
+            let mut binding = None;
+            if let Some(key) = opts.get("measurename") {
+                let key = key.to_ascii_lowercase();
+                if measures.contains_key(&key) {
+                    binding = Some(key);
+                } else if let Some(measure) = Measure::parse(&ini.resolve(ini.section(&key)?)?)? {
+                    measures.entry(key.clone()).or_insert(measure);
+                    binding = Some(key);
+                }
+            }
+            let mut bar = None;
             let label = match kind.to_ascii_lowercase().as_str() {
                 "string" => {
-                    let label = Label::parse(&ini, &opts).with_context(|| format!("[{name}]"))?;
+                    let label = Label::parse(&ini, &opts, binding.is_some())
+                        .with_context(|| format!("[{name}]"))?;
                     x -= match label.align {
                         Align::Left => 0.,
                         Align::Center => w / 2.,
                         Align::Right => w,
                     };
                     Some(label)
+                }
+                "bar" => {
+                    ensure!(binding.is_some(), "[{name}] requires a numeric measure");
+                    ensure!(
+                        opts.get("barorientation")
+                            .is_some_and(|v| v.eq_ignore_ascii_case("horizontal")),
+                        "only horizontal bars supported"
+                    );
+                    bar = Some(color(&opts, "barcolor", 0x00ff00ff)?);
+                    None
                 }
                 "image" if opts.contains_key("solidcolor") && !opts.contains_key("imagename") => {
                     None
@@ -207,7 +257,16 @@ impl Skin {
                 h,
                 color: color(&opts, "solidcolor", 0)?,
                 label,
+                binding,
+                bar,
+                percent: opts.get("percentual").is_some_and(|v| v == "1"),
             });
+        }
+        if let Some([_, _, right, bottom]) = margins {
+            for meter in &meters {
+                width = width.max(meter.x + meter.w + right as f32);
+                height = height.max(meter.y + meter.h + bottom as f32);
+            }
         }
         ensure!(
             !meters.is_empty() && width > 0. && height > 0. && width <= 16384. && height <= 16384.,
@@ -219,6 +278,8 @@ impl Skin {
             width,
             height,
             meters,
+            measures,
+            margins,
         })
     }
 }
@@ -243,9 +304,9 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 17, 15, 59, 59)
             .single()
             .unwrap();
-        assert_eq!(label.text(now, Locale::en_US), "15:59:59");
+        assert_eq!(label.text(now, Locale::en_US, None), "15:59:59");
         assert_eq!(
-            label.text(now + Duration::from_secs(1), Locale::en_US),
+            label.text(now + Duration::from_secs(1), Locale::en_US, None),
             "16:00:00"
         );
         Ok(())
@@ -265,7 +326,7 @@ mod tests {
     #[test]
     fn bad_format_fails_before_the_first_frame() -> Result<()> {
         let ini = Ini::parse(b"[Time]\nMeasure=Time\nFormat=%Q\n[Text]\nMeasureName=Time")?;
-        assert!(Label::parse(&ini, ini.section("text")?).is_err());
+        assert!(Label::parse(&ini, ini.section("text")?, false).is_err());
         Ok(())
     }
 }
