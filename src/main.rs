@@ -1,5 +1,6 @@
 mod background;
 mod bang;
+mod check;
 mod desktop;
 mod editor;
 mod fetch;
@@ -55,9 +56,7 @@ impl Widget {
         allow_launch: bool,
         background: Option<Arc<RenderImage>>,
     ) -> Self {
-        let locale = sys_locale::get_locale()
-            .and_then(|s| Locale::try_from(s.replace('-', "_").as_str()).ok())
-            .unwrap_or(Locale::en_US);
+        let locale = system_locale();
         Self {
             skin,
             path,
@@ -102,6 +101,12 @@ impl Widget {
     }
 }
 
+fn system_locale() -> Locale {
+    sys_locale::get_locale()
+        .and_then(|s| Locale::try_from(s.replace('-', "_").as_str()).ok())
+        .unwrap_or(Locale::en_US)
+}
+
 fn skin_path() -> Result<PathBuf> {
     [
         ("USERPROFILE", "Documents/Rainmeter/Skins"),
@@ -122,10 +127,13 @@ fn skin_path() -> Result<PathBuf> {
 
 fn main() -> Result<()> {
     let (mut desktop_mode, mut through, mut input) = (false, false, None);
+    let mut check_only = false;
     let mut allow_web = false;
     let mut allow_launch = false;
     for arg in env::args_os().skip(1) {
-        if arg == "--desktop" {
+        if arg == "--check" {
+            check_only = true;
+        } else if arg == "--desktop" {
             desktop_mode = true;
         } else if arg == "--click-through" {
             through = true;
@@ -137,6 +145,7 @@ fn main() -> Result<()> {
             println!(
                 "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [skin.ini]"
             );
+            println!("Stellarmeter --check [skin.ini | folder]");
             return Ok(());
         } else if input.is_none() && !arg.to_string_lossy().starts_with("--") {
             input = Some(PathBuf::from(arg));
@@ -148,6 +157,9 @@ fn main() -> Result<()> {
         Some(path) => path,
         None => skin_path()?,
     };
+    if check_only {
+        return check::run(&path);
+    }
     let skin = Skin::load(&path).with_context(|| path.display().to_string())?;
     let background = background::load(&skin)?;
     Application::new().run(move |cx: &mut App| {

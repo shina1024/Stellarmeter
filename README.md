@@ -40,6 +40,18 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
 
+## スキンの一括検査
+
+```powershell
+cargo run -- --check examples
+cargo run -- --check "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro"
+cargo run -- --check examples/Agenda.ini
+```
+
+`--check` はウィンドウを開かず、INI の読み込み、初回更新、画像のデコードを検査します。起動時のアクションも解析しますが、外部アプリの起動と WebParser の取得は実行しません。実際の文字の計測や描画、マウス操作、未対応オプションの網羅的な検出は対象外です。
+
+フォルダーを指定すると配下の .ini を順番に検査します。@Resources、@Vault、ジャンクションなどの再解析ポイントは探索から除外します。失敗したファイルは理由を表示し、残りの検査を続けます。すべて成功した場合は終了コード 0、初期化エラーや対象がない場合は 1 です。
+
 ## 現在の対応範囲
 
 - UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、MeterStyle
