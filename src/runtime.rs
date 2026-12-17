@@ -12,6 +12,7 @@ pub struct Effects {
     pub refresh: bool,
     pub close: bool,
     pub open: Vec<Vec<String>>,
+    pub editor: Option<(String, String)>,
 }
 
 impl Skin {
@@ -106,6 +107,23 @@ impl Skin {
                 Bang::Close => {
                     effects.close = true;
                     break;
+                }
+                Bang::Command(name, action) => {
+                    if self.measures.is_input(&name) {
+                        effects.editor = Some((name, action));
+                    } else if self
+                        .ini
+                        .section(&name)?
+                        .get("measure")
+                        .is_some_and(|s| s.eq_ignore_ascii_case("recyclemanager"))
+                        && action.eq_ignore_ascii_case("openbin")
+                    {
+                        effects
+                            .open
+                            .push(vec!["explorer.exe".into(), "shell:RecycleBinFolder".into()]);
+                    } else {
+                        anyhow::bail!("unsupported command on [{name}]")
+                    }
                 }
                 Bang::Open(args) => effects.open.push(args),
             }

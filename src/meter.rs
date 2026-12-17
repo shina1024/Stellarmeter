@@ -117,7 +117,7 @@ impl Label {
     }
 }
 
-fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
+pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
     let Some(value) = opts.get(key) else {
         return Ok(default);
     };

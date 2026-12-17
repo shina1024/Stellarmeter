@@ -127,4 +127,29 @@ impl Measures {
         }
         Ok(updated)
     }
+
+    pub fn set_input(&mut self, name: &str, value: String) -> Result<()> {
+        let (_, measure) = self
+            .entries
+            .iter_mut()
+            .find(|(s, _)| s.name == name)
+            .context("unknown input measure")?;
+        let Source::Input(text) = &mut measure.source else {
+            anyhow::bail!("not an input measure")
+        };
+        let number = value
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.);
+        *text = value.clone();
+        self.values
+            .insert(name.into(), measure.reading(number, 1., Some(value))?);
+        Ok(())
+    }
+    pub fn is_input(&self, name: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
+    }
 }

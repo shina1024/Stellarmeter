@@ -49,14 +49,34 @@ impl Widget {
         if command.is_empty() {
             return;
         }
-        match self.skin.execute(&command, &name, self.clock()) {
+        self.run_action(&name, &command, window, cx);
+    }
+    pub fn run_action(
+        &mut self,
+        name: &str,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.skin.execute(command, name, self.clock()) {
             Ok(effects) => {
                 if effects.close {
                     window.remove_window();
                     return;
                 }
                 for args in effects.open {
-                    eprintln!("External command disabled: {}", args[0]);
+                    if !self.allow_launch {
+                        eprintln!(
+                            "External action blocked. Enable --allow-launch for trusted skins."
+                        );
+                    } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
+                        eprintln!("Launch: {error:#}");
+                    }
+                }
+                if let Some((input, batch)) = effects.editor
+                    && let Err(error) = self.begin_edit(input, &batch, window, cx)
+                {
+                    eprintln!("InputText: {error:#}");
                 }
                 if effects.refresh
                     && let Err(error) = self.reload(window, cx)
@@ -68,7 +88,7 @@ impl Widget {
                     cx.notify();
                 }
             }
-            Err(error) => eprintln!("[{name}] {event}: {error:#}"),
+            Err(error) => eprintln!("[{name}] action: {error:#}"),
         }
     }
 }

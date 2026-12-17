@@ -1,7 +1,7 @@
 # Stellarmeter
 
 Rust と GPUI で Rainmeter スキンを表示する Windows 向けの試作です。
-illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome、Network で表示を確認しています。
+illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome、Network、Google の全8ファイルで表示を確認しています。
 
 ## 起動
 
@@ -11,11 +11,14 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/Day.ini
+cargo run -- examples/Focus.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
 
 Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
+
+Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
 引数を省略すると、ユーザーの Documents、Program Files 内の Rainmeter の順に
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
@@ -24,6 +27,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
+- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
 - `--allow-web` は WebParser に HTTP・HTTPS での取得を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
@@ -60,7 +64,9 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
 `Update=-1` では初回の更新後、定期タイマーを起動しません。
 
-外部プログラム起動、Lua、DLL などは未実装です。
+InputText は `Measure=InputText` と `Measure=Plugin` + `Plugin=InputText` の両方を処理します。`!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
+
+Lua、任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
 未対応のオプションは無視されることがあります。
 
 ## 検証

@@ -17,6 +17,7 @@ pub enum Bang {
     Refresh,
     Close,
     Open(Vec<String>),
+    Command(String, String),
 }
 
 pub enum Switch {
@@ -109,10 +110,25 @@ impl Bang {
     pub fn parse(command: &str, current: &str, values: &Readings) -> Result<Self> {
         let tokens = tokens(command)?;
         let (head, raw) = tokens.split_first().context("empty action")?;
+        let user = values
+            .get(&current.to_ascii_lowercase())
+            .and_then(|r| r.text.as_deref());
+        let resolve = |token: &str| {
+            let value = expand(token, values);
+            if let Some(input) = user
+                && value.contains("$UserInput$")
+            {
+                if value.starts_with("https://") || value.starts_with("http://") {
+                    let encoded: String =
+                        url::form_urlencoded::byte_serialize(input.as_bytes()).collect();
+                    return value.replace("$UserInput$", &encoded);
+                }
+                return value.replace("$UserInput$", input);
+            }
+            value
+        };
         let Some(verb) = head.strip_prefix('!') else {
-            return Ok(Self::Open(
-                tokens.iter().map(|s| expand(s, values)).collect(),
-            ));
+            return Ok(Self::Open(tokens.iter().map(|s| resolve(s)).collect()));
         };
         let command = verb.to_ascii_lowercase();
         let group = command.ends_with("group");
@@ -126,11 +142,14 @@ impl Bang {
                 Target::Name(s.into())
             }
         };
-        let args: Vec<_> = raw.iter().map(|s| expand(s, values)).collect();
+        let args: Vec<_> = raw.iter().map(|s| resolve(s)).collect();
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
         let args = args.as_slice();
         let subject = || target(args.first().copied().unwrap_or(current));
         let result = match (name, args) {
+            ("commandmeasure", [name, action]) => {
+                Self::Command(name.to_ascii_lowercase(), (*action).into())
+            }
             ("setvariable", [k, v]) if !group => {
                 Self::Variable(k.to_ascii_lowercase(), (*v).into())
             }
@@ -202,6 +221,34 @@ mod tests {
         };
         assert!(empty.is_empty());
         assert!(split("[!Redraw][!SetVariable n 5").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn user_input_is_single_argument_and_url_encoded() -> Result<()> {
+        let entry = r#"東京 & "][!DeactivateConfig][x"#;
+        let values = Readings::from([(
+            "input".into(),
+            crate::measure::Reading {
+                text: Some(entry.into()),
+                ..Default::default()
+            },
+        )]);
+        let actions = split(
+            r#"[!SetVariable Title "$UserInput$"]["https://example.invalid/?q=$UserInput$"]"#,
+        )?;
+        assert_eq!(actions.len(), 2);
+        let Bang::Variable(_, text) = Bang::parse(actions[0], "input", &values)? else {
+            bail!("expected variable")
+        };
+        assert_eq!(text, entry);
+        let Bang::Open(args) = Bang::parse(actions[1], "input", &values)? else {
+            bail!("expected url")
+        };
+        let url = url::Url::parse(&args[0])?;
+        let query: Vec<_> = url.query_pairs().collect();
+        assert_eq!(query.len(), 1);
+        assert_eq!(query[0].1, entry);
         Ok(())
     }
 }
