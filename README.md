@@ -15,6 +15,8 @@ cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Ski
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
 
+Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
+
 引数を省略すると、ユーザーの Documents、Program Files 内の Rainmeter の順に
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
 Rainmeter 本体の起動は不要です。illustro は同梱していません。
@@ -39,7 +41,20 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。
 
-マウスアクション、Bang、Lua、DLL、その他の Measure は未実装です。
+## 操作
+
+マウスの押下・解放・ダブルクリック、進入・退出、ホイールを処理します。
+メーターまたは [Rainmeter] セクションに書かれた、現在のスキンに対する次の命令を利用できます。
+
+- `!SetVariable`、`!SetOption`、`!MoveMeter`、`!ShowMeter`、`!HideMeter`、`!ToggleMeter`
+- `!EnableMeasure`、`!DisableMeasure`、`!ToggleMeasure`、`!PauseMeasure`、`!UnpauseMeasure`、`!TogglePauseMeasure`
+- `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
+
+`DynamicVariables=1` のセクションは更新時に変数を読み直します。
+連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
+`Update=-1` では初回の更新後、定期タイマーを起動しません。
+
+外部プログラム起動、Lua、DLL などは未実装です。
 未対応のオプションは無視されることがあります。
 
 ## 検証

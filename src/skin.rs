@@ -1,4 +1,9 @@
-use crate::{ini::Ini, measure::Measures, meter::Meter};
+use crate::{
+    ini::{Ini, Options},
+    layer::Layer,
+    measure::Measures,
+    section::Section,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     path::{Path, PathBuf},
@@ -10,7 +15,9 @@ pub struct Skin {
     pub background: Option<PathBuf>,
     pub width: f32,
     pub height: f32,
-    pub meters: Vec<Meter>,
+    pub layers: Vec<Layer>,
+    pub ini: Ini,
+    pub config: Options,
     pub measures: Measures,
     pub margins: Option<[u32; 4]>,
 }
@@ -49,22 +56,22 @@ impl Skin {
             None
         };
         let measures = Measures::parse(&ini)?;
-        let mut meters = Vec::new();
+        let mut layers = Vec::new();
         let [_, _, right, bottom] = margins.unwrap_or_default();
         for (name, section) in &ini.sections {
             if !section.contains_key("meter") {
                 continue;
             }
-            let meter = ini
-                .resolve(name)
-                .and_then(|opts| Meter::parse(&opts, meters.last(), &measures.values))
+            let section = Section::new(&ini, name, &measures.values)?;
+            let layer = Layer::new(section, layers.last(), &measures.values)
                 .with_context(|| format!("[{name}]"))?;
+            let meter = &layer.meter;
             width = width.max(meter.x + meter.w + right as f32);
             height = height.max(meter.y + meter.h + bottom as f32);
-            meters.push(meter);
+            layers.push(layer);
         }
         ensure!(
-            !meters.is_empty() && width > 0. && height > 0. && width <= 16384. && height <= 16384.,
+            !layers.is_empty() && width > 0. && height > 0. && width <= 16384. && height <= 16384.,
             "invalid or empty skin"
         );
         Ok(Self {
@@ -72,7 +79,9 @@ impl Skin {
             background,
             width,
             height,
-            meters,
+            layers,
+            ini,
+            config,
             measures,
             margins,
         })
@@ -82,16 +91,20 @@ impl Skin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meter::Kind;
+    use crate::{
+        measure::Clock,
+        meter::{Kind, Meter},
+    };
     use anyhow::bail;
     use chrono::{Local, Locale, TimeZone};
 
     #[test]
     fn clock_uses_style_overrides_and_previous_meter_bounds() -> Result<()> {
         let mut skin = Skin::load(Path::new("examples/Clock.ini"))?;
-        let [panel, clock, date] = skin.meters.as_slice() else {
+        let [panel, clock, date] = skin.layers.as_slice() else {
             bail!("expected panel, clock and date in declaration order")
         };
+        let (panel, clock, date) = (&panel.meter, &clock.meter, &date.meter);
         assert_eq!(panel.color, 0x141d2ae0);
         assert_eq!((clock.x, clock.y, date.y), (0., 6., 52.));
         let Kind::String(label) = &clock.kind else {
@@ -103,10 +116,23 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 17, 15, 59, 59)
             .single()
             .unwrap();
-        skin.measures.update(now, Locale::en_US)?;
+        skin.measures.update(
+            &skin.ini,
+            Clock {
+                now,
+                locale: Locale::en_US,
+            },
+            None,
+        )?;
         assert_eq!(label.text(&skin.measures.values), "15:59:59");
-        skin.measures
-            .update(now + Duration::from_secs(1), Locale::en_US)?;
+        skin.measures.update(
+            &skin.ini,
+            Clock {
+                now: now + Duration::from_secs(1),
+                locale: Locale::en_US,
+            },
+            None,
+        )?;
         assert_eq!(label.text(&skin.measures.values), "16:00:00");
         Ok(())
     }

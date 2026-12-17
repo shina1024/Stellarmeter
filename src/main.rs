@@ -1,10 +1,15 @@
 mod background;
+mod bang;
 mod desktop;
 mod formula;
 mod ini;
+mod input;
+mod layer;
 mod measure;
 mod meter;
 mod metrics;
+mod runtime;
+mod section;
 mod skin;
 
 use anyhow::{Context as _, Result};
@@ -16,62 +21,96 @@ use std::{env, path::PathBuf, sync::Arc};
 
 struct Widget {
     skin: Skin,
+    path: PathBuf,
     locale: Locale,
     background: Option<Arc<RenderImage>>,
+    timer: Option<Task<()>>,
 }
 
 impl Widget {
-    fn refresh(&mut self) -> Result<bool> {
-        self.skin.measures.update(Local::now(), self.locale)
+    fn clock(&self) -> measure::Clock {
+        measure::Clock {
+            now: Local::now(),
+            locale: self.locale,
+        }
     }
 
-    fn new(skin: Skin, background: Option<Arc<RenderImage>>, cx: &mut Context<Self>) -> Self {
+    fn refresh(&mut self) -> Result<bool> {
+        self.skin.tick(self.clock())
+    }
+
+    fn new(
+        skin: Skin,
+        path: PathBuf,
+        background: Option<Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let locale = sys_locale::get_locale()
             .and_then(|s| Locale::try_from(s.replace('-', "_").as_str()).ok())
             .unwrap_or(Locale::en_US);
-        let interval = skin.update;
         let mut widget = Self {
             skin,
+            path,
             background,
             locale,
+            timer: None,
         };
         if let Err(error) = widget.refresh() {
             eprintln!("Measure failed: {error:#}");
         }
-        let Some(interval) = interval else {
-            return widget;
-        };
-        cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(interval).await;
-                if this
-                    .update(cx, |widget, cx| match widget.refresh() {
-                        Ok(true) => cx.notify(),
-                        Ok(false) => {}
-                        Err(error) => eprintln!("Measure failed: {error:#}"),
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        widget.start_timer(cx);
         widget
+    }
+
+    fn start_timer(&mut self, cx: &mut Context<Self>) {
+        self.timer = self.skin.update.map(|interval| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    Timer::after(interval).await;
+                    if this
+                        .update(cx, |widget, cx| match widget.refresh() {
+                            Ok(true) => cx.notify(),
+                            Ok(false) => {}
+                            Err(error) => eprintln!("Measure failed: {error:#}"),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let mut skin = Skin::load(&self.path)?;
+        skin.measures.counter = self.skin.measures.counter;
+        skin.tick(self.clock())?;
+        let image = background::load(&skin)?;
+        window.resize(size(px(skin.width), px(skin.height)));
+        self.background = image;
+        self.skin = skin;
+        self.start_timer(cx);
+        cx.notify();
+        Ok(())
     }
 }
 
 impl Render for Widget {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut root = div()
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .window_control_area(WindowControlArea::Drag);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div().size_full().relative().overflow_hidden();
+        let interactive = input::interactive(&self.skin.config);
+        if !interactive {
+            root = root.window_control_area(WindowControlArea::Drag);
+        }
         if let Some(path) = &self.background {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
-        for meter in &self.skin.meters {
+        for (index, state) in self.skin.layers.iter().enumerate() {
+            if state.hidden {
+                continue;
+            }
+            let meter = &state.meter;
             let mut layer = div()
                 .absolute()
                 .left(px(meter.x))
@@ -83,11 +122,9 @@ impl Render for Widget {
             match &meter.kind {
                 Kind::Solid => {}
                 Kind::Bar {
-                    key,
-                    color,
-                    vertical,
+                    color, vertical, ..
                 } => {
-                    let fraction = self.skin.measures.values[key].fraction as f32;
+                    let fraction = state.fraction;
                     let fill = div().absolute().left_0().bottom_0().bg(rgba(*color));
                     layer = layer.child(if *vertical {
                         fill.w_full().h(px(meter.h * fraction))
@@ -96,7 +133,7 @@ impl Render for Widget {
                     });
                 }
                 Kind::String(label) => {
-                    let value = label.text(&self.skin.measures.values);
+                    let value = &state.text;
                     let text = |offset: f32, color: u32| {
                         div()
                             .absolute()
@@ -126,9 +163,17 @@ impl Render for Widget {
                     layer = layer.child(text(0., label.color));
                 }
             }
-            root = root.child(layer);
+            root = if input::interactive(&state.section.options) {
+                root.child(input::bind(layer.occlude(), Some(index), cx))
+            } else {
+                root.child(layer)
+            };
         }
-        root
+        if interactive {
+            input::bind(root, None, cx).into_any_element()
+        } else {
+            root.into_any_element()
+        }
     }
 }
 
@@ -202,7 +247,7 @@ fn main() -> Result<()> {
                         cx.quit();
                     }
                 }
-                Widget::new(skin, background, cx)
+                Widget::new(skin, path, background, cx)
             })
         }) {
             eprintln!("Failed to open widget: {error:#}");
