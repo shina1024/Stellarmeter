@@ -1,3 +1,4 @@
+mod storage;
 use crate::{
     formula::{Formula, number},
     ini::Options,
@@ -9,11 +10,13 @@ use chrono::{
     format::{Item, StrftimeItems},
 };
 use std::collections::HashMap;
+use storage::Storage;
 
 enum Source {
     Cpu,
     Ram,
     Swap,
+    Storage(Storage),
     Calc(Formula),
     Time(Option<String>),
 }
@@ -62,6 +65,8 @@ impl Measure {
             }
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
+            "freediskspace" => Source::Storage(Storage::disk(opts)?),
+            "recyclemanager" => Source::Storage(Storage::recycle(opts)?),
             "calc" => Source::Calc(Formula::parse(
                 opts.get("formula").map_or("0", String::as_str),
             )?),
@@ -88,6 +93,7 @@ impl Measure {
     fn read(&self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &self.source {
+            Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
             Source::Cpu => (frame.sample.cpu(frame.cpu)?, 100.),
             Source::Ram | Source::Swap => {
                 let status = frame.sample.memory()?;

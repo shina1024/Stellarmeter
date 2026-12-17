@@ -1,7 +1,7 @@
 # Stellarmeter
 
 Rust と GPUI で Rainmeter スキンを表示する Windows 向けの試作です。
-illustro の Clock と System で表示を確認しています。
+illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin で表示を確認しています。
 
 ## 起動
 
@@ -37,6 +37,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - W と H を指定した String、SolidColor の Image、相対座標 r / R
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
 - CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
+- FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。

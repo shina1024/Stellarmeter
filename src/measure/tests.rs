@@ -27,7 +27,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
                 ullAvailPhys: free,
                 ..Default::default()
             }),
-            cpu: None,
+            ..Default::default()
         };
         if schedule.due() {
             reading = measure.read(&mut frame, &Readings::new())?;
