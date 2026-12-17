@@ -18,22 +18,15 @@ pub struct Skin {
 impl Skin {
     pub fn load(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let ini = Ini::parse(&std::fs::read(&path)?)?;
+        let ini = Ini::load(&path)?;
         let root = path.parent().context("missing skin directory")?;
-        let config = ini.section("rainmeter")?;
+        let config = ini.resolve("rainmeter")?;
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
-        let background = config.get("background").map(|name| {
-            if let Some(file) = name.strip_prefix("#@#") {
-                root.ancestors()
-                    .map(|p| p.join("@Resources"))
-                    .find(|p| p.is_dir())
-                    .unwrap_or_else(|| root.join("@Resources"))
-                    .join(file)
-            } else {
-                root.join(name)
-            }
-        });
+        let background = config
+            .get("background")
+            .filter(|s| !s.is_empty())
+            .map(|name| root.join(name));
         let (mut width, mut height) = (0_f32, 0_f32);
         if let Some(path) = &background {
             let (w, h) =
@@ -63,7 +56,7 @@ impl Skin {
                 continue;
             }
             let meter = ini
-                .resolve(section)
+                .resolve(name)
                 .and_then(|opts| Meter::parse(&opts, meters.last(), &measures.values))
                 .with_context(|| format!("[{name}]"))?;
             width = width.max(meter.x + meter.w + right as f32);
@@ -123,7 +116,7 @@ mod tests {
         let source = "\u{feff}[Variables]\r\nDay=木曜日\r\n[Title]\r\nText=#DAY#\r\nY=0r";
         let bytes: Vec<_> = source.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let ini = Ini::parse(&bytes)?;
-        let opts = ini.resolve(ini.section("TITLE")?)?;
+        let opts = ini.resolve("TITLE")?;
         assert_eq!(opts["text"], "木曜日");
         let first = Meter::parse(
             &crate::ini::Options::from([

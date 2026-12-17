@@ -42,7 +42,7 @@ impl Measures {
             if !section.contains_key("measure") {
                 continue;
             }
-            let opts = ini.resolve(section).with_context(|| format!("[{name}]"))?;
+            let opts = ini.resolve(name).with_context(|| format!("[{name}]"))?;
             let measure = Measure::parse(&opts).with_context(|| format!("[{name}]"))?;
             entries.push((name.clone(), measure));
             values.insert(name.clone(), Reading::default());
