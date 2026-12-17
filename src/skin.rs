@@ -1,3 +1,4 @@
+mod layout;
 use crate::{
     ini::{Ini, Options},
     layer::Layer,
@@ -14,6 +15,7 @@ pub struct Skin {
     pub initialized: bool,
     pub update: Option<Duration>,
     pub background: Option<PathBuf>,
+    frame: layout::Frame,
     pub width: f32,
     pub height: f32,
     pub layers: Vec<Layer>,
@@ -61,7 +63,6 @@ impl Skin {
         };
         let measures = Measures::parse(&ini)?;
         let mut layers = Vec::new();
-        let [_, _, right, bottom] = margins.unwrap_or_default();
         for (name, section) in &ini.sections {
             if !section.contains_key("meter") {
                 continue;
@@ -69,16 +70,12 @@ impl Skin {
             let section = Section::new(&ini, name, &measures.values)?;
             let layer = Layer::new(section, layers.last(), &measures.values)
                 .with_context(|| format!("[{name}]"))?;
-            let meter = &layer.meter;
-            width = width.max(meter.x + meter.w + right as f32);
-            height = height.max(meter.y + meter.h + bottom as f32);
             layers.push(layer);
         }
-        ensure!(
-            !layers.is_empty() && width > 0. && height > 0. && width <= 16384. && height <= 16384.,
-            "invalid or empty skin"
-        );
-        Ok(Self {
+        ensure!(!layers.is_empty(), "empty skin");
+        let frame = layout::Frame::new(&config, width, height)?;
+        let mut skin = Self {
+            frame,
             initialized: false,
             update,
             background,
@@ -89,7 +86,9 @@ impl Skin {
             config,
             measures,
             margins,
-        })
+        };
+        skin.fit()?;
+        Ok(skin)
     }
 }
 

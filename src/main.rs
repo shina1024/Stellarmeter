@@ -88,6 +88,7 @@ impl Widget {
         let mut skin = Skin::load(&self.path)?;
         skin.measures.counter = self.skin.measures.counter;
         let effects = skin.tick(self.clock())?;
+        skin.layout(window)?;
         let image = background::load(&skin)?;
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
