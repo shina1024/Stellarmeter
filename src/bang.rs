@@ -1,0 +1,207 @@
+use crate::{
+    measure::Readings,
+    section::{Target, expand},
+};
+use anyhow::{Context, Result, bail, ensure};
+
+pub enum Bang {
+    Variable(String, String),
+    Option(Target, String, String),
+    Visibility(Target, Switch),
+    Move(Target, String, String),
+    MeasureState(Target, &'static str, Switch),
+    UpdateMeter(Target),
+    UpdateMeasure(Target),
+    Update,
+    Redraw,
+    Refresh,
+    Close,
+    Open(Vec<String>),
+}
+
+pub enum Switch {
+    On,
+    Off,
+    Toggle,
+}
+
+impl Switch {
+    pub fn apply(&self, was: bool) -> bool {
+        match self {
+            Self::On => true,
+            Self::Off => false,
+            Self::Toggle => !was,
+        }
+    }
+}
+
+pub fn split(input: &str) -> Result<Vec<&str>> {
+    let mut rest = input.trim();
+    if !rest.starts_with('[') {
+        return Ok(vec![rest]);
+    }
+    let mut actions = Vec::new();
+    while !rest.is_empty() {
+        ensure!(rest.starts_with('['), "expected '[' before {rest}");
+        let mut depth = 0;
+        let mut quoted = false;
+        let end = rest
+            .char_indices()
+            .find_map(|(idx, ch)| {
+                match ch {
+                    '"' => quoted = !quoted,
+                    '[' if !quoted => depth += 1,
+                    ']' if !quoted => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(idx);
+                        }
+                    }
+                    _ => {}
+                }
+                None
+            })
+            .context("missing ']' or closing quote")?;
+        actions.push(rest[1..end].trim());
+        rest = rest[end + 1..].trim_start();
+    }
+    Ok(actions)
+}
+
+fn tokens(mut rest: &str) -> Result<Vec<&str>> {
+    let mut args = Vec::new();
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if rest.starts_with('"') {
+            let quote = if rest.starts_with("\"\"\"") {
+                "\"\"\""
+            } else {
+                "\""
+            };
+            let (arg, tail) = rest[quote.len()..]
+                .split_once(quote)
+                .context("missing closing quote")?;
+            args.push(arg);
+            rest = tail;
+        } else {
+            let mut depth = 0;
+            let end = rest
+                .find(|c: char| {
+                    match c {
+                        '(' | '[' => depth += 1,
+                        ')' | ']' => depth -= 1,
+                        _ => {}
+                    }
+                    c.is_whitespace() && depth == 0
+                })
+                .unwrap_or(rest.len());
+            args.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
+    Ok(args)
+}
+
+impl Bang {
+    pub fn parse(command: &str, current: &str, values: &Readings) -> Result<Self> {
+        let tokens = tokens(command)?;
+        let (head, raw) = tokens.split_first().context("empty action")?;
+        let Some(verb) = head.strip_prefix('!') else {
+            return Ok(Self::Open(
+                tokens.iter().map(|s| expand(s, values)).collect(),
+            ));
+        };
+        let command = verb.to_ascii_lowercase();
+        let group = command.ends_with("group");
+        let name = command.strip_suffix("group").unwrap_or(&command);
+        let target = |s: &str| {
+            if s == "*" {
+                Target::All
+            } else if group {
+                Target::Group(s.into())
+            } else {
+                Target::Name(s.into())
+            }
+        };
+        let args: Vec<_> = raw.iter().map(|s| expand(s, values)).collect();
+        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let args = args.as_slice();
+        let subject = || target(args.first().copied().unwrap_or(current));
+        let result = match (name, args) {
+            ("setvariable", [k, v]) if !group => {
+                Self::Variable(k.to_ascii_lowercase(), (*v).into())
+            }
+            ("setoption", [s, k, v]) => {
+                Self::Option(target(s), k.to_ascii_lowercase(), (*v).into())
+            }
+            ("setoption", [k, v]) if !group => {
+                Self::Option(target(current), k.to_ascii_lowercase(), (*v).into())
+            }
+            ("movemeter", [x, y, s]) => Self::Move(target(s), (*x).into(), (*y).into()),
+            ("movemeter", [x, y]) => Self::Move(target(current), (*x).into(), (*y).into()),
+            ("showmeter" | "hidemeter" | "togglemeter", [] | [_]) => {
+                let switch = match name {
+                    "showmeter" => Switch::Off,
+                    "hidemeter" => Switch::On,
+                    _ => Switch::Toggle,
+                };
+                Self::Visibility(subject(), switch)
+            }
+            ("enablemeasure" | "disablemeasure" | "togglemeasure", [] | [_]) => {
+                let switch = match name {
+                    "enablemeasure" => Switch::Off,
+                    "disablemeasure" => Switch::On,
+                    _ => Switch::Toggle,
+                };
+                Self::MeasureState(subject(), "disabled", switch)
+            }
+            ("pausemeasure" | "unpausemeasure" | "togglepausemeasure", [] | [_]) => {
+                let switch = match name {
+                    "unpausemeasure" => Switch::Off,
+                    "pausemeasure" => Switch::On,
+                    _ => Switch::Toggle,
+                };
+                Self::MeasureState(subject(), "paused", switch)
+            }
+            ("updatemeter", [] | [_]) => Self::UpdateMeter(subject()),
+            ("updatemeasure", [] | [_]) => Self::UpdateMeasure(subject()),
+            ("update", []) => Self::Update,
+            ("redraw", []) => Self::Redraw,
+            ("refresh", []) => Self::Refresh,
+            ("deactivateconfig", []) => Self::Close,
+            _ => bail!("unknown bang or invalid arguments: {head}"),
+        };
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotes_and_nested_references_are_not_command_boundaries() -> Result<()> {
+        let commands = split(
+            r#"[!SetOption Label Text "quoted ] [ value"][!SetVariable N ([Count] + 1)][!SetOption Label Text ""]"#,
+        )?;
+        assert_eq!(commands.len(), 3);
+        let values = Readings::new();
+        let Bang::Option(_, _, text) = Bang::parse(commands[0], "label", &values)? else {
+            bail!("expected option")
+        };
+        assert_eq!(text, "quoted ] [ value");
+        let Bang::Variable(_, value) = Bang::parse(commands[1], "label", &values)? else {
+            bail!("expected variable")
+        };
+        assert_eq!(value, "([Count] + 1)");
+        let Bang::Option(_, _, empty) = Bang::parse(commands[2], "label", &values)? else {
+            bail!("expected option")
+        };
+        assert!(empty.is_empty());
+        assert!(split("[!Redraw][!SetVariable n 5").is_err());
+        Ok(())
+    }
+}

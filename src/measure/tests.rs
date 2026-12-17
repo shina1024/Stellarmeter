@@ -1,4 +1,5 @@
 use super::*;
+use crate::{ini::Ini, section::Schedule};
 use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
@@ -8,7 +9,8 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         ("measure".into(), "PhysicalMemory".into()),
         ("updatedivider".into(), "2".into()),
     ]);
-    let mut measure = Measure::parse(&opts)?;
+    let measure = Measure::parse(&opts)?;
+    let mut schedule = Schedule::parse(&opts)?;
     let mut reading = Reading::default();
     let mut cpu = Cpu::default();
     let mut frame = Frame {
@@ -27,7 +29,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
             }),
             cpu: None,
         };
-        if measure.schedule.due() {
+        if schedule.due() {
             reading = measure.read(&mut frame, &Readings::new())?;
         }
         assert_eq!(reading.fraction, expected);
@@ -58,7 +60,14 @@ UpdateDivider=-1
     )?;
     let mut measures = Measures::parse(&ini)?;
     for (index, twice) in [4., 4., 12.].into_iter().enumerate() {
-        measures.update(Local::now(), Locale::en_US)?;
+        measures.update(
+            &ini,
+            Clock {
+                now: Local::now(),
+                locale: Locale::en_US,
+            },
+            None,
+        )?;
         let values = &measures.values;
         assert_eq!(values["previous"].value, index as f64 * 2.);
         assert_eq!(values["current"].fraction, (index + 1) as f64 / 4.);
@@ -77,7 +86,14 @@ fn numeric_time_format_can_drive_a_calc_measure() -> Result<()> {
         .with_ymd_and_hms(2026, 12, 17, 15, 30, 45)
         .single()
         .unwrap();
-    measures.update(now, Locale::en_US)?;
+    measures.update(
+        &ini,
+        Clock {
+            now,
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
     assert_eq!(measures.values["half"].value, 7.5);
     Ok(())
 }

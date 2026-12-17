@@ -1,6 +1,6 @@
 use crate::{
     formula::{Formula, number},
-    ini::{Ini, Options},
+    ini::Options,
     metrics::{Cpu, Sample},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -27,61 +27,8 @@ pub struct Reading {
 
 pub type Readings = HashMap<String, Reading>;
 
-pub struct Measures {
-    entries: Vec<(String, Measure)>,
-    pub values: Readings,
-    counter: u64,
-    cpu: Cpu,
-}
-
-impl Measures {
-    pub fn parse(ini: &Ini) -> Result<Self> {
-        let mut entries = Vec::new();
-        let mut values = Readings::new();
-        for (name, section) in &ini.sections {
-            if !section.contains_key("measure") {
-                continue;
-            }
-            let opts = ini.resolve(name).with_context(|| format!("[{name}]"))?;
-            let measure = Measure::parse(&opts).with_context(|| format!("[{name}]"))?;
-            entries.push((name.clone(), measure));
-            values.insert(name.clone(), Reading::default());
-        }
-        Ok(Self {
-            entries,
-            values,
-            counter: 0,
-            cpu: Cpu::default(),
-        })
-    }
-
-    pub fn update(&mut self, now: DateTime<Local>, locale: Locale) -> Result<bool> {
-        self.counter += 1;
-        let mut frame = Frame {
-            now,
-            locale,
-            counter: self.counter,
-            sample: Sample::default(),
-            cpu: &mut self.cpu,
-        };
-        let mut changed = false;
-        for (name, measure) in &mut self.entries {
-            if !measure.schedule.due() {
-                continue;
-            }
-            let next = measure
-                .read(&mut frame, &self.values)
-                .with_context(|| format!("[{name}]"))?;
-            if let Some(value) = self.values.get_mut(name)
-                && next != *value
-            {
-                *value = next;
-                changed = true;
-            }
-        }
-        Ok(changed)
-    }
-}
+mod collection;
+pub use collection::{Clock, Measures};
 
 struct Frame<'a> {
     now: DateTime<Local>,
@@ -91,39 +38,8 @@ struct Frame<'a> {
     cpu: &'a mut Cpu,
 }
 
-pub struct Schedule {
-    divider: i32,
-    remaining: Option<u32>,
-}
-
-impl Schedule {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let divider = opts.get("updatedivider").map_or(Ok(1), |v| v.parse())?;
-        ensure!(divider != 0, "UpdateDivider must be nonzero");
-        Ok(Self {
-            divider,
-            remaining: Some(0),
-        })
-    }
-
-    pub fn due(&mut self) -> bool {
-        match self.remaining {
-            None => false,
-            Some(0) => {
-                self.remaining = u32::try_from(self.divider).ok().map(|n| n - 1);
-                true
-            }
-            Some(n) => {
-                self.remaining = Some(n - 1);
-                false
-            }
-        }
-    }
-}
-
 struct Measure {
     source: Source,
-    schedule: Schedule,
     min: f64,
     max: Option<f64>,
     invert: bool,
@@ -163,7 +79,6 @@ impl Measure {
         };
         Ok(Self {
             source,
-            schedule: Schedule::parse(opts)?,
             min: opts.get("minvalue").map_or(Ok(0.), |v| number(v))?,
             max: opts.get("maxvalue").map(|v| number(v)).transpose()?,
             invert: opts.get("invertmeasure").is_some_and(|v| v == "1"),

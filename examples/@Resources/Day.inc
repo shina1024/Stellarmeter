@@ -1,4 +1,5 @@
 [Variables]
+Mode=0
 Inset=18
 Width=304
 Accent=98E2C3

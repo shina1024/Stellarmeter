@@ -66,7 +66,7 @@ impl Ini {
             .with_context(|| format!("missing section [{name}]"))
     }
 
-    fn section_mut(&mut self, name: &str) -> &mut Options {
+    pub fn section_mut(&mut self, name: &str) -> &mut Options {
         let index = self
             .sections
             .iter()
