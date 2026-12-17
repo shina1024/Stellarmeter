@@ -11,6 +11,7 @@ use windows::Win32::{
 pub struct Sample {
     pub cpu: Option<f64>,
     pub memory: Option<MEMORYSTATUSEX>,
+    pub bin: Option<windows::Win32::UI::Shell::SHQUERYRBINFO>,
 }
 
 impl Sample {

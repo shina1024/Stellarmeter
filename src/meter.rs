@@ -1,9 +1,7 @@
-use crate::{
-    formula::number,
-    ini::Options,
-    measure::{Reading, Readings},
-};
+mod numeric;
+use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Context, Result, bail, ensure};
+use numeric::NumericFormat;
 
 pub struct Meter {
     pub x: f32,
@@ -33,8 +31,7 @@ pub enum Align {
 pub struct Label {
     template: String,
     bindings: Vec<String>,
-    percent: bool,
-    decimals: usize,
+    numeric: NumericFormat,
     uppercase: bool,
     pub align: Align,
     pub face: String,
@@ -45,22 +42,10 @@ pub struct Label {
 }
 
 impl Label {
-    fn format(&self, reading: &Reading) -> String {
-        if let Some(text) = &reading.text {
-            return text.clone();
-        }
-        let value = if self.percent {
-            reading.fraction * 100.
-        } else {
-            reading.value
-        };
-        format!("{:.*}", self.decimals, value)
-    }
-
     pub fn text(&self, values: &Readings) -> String {
         let mut text = self.template.clone();
         for (i, key) in self.bindings.iter().enumerate().rev() {
-            text = text.replace(&format!("%{}", i + 1), &self.format(&values[key]));
+            text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key]));
         }
         if self.uppercase {
             return text.to_uppercase();
@@ -80,10 +65,6 @@ impl Label {
         }
         let size = opts.get("fontsize").map_or(Ok(10.), |v| number(v))? as f32;
         ensure!(size.is_finite() && size > 0., "invalid font size");
-        let decimals = opts
-            .get("numofdecimals")
-            .map_or(Ok(0), |v| v.parse::<usize>())?;
-        ensure!(decimals <= 32, "NumOfDecimals is too large");
         Ok(Self {
             template: opts.get("text").cloned().unwrap_or_else(|| {
                 if bindings.is_empty() {
@@ -93,8 +74,7 @@ impl Label {
                 }
             }),
             bindings,
-            decimals,
-            percent: get("percentual") == "1",
+            numeric: NumericFormat::parse(opts)?,
             uppercase: get("stringcase").eq_ignore_ascii_case("upper"),
             align: match get("stringalign").to_ascii_lowercase().as_str() {
                 "center" => Align::Center,
