@@ -1,7 +1,7 @@
 # Stellarmeter
 
 Rust と GPUI で Rainmeter スキンを表示する Windows 向けの試作です。
-illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin で表示を確認しています。
+illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome で表示を確認しています。
 
 ## 起動
 
@@ -31,10 +31,11 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 ## 現在の対応範囲
 
-- UTF-8 と BOM 付き UTF-16LE の INI、`@Include`、変数の入れ子・エスケープ、MeterStyle
+- UTF-8 と BOM 付き UTF-16LE の INI（UTF-8 として読めない場合は Shift_JIS または Windows-1252 を推定）、`@Include`、変数の入れ子・エスケープ、MeterStyle
 - `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
 - Update、ローカル時刻の Time と chrono で解釈できる Format、複数の Measure を参照する %1・%2 など
-- W と H を指定した String、SolidColor の Image、相対座標 r / R
+- W と H を指定した String、ClipString の折り返し、相対座標 r / R
+- Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
 - CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale

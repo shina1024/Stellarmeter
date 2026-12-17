@@ -50,7 +50,7 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Solid => {}
+            Kind::Solid | Kind::Image(_) => {}
         }
         Ok(changed)
     }

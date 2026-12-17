@@ -1,3 +1,5 @@
+mod picture;
+pub use picture::{Fit, Picture};
 mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Context, Result, bail, ensure};
@@ -20,6 +22,7 @@ pub enum Kind {
         vertical: bool,
     },
     Solid,
+    Image(Picture),
 }
 
 pub enum Align {
@@ -32,7 +35,9 @@ pub struct Label {
     template: String,
     bindings: Vec<String>,
     numeric: NumericFormat,
-    uppercase: bool,
+    case: String,
+    pub italic: bool,
+    pub wrap: bool,
     pub align: Align,
     pub face: String,
     pub size: f32,
@@ -47,10 +52,22 @@ impl Label {
         for (i, key) in self.bindings.iter().enumerate().rev() {
             text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key]));
         }
-        if self.uppercase {
-            return text.to_uppercase();
+        match self.case.as_str() {
+            "upper" => text.to_uppercase(),
+            "lower" => text.to_lowercase(),
+            "proper" => text
+                .split_inclusive(char::is_whitespace)
+                .map(|word| {
+                    let mut chars = word.chars();
+                    let first = chars
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default();
+                    first + &chars.as_str().to_lowercase()
+                })
+                .collect(),
+            _ => text,
         }
-        text
     }
 
     fn parse(opts: &Options, values: &Readings) -> Result<Self> {
@@ -75,7 +92,9 @@ impl Label {
             }),
             bindings,
             numeric: NumericFormat::parse(opts)?,
-            uppercase: get("stringcase").eq_ignore_ascii_case("upper"),
+            case: get("stringcase").to_ascii_lowercase(),
+            italic: get("stringstyle").to_ascii_lowercase().contains("italic"),
+            wrap: matches!(get("clipstring"), "1" | "2"),
             align: match get("stringalign").to_ascii_lowercase().as_str() {
                 "center" => Align::Center,
                 "right" => Align::Right,
@@ -87,7 +106,7 @@ impl Label {
                 .cloned()
                 .unwrap_or_else(|| "Arial".into()),
             size: size * 96. / 72.,
-            bold: get("stringstyle").eq_ignore_ascii_case("bold"),
+            bold: get("stringstyle").to_ascii_lowercase().contains("bold"),
             color: color(opts, "fontcolor", 0xffffffff)?,
             shadow: if get("stringeffect").eq_ignore_ascii_case("shadow") {
                 Some(color(opts, "fonteffectcolor", 0xff)?)
@@ -148,12 +167,8 @@ impl Meter {
         let (px, py, pw, ph) = prev.map_or((0., 0., 0., 0.), |m| (m.x, m.y, m.w, m.h));
         let mut x = coordinate(get("x"), px, pw)?;
         let y = coordinate(get("y"), py, ph)?;
-        let w = number(get("w"))? as f32;
-        let h = number(get("h"))? as f32;
-        ensure!(
-            w.is_finite() && h.is_finite() && w > 0. && h > 0.,
-            "requires positive W and H"
-        );
+        let mut w = number(get("w"))? as f32;
+        let mut h = number(get("h"))? as f32;
         let kind = match get("meter").to_ascii_lowercase().as_str() {
             "string" => {
                 let label = Label::parse(opts, values)?;
@@ -182,11 +197,16 @@ impl Meter {
                     color: color(opts, "barcolor", 0x00ff00ff)?,
                 }
             }
-            "image" if opts.contains_key("solidcolor") && !opts.contains_key("imagename") => {
-                Kind::Solid
+            "image" if opts.get("imagename").is_some_and(|name| !name.is_empty()) => {
+                Kind::Image(Picture::parse(opts, &mut w, &mut h)?)
             }
+            "image" if opts.contains_key("solidcolor") => Kind::Solid,
             other => bail!("unsupported meter {other}"),
         };
+        ensure!(
+            w.is_finite() && h.is_finite() && w > 0. && h > 0.,
+            "requires positive W and H"
+        );
         Ok(Self {
             x,
             y,
