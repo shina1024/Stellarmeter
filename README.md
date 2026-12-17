@@ -1,7 +1,7 @@
 # Stellarmeter
 
 Rust と GPUI で Rainmeter スキンを表示する Windows 向けの試作です。
-最初の動作対象は illustro の Clock です。
+illustro の Clock と System で表示を確認しています。
 
 ## 起動
 
@@ -10,6 +10,7 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 ```powershell
 cargo run
 cargo run -- examples/Clock.ini
+cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
 
@@ -17,17 +18,24 @@ cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.in
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
 Rainmeter 本体の起動は不要です。illustro は同梱していません。
 背景画像を使う場合は Clock と同じ階層の @Resources フォルダーも必要です。
-終了するには時計を選択して Alt+F4 を押します。
+通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
+次回起動時には画面内にある座標を復元します。
+
+- `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
+- `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
+
+終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
 
 ## 現在の対応範囲
 
 - UTF-8 と BOM 付き UTF-16LE の INI、Variables の単純置換、MeterStyle
 - Update、ローカル時刻の Time と chrono で解釈できる Format、単一 Measure の %1
 - W と H を指定した String、SolidColor の Image、相対座標 r / R
-- 原寸の背景画像と #@# の解決。背景の分割伸縮には未対応
+- #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
+- CPU（Processor=0）、PhysicalMemory、SwapMemory、数値の UpdateDivider、Percentual、水平 Bar
+- CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。
 
-透明な通常のポップアップとして表示します。デスクトップへの固定、クリック透過、
-位置保存、Bang、Lua、DLL、その他の Measure は未実装です。
+マウスアクション、Bang、Lua、DLL、その他の Measure は未実装です。
 未対応のオプションは無視されることがあります。
 
 ## 検証
