@@ -1,6 +1,7 @@
 mod background;
 mod bang;
 mod desktop;
+mod fetch;
 mod formula;
 mod ini;
 mod input;
@@ -25,6 +26,8 @@ struct Widget {
     locale: Locale,
     background: Option<Arc<RenderImage>>,
     timer: Option<Task<()>>,
+    allow_web: bool,
+    jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
 }
 
 impl Widget {
@@ -35,13 +38,16 @@ impl Widget {
         }
     }
 
-    fn refresh(&mut self) -> Result<bool> {
-        self.skin.tick(self.clock())
+    fn refresh(&mut self, cx: &mut Context<Self>) -> Result<bool> {
+        let changed = self.skin.tick(self.clock())?;
+        self.fetch(cx);
+        Ok(changed)
     }
 
     fn new(
         skin: Skin,
         path: PathBuf,
+        allow_web: bool,
         background: Option<Arc<RenderImage>>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -54,8 +60,10 @@ impl Widget {
             background,
             locale,
             timer: None,
+            allow_web,
+            jobs: Default::default(),
         };
-        if let Err(error) = widget.refresh() {
+        if let Err(error) = widget.refresh(cx) {
             eprintln!("Measure failed: {error:#}");
         }
         widget.start_timer(cx);
@@ -68,7 +76,7 @@ impl Widget {
                 loop {
                     Timer::after(interval).await;
                     if this
-                        .update(cx, |widget, cx| match widget.refresh() {
+                        .update(cx, |widget, cx| match widget.refresh(cx) {
                             Ok(true) => cx.notify(),
                             Ok(false) => {}
                             Err(error) => eprintln!("Measure failed: {error:#}"),
@@ -90,6 +98,8 @@ impl Widget {
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
         self.skin = skin;
+        self.jobs.clear();
+        self.fetch(cx);
         self.start_timer(cx);
         cx.notify();
         Ok(())
@@ -116,13 +126,16 @@ fn skin_path() -> Result<PathBuf> {
 
 fn main() -> Result<()> {
     let (mut desktop_mode, mut through, mut input) = (false, false, None);
+    let mut allow_web = false;
     for arg in env::args_os().skip(1) {
         if arg == "--desktop" {
             desktop_mode = true;
         } else if arg == "--click-through" {
             through = true;
+        } else if arg == "--allow-web" {
+            allow_web = true;
         } else if arg == "--help" {
-            println!("Stellarmeter [--desktop] [--click-through] [skin.ini]");
+            println!("Stellarmeter [--desktop] [--click-through] [--allow-web] [skin.ini]");
             return Ok(());
         } else if input.is_none() && !arg.to_string_lossy().starts_with("--") {
             input = Some(PathBuf::from(arg));
@@ -166,7 +179,7 @@ fn main() -> Result<()> {
                         cx.quit();
                     }
                 }
-                Widget::new(skin, path, background, cx)
+                Widget::new(skin, path, allow_web, background, cx)
             })
         }) {
             eprintln!("Failed to open widget: {error:#}");

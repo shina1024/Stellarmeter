@@ -68,10 +68,14 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
         let section = sections.last_mut().context("option before first section")?;
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or(value);
+        let value = if key == "substitute" {
+            value
+        } else {
+            value
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(value)
+        };
         if key.starts_with("@include") {
             if !value.is_empty() {
                 section.includes.push(value.to_owned());

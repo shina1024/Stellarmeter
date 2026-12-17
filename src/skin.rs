@@ -124,7 +124,7 @@ mod tests {
             },
             None,
         )?;
-        assert_eq!(label.text(&skin.measures.values), "15:59:59");
+        assert_eq!(label.text(&skin.measures.values)?, "15:59:59");
         skin.measures.update(
             &skin.ini,
             Clock {
@@ -133,7 +133,7 @@ mod tests {
             },
             None,
         )?;
-        assert_eq!(label.text(&skin.measures.values), "16:00:00");
+        assert_eq!(label.text(&skin.measures.values)?, "16:00:00");
         Ok(())
     }
 

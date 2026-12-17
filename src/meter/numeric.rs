@@ -39,9 +39,9 @@ impl NumericFormat {
         })
     }
 
-    pub fn format(&self, reading: &Reading) -> String {
+    pub fn format(&self, reading: &Reading) -> Result<String> {
         if let Some(text) = &reading.text {
-            return text.clone();
+            return Ok(text.clone());
         }
         let mut value = if self.percent {
             reading.fraction * 100.
@@ -63,7 +63,9 @@ impl NumericFormat {
                 unit = " ";
             }
         }
-        format!("{:.*}{unit}", self.decimals, value)
+        reading
+            .substitutions
+            .apply(format!("{:.*}{unit}", self.decimals, value))
     }
 }
 
@@ -86,7 +88,7 @@ mod tests {
                 value: number,
                 ..Default::default()
             };
-            assert_eq!(NumericFormat::parse(&opts)?.format(&reading), expected);
+            assert_eq!(NumericFormat::parse(&opts)?.format(&reading)?, expected);
         }
         Ok(())
     }

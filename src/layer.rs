@@ -37,7 +37,7 @@ impl Layer {
         }
         match &self.meter.kind {
             Kind::String(label) => {
-                let text = label.text(values);
+                let text = label.text(values)?;
                 if text != self.text {
                     self.text = text;
                     changed = true;

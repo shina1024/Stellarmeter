@@ -9,7 +9,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         ("measure".into(), "PhysicalMemory".into()),
         ("updatedivider".into(), "2".into()),
     ]);
-    let measure = Measure::parse(&opts)?;
+    let mut measure = Measure::parse(&opts)?;
     let mut schedule = Schedule::parse(&opts)?;
     let mut reading = Reading::default();
     let mut cpu = Cpu::default();
@@ -95,5 +95,39 @@ fn numeric_time_format_can_drive_a_calc_measure() -> Result<()> {
         None,
     )?;
     assert_eq!(measures.values["half"].value, 7.5);
+    Ok(())
+}
+#[test]
+fn reloaded_web_parser_rejects_stale_results_and_updates_child_captures() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Source]
+Measure=WebParser
+URL=https://example.invalid/
+RegExp=(.*):(.*)
+StringIndex=1
+Substitute="":"N/A"
+[Child]
+Measure=WebParser
+URL=[Source]
+StringIndex=2
+"#,
+    )?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    let mut old = Measures::parse(&ini)?;
+    let mut live = Measures::parse(&ini)?;
+    old.update(&ini, clock, None)?;
+    live.update(&ini, clock, None)?;
+    let (_, stale) = old.requests(true).pop().unwrap();
+    let (_, current) = live.requests(true).pop().unwrap();
+    let parts = ["City:15".into(), "City".into(), "15".into()];
+    assert!(live.receive("source", &stale, Some(&parts))?.is_empty());
+    assert_eq!(live.values["source"].text.as_deref(), Some("N/A"));
+    live.receive("source", &current, Some(&parts))?;
+    assert_eq!(live.values["source"].text.as_deref(), Some("City"));
+    assert_eq!(live.values["child"].value, 15.);
     Ok(())
 }

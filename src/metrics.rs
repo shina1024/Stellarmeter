@@ -9,6 +9,7 @@ use windows::Win32::{
 
 #[derive(Default)]
 pub struct Sample {
+    pub traffic: Option<crate::measure::Traffic>,
     pub cpu: Option<f64>,
     pub memory: Option<MEMORYSTATUSEX>,
     pub bin: Option<windows::Win32::UI::Shell::SHQUERYRBINFO>,
