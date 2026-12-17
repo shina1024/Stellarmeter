@@ -1,56 +1,28 @@
 mod background;
 mod desktop;
-mod metrics;
-use std::sync::Arc;
+mod formula;
 mod ini;
+mod measure;
+mod meter;
+mod metrics;
 mod skin;
 
 use anyhow::{Context as _, Result};
 use chrono::{Local, Locale};
 use gpui::{Context, prelude::*, *};
-use skin::{Align, Skin};
-use std::{env, path::PathBuf};
+use meter::{Align, Kind};
+use skin::Skin;
+use std::{env, path::PathBuf, sync::Arc};
 
 struct Widget {
     skin: Skin,
     locale: Locale,
-    values: Vec<String>,
-    cpu: metrics::Cpu,
     background: Option<Arc<RenderImage>>,
 }
 
 impl Widget {
-    fn refresh(&mut self) -> bool {
-        let now = Local::now();
-        let mut changed = false;
-        let mut sample = metrics::Sample::default();
-        for measure in self.skin.measures.values_mut() {
-            match measure.update(&mut sample, &mut self.cpu) {
-                Ok(updated) => changed |= updated,
-                Err(error) => eprintln!("Measure failed: {error}"),
-            }
-        }
-        for (meter, value) in self.skin.meters.iter().zip(&mut self.values) {
-            if let Some(label) = &meter.label {
-                let value_number = meter
-                    .binding
-                    .as_ref()
-                    .and_then(|k| self.skin.measures.get(k))
-                    .map(|m| {
-                        if meter.percent {
-                            f64::from(m.fraction) * 100.
-                        } else {
-                            m.value
-                        }
-                    });
-                let next = label.text(now, self.locale, value_number);
-                if next != *value {
-                    *value = next;
-                    changed = true;
-                }
-            }
-        }
-        changed
+    fn refresh(&mut self) -> Result<bool> {
+        self.skin.measures.update(Local::now(), self.locale)
     }
 
     fn new(skin: Skin, background: Option<Arc<RenderImage>>, cx: &mut Context<Self>) -> Self {
@@ -59,21 +31,24 @@ impl Widget {
             .unwrap_or(Locale::en_US);
         let interval = skin.update;
         let mut widget = Self {
-            values: vec![String::new(); skin.meters.len()],
             skin,
             background,
-            cpu: metrics::Cpu::default(),
             locale,
         };
-        widget.refresh();
+        if let Err(error) = widget.refresh() {
+            eprintln!("Measure failed: {error:#}");
+        }
+        let Some(interval) = interval else {
+            return widget;
+        };
         cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(interval).await;
                 if this
-                    .update(cx, |widget, cx| {
-                        if widget.refresh() {
-                            cx.notify()
-                        }
+                    .update(cx, |widget, cx| match widget.refresh() {
+                        Ok(true) => cx.notify(),
+                        Ok(false) => {}
+                        Err(error) => eprintln!("Measure failed: {error:#}"),
                     })
                     .is_err()
                 {
@@ -96,7 +71,7 @@ impl Render for Widget {
         if let Some(path) = &self.background {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
-        for (meter, value) in self.skin.meters.iter().zip(&self.values) {
+        for meter in &self.skin.meters {
             let mut layer = div()
                 .absolute()
                 .left(px(meter.x))
@@ -105,38 +80,51 @@ impl Render for Widget {
                 .h(px(meter.h))
                 .bg(rgba(meter.color))
                 .overflow_hidden();
-            if let (Some(color), Some(key)) = (meter.bar, &meter.binding) {
-                let fraction = self.skin.measures[key].fraction;
-                layer = layer.child(div().w(px(meter.w * fraction)).h_full().bg(rgba(color)));
-            }
-            if let Some(label) = &meter.label {
-                let text = |offset: f32, color: u32| {
-                    div()
-                        .absolute()
-                        .top(px(offset))
-                        .left(px(offset))
-                        .w_full()
-                        .font_family(label.face.clone())
-                        .text_size(px(label.size))
-                        .line_height(px(meter.h))
-                        .font_weight(if label.bold {
-                            FontWeight::BOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_align(match label.align {
-                            Align::Left => TextAlign::Left,
-                            Align::Center => TextAlign::Center,
-                            Align::Right => TextAlign::Right,
-                        })
-                        .whitespace_nowrap()
-                        .text_color(rgba(color))
-                        .child(value.clone())
-                };
-                if let Some(color) = label.shadow {
-                    layer = layer.child(text(1., color));
+            match &meter.kind {
+                Kind::Solid => {}
+                Kind::Bar {
+                    key,
+                    color,
+                    vertical,
+                } => {
+                    let fraction = self.skin.measures.values[key].fraction as f32;
+                    let fill = div().absolute().left_0().bottom_0().bg(rgba(*color));
+                    layer = layer.child(if *vertical {
+                        fill.w_full().h(px(meter.h * fraction))
+                    } else {
+                        fill.w(px(meter.w * fraction)).h_full()
+                    });
                 }
-                layer = layer.child(text(0., label.color));
+                Kind::String(label) => {
+                    let value = label.text(&self.skin.measures.values);
+                    let text = |offset: f32, color: u32| {
+                        div()
+                            .absolute()
+                            .top(px(offset))
+                            .left(px(offset))
+                            .w_full()
+                            .font_family(label.face.clone())
+                            .text_size(px(label.size))
+                            .line_height(px(meter.h))
+                            .font_weight(if label.bold {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_align(match label.align {
+                                Align::Left => TextAlign::Left,
+                                Align::Center => TextAlign::Center,
+                                Align::Right => TextAlign::Right,
+                            })
+                            .whitespace_nowrap()
+                            .text_color(rgba(color))
+                            .child(value.clone())
+                    };
+                    if let Some(color) = label.shadow {
+                        layer = layer.child(text(1., color));
+                    }
+                    layer = layer.child(text(0., label.color));
+                }
             }
             root = root.child(layer);
         }
