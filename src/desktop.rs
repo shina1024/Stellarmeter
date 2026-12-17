@@ -8,6 +8,10 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{COLORREF, HWND, RECT},
+    Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute,
+    },
     Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
     UI::WindowsAndMessaging::*,
 };
@@ -56,9 +60,20 @@ pub fn setup(window: &Window, path: &Path, desktop: bool, through: bool) -> Resu
     if !desktop {
         flags |= SWP_NOZORDER;
     }
-    // SAFETY: the window is live on this UI thread. Only extended style bits
-    // and position are changed. No callbacks or pointers are retained.
+    // SAFETY: the window is live on this UI thread and DWM copies each
+    // four-byte attribute during the call. Older Windows versions may reject it.
     unsafe {
+        for (attribute, value) in [
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+        ] {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                std::ptr::from_ref(&value).cast(),
+                size_of::<u32>() as u32,
+            );
+        }
         if through || desktop {
             let original = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let mut bits = original | WS_EX_NOACTIVATE.0;

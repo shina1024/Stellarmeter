@@ -1,5 +1,6 @@
 mod network;
 mod substitute;
+mod time;
 mod web;
 pub use network::Traffic;
 use network::{Direction, Network};
@@ -13,10 +14,7 @@ use crate::{
     metrics::{Cpu, Sample},
 };
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{
-    DateTime, Local, Locale,
-    format::{Item, StrftimeItems},
-};
+use chrono::{DateTime, Local, Locale};
 use std::collections::HashMap;
 use storage::Storage;
 
@@ -29,7 +27,7 @@ enum Source {
     Web(Box<Web>),
     Storage(Storage),
     Calc(Formula),
-    Time(Option<String>),
+    Time(time::Time),
 }
 
 #[derive(Default, PartialEq)]
@@ -37,6 +35,7 @@ pub struct Reading {
     pub value: f64,
     pub fraction: f64,
     pub text: Option<String>,
+    pub timestamp: Option<i64>,
     pub substitutions: Substitutions,
 }
 
@@ -98,16 +97,7 @@ impl Measure {
             "calc" => Source::Calc(Formula::parse(
                 opts.get("formula").map_or("0", String::as_str),
             )?),
-            "time" => {
-                let format = opts.get("format").map(|s| s.replace("%#", "%-"));
-                if let Some(fmt) = &format {
-                    ensure!(
-                        !StrftimeItems::new(fmt).any(|i| matches!(i, Item::Error)),
-                        "invalid time format {fmt}"
-                    );
-                }
-                Source::Time(format)
-            }
+            "time" => Source::Time(time::Time::parse(opts)?),
             kind => bail!("unsupported measure {kind}"),
         };
         let divisor = match &source {
@@ -169,18 +159,11 @@ impl Measure {
                 })?;
                 (value, 1.)
             }
-            Source::Time(format) => {
-                let formatted = frame
-                    .now
-                    .format_localized(format.as_deref().unwrap_or("%H:%M:%S"), frame.locale)
-                    .to_string();
-                let value = if format.is_some() {
-                    formatted.trim().parse::<f64>().unwrap_or(0.)
-                } else {
-                    (frame.now.naive_local().and_utc().timestamp() + 11_644_473_600) as f64
-                };
-                text = Some(formatted);
-                (value, 1.)
+            Source::Time(timer) => {
+                let (value, text, stamp) = timer.read(frame.now, frame.locale);
+                let mut reading = self.reading(value, 1., Some(text))?;
+                reading.timestamp = Some(stamp);
+                return Ok(reading);
             }
         };
         self.reading(raw, total, text)
@@ -213,6 +196,7 @@ impl Measure {
             0.
         };
         Ok(Reading {
+            timestamp: None,
             value,
             fraction,
             text: text.map(|s| self.substitutions.apply(s)).transpose()?,

@@ -149,7 +149,11 @@ pub fn expand(input: &str, values: &Readings) -> String {
                 .split_once(':')
                 .unwrap_or((name.trim_start_matches('&'), ""));
             if let Some(reading) = values.get(&key.to_ascii_lowercase()) {
-                if modifier.eq_ignore_ascii_case("percent") {
+                if modifier.eq_ignore_ascii_case("timestamp")
+                    && let Some(stamp) = reading.timestamp
+                {
+                    output.push_str(&stamp.to_string());
+                } else if modifier.eq_ignore_ascii_case("percent") {
                     output.push_str(&format!("{:.0}", reading.fraction * 100.));
                 } else if let Ok(decimals) = modifier.parse::<u8>() {
                     output.push_str(&format!(

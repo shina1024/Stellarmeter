@@ -12,6 +12,20 @@ pub(super) struct Section {
     includes: Vec<String>,
 }
 
+fn legacy(bytes: &[u8], page: u32) -> Result<String> {
+    use windows::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+    ensure!(
+        i32::try_from(bytes.len()).is_ok(),
+        "INI exceeds Windows decoder limit"
+    );
+    let mut output = vec![0u16; bytes.len()];
+    // SAFETY: both slices remain live for the call and fit the signed Win32 lengths.
+    let count =
+        unsafe { MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, bytes, Some(&mut output)) };
+    ensure!(count > 0, "invalid ANSI text for Windows code page {page}");
+    Ok(String::from_utf16(&output[..count as usize])?)
+}
+
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
     let source = if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let (pairs, remainder) = data.as_chunks::<2>();
@@ -23,21 +37,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
     } else if let Ok(text) = std::str::from_utf8(bytes) {
         text.to_owned()
     } else {
-        let japanese =
-            encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes);
-        match japanese {
-            Some(text)
-                if text.contains(
-                    |c: char| matches!(c,'\u{3040}'..='\u{30ff}'|'\u{4e00}'..='\u{9fff}'),
-                ) =>
-            {
-                text.into_owned()
-            }
-            _ => encoding_rs::WINDOWS_1252
-                .decode_without_bom_handling(bytes)
-                .0
-                .into_owned(),
-        }
+        legacy(bytes, windows::Win32::Globalization::CP_ACP)?
     };
     let mut sections = Vec::new();
     let mut seen = HashSet::new();
@@ -146,10 +146,13 @@ mod tests {
 
     #[test]
     fn legacy_western_and_japanese_skin_text_decodes() -> Result<()> {
-        let western = Ini::parse(b"[Label]\nText=\xbb Help")?;
+        let western = legacy(b"[Label]\nText=\xbb Help", 1252)?;
+        let western = Ini::parse(western.as_bytes())?;
         assert_eq!(western.section("label")?["text"], "» Help");
-        let japanese = Ini::parse(b"[Label]\nText=\x93\xfa\x96\x7b\x8c\xea")?;
+        let japanese = legacy(b"[Label]\nText=\x93\xfa\x96\x7b\x8c\xea", 932)?;
+        let japanese = Ini::parse(japanese.as_bytes())?;
         assert_eq!(japanese.section("label")?["text"], "日本語");
+        assert_eq!(legacy(b"\xbb Help", 932)?, "ｻ Help");
         Ok(())
     }
 }

@@ -55,6 +55,16 @@ impl Render for Widget {
                     });
                 }
                 Kind::String(label) => {
+                    let inset = if self
+                        .skin
+                        .config
+                        .get("accuratetext")
+                        .is_some_and(|v| v == "1")
+                    {
+                        0.
+                    } else {
+                        label.size / 6.
+                    };
                     let value = state.text.replace("\r\n", "\n");
                     let wrap = label.wrap && meter.h >= label.size * 1.8;
                     let line_height = if wrap || value.contains('\n') {
@@ -66,8 +76,8 @@ impl Render for Widget {
                         div()
                             .absolute()
                             .top(px(offset))
-                            .left(px(offset))
-                            .w_full()
+                            .left(px(offset + inset))
+                            .w(px((meter.w - 2. * inset).max(0.)))
                             .font_family(label.face.clone())
                             .text_size(px(label.size))
                             .line_height(px(line_height))
