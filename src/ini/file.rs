@@ -18,10 +18,26 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
         ensure!(remainder.is_empty(), "truncated UTF-16 input");
         let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
         String::from_utf16(&units)?
+    } else if let Some(utf8) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        std::str::from_utf8(utf8)?.to_owned()
+    } else if let Ok(text) = std::str::from_utf8(bytes) {
+        text.to_owned()
     } else {
-        std::str::from_utf8(bytes)?
-            .trim_start_matches('\u{feff}')
-            .to_owned()
+        let japanese =
+            encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes);
+        match japanese {
+            Some(text)
+                if text.contains(
+                    |c: char| matches!(c,'\u{3040}'..='\u{30ff}'|'\u{4e00}'..='\u{9fff}'),
+                ) =>
+            {
+                text.into_owned()
+            }
+            _ => encoding_rs::WINDOWS_1252
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned(),
+        }
     };
     let mut sections = Vec::new();
     let mut seen = HashSet::new();
@@ -121,6 +137,15 @@ mod tests {
         let ini=Ini::parse(b"[Variables]\nX=#Y#\nY=#X#\n[Test]\nText=#*X*# #Unknown# #CURRENTSECTION#\n[Bad]\nText=#X#")?;
         assert_eq!(ini.resolve("Test")?["text"], "#X# #Unknown# Test");
         assert!(ini.resolve("Bad").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_western_and_japanese_skin_text_decodes() -> Result<()> {
+        let western = Ini::parse(b"[Label]\nText=\xbb Help")?;
+        assert_eq!(western.section("label")?["text"], "» Help");
+        let japanese = Ini::parse(b"[Label]\nText=\x93\xfa\x96\x7b\x8c\xea")?;
+        assert_eq!(japanese.section("label")?["text"], "日本語");
         Ok(())
     }
 }
