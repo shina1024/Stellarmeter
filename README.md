@@ -36,9 +36,10 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 ## 現在の対応範囲
 
-- UTF-8 と BOM 付き UTF-16LE の INI（UTF-8 として読めない場合は Shift_JIS または Windows-1252 を推定）、`@Include`、変数の入れ子・エスケープ、MeterStyle
+- UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、MeterStyle
 - `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
-- Update、ローカル時刻の Time と chrono で解釈できる Format、複数の Measure を参照する %1・%2 など
+- Time の Format、FormatLocale、固定オフセットの TimeZone、数値と日時文字列の TimeStamp、TimeStampFormat。`FormatLocale` 未指定時は英語、`Local` は OS のロケールを参照します。夏時間コードや Windows 固有の書式すべてには対応していません。
+- Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]` など
 - W と H を指定した String、ClipString の折り返し、相対座標 r / R
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
