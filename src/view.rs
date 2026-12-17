@@ -57,9 +57,24 @@ impl Widget {
     }
 }
 
+fn paint(fill: crate::meter::Fill) -> Background {
+    if fill.start == fill.end {
+        return rgba(fill.start).into();
+    }
+    linear_gradient(
+        (fill.angle + 90.).rem_euclid(360.),
+        linear_color_stop(rgba(fill.start), 0.),
+        linear_color_stop(rgba(fill.end), 1.),
+    )
+}
+
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut root = div().size_full().relative().overflow_hidden();
+        let mut root = div()
+            .bg(paint(self.skin.fill))
+            .size_full()
+            .relative()
+            .overflow_hidden();
         let interactive = input::interactive(&self.skin.config);
         if !interactive {
             root = root.window_control_area(WindowControlArea::Drag);
@@ -72,13 +87,21 @@ impl Render for Widget {
                 continue;
             }
             let meter = &state.meter;
-            let mut layer = div()
+            let outer = div()
                 .absolute()
                 .left(px(meter.x))
                 .top(px(meter.y))
                 .w(px(meter.w))
                 .h(px(meter.h))
-                .bg(rgba(meter.color))
+                .bg(paint(meter.fill))
+                .overflow_hidden();
+            let (w, h) = meter.content_size();
+            let mut layer = div()
+                .absolute()
+                .left(px(meter.padding[0]))
+                .top(px(meter.padding[1]))
+                .w(px(w))
+                .h(px(h))
                 .overflow_hidden();
             match &meter.kind {
                 Kind::Solid => {}
@@ -102,26 +125,26 @@ impl Render for Widget {
                     let fraction = state.fraction;
                     let fill = div().absolute().left_0().bottom_0().bg(rgba(*color));
                     layer = layer.child(if *vertical {
-                        fill.w_full().h(px(meter.h * fraction))
+                        fill.w_full().h(px(h * fraction))
                     } else {
-                        fill.w(px(meter.w * fraction)).h_full()
+                        fill.w(px(w * fraction)).h_full()
                     });
                 }
                 Kind::String(label) => {
                     let inset = label.inset(self.skin.accurate_text());
                     let value = state.text.replace("\r\n", "\n");
-                    let wrap = label.wrap && meter.h >= label.size * 1.8;
+                    let wrap = label.wrap && h >= label.size * 1.8;
                     let line_height = if wrap || value.contains('\n') {
                         label.line_height()
                     } else {
-                        meter.h
+                        h
                     };
                     let text = |offset: f32, color: u32| {
                         div()
                             .absolute()
                             .top(px(offset))
                             .left(px(offset + inset))
-                            .w(px((meter.w - 2. * inset).max(0.)))
+                            .w(px((w - 2. * inset).max(0.)))
                             .font_family(label.face.clone())
                             .text_size(px(label.size))
                             .line_height(px(line_height))
@@ -147,6 +170,7 @@ impl Render for Widget {
                     layer = layer.child(text(0., label.color));
                 }
             }
+            let layer = outer.child(layer);
             root = if input::interactive(&state.section.options) {
                 root.child(input::bind(layer.occlude(), Some(index), cx))
             } else {

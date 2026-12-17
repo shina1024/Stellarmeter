@@ -79,11 +79,12 @@ impl Skin {
                 && let Kind::String(label) = &meter.kind
                 && (label.auto_width || label.auto_height)
             {
+                let [left, top, right, bottom] = meter.padding;
                 let inset = 2. * label.inset(accurate);
                 let width = if label.auto_width {
                     label.max_width
                 } else {
-                    Some(meter.w)
+                    Some(meter.content_size().0)
                 };
                 let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
                 let (w, h) = measure(label, &layer.text, wrap)
@@ -92,10 +93,13 @@ impl Skin {
                     meter.w = (w + inset)
                         .ceil()
                         .max(1.)
-                        .min(label.max_width.unwrap_or(f32::MAX));
+                        .min(label.max_width.unwrap_or(f32::MAX))
+                        + left
+                        + right;
                 }
                 if label.auto_height {
-                    meter.h = h.ceil().max(1.).min(label.max_height.unwrap_or(f32::MAX));
+                    meter.h =
+                        h.ceil().max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
                 }
             }
             meter.place(

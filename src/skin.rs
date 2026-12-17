@@ -3,6 +3,7 @@ use crate::{
     ini::{Ini, Options},
     layer::Layer,
     measure::Measures,
+    meter::{Fill, edges},
     section::Section,
 };
 use anyhow::{Context, Result, ensure};
@@ -15,6 +16,7 @@ pub struct Skin {
     pub initialized: bool,
     pub update: Option<Duration>,
     pub background: Option<PathBuf>,
+    pub fill: Fill,
     frame: layout::Frame,
     pub width: f32,
     pub height: f32,
@@ -36,9 +38,15 @@ impl Skin {
         let config = ini.resolve("rainmeter")?;
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
+        let mode = config.get("backgroundmode").map(String::as_str);
+        let fill = if mode == Some("2") {
+            Fill::parse(&config, 0x808080ff)?
+        } else {
+            Fill::default()
+        };
         let background = config
             .get("background")
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !matches!(mode, Some("1" | "2")))
             .map(|name| root.join(name));
         let (mut width, mut height) = (0_f32, 0_f32);
         if let Some(path) = &background {
@@ -47,20 +55,9 @@ impl Skin {
             width = w as f32;
             height = h as f32;
         }
-        let margins = if config.get("backgroundmode").is_some_and(|m| m == "3") {
-            let values = config
-                .get("backgroundmargins")
-                .context("missing BackgroundMargins")?
-                .split(',')
-                .map(|v| v.trim().parse::<u32>())
-                .collect::<Result<Vec<_>, _>>()?;
-            Some(
-                <[u32; 4]>::try_from(values)
-                    .map_err(|_| anyhow::anyhow!("expected four background margins"))?,
-            )
-        } else {
-            None
-        };
+        let margins = matches!(mode, Some("2" | "3"))
+            .then(|| edges(&config, "backgroundmargins"))
+            .transpose()?;
         let measures = Measures::parse(&ini)?;
         let mut layers = Vec::new();
         for (name, section) in &ini.sections {
@@ -79,6 +76,7 @@ impl Skin {
             initialized: false,
             update,
             background,
+            fill,
             width,
             height,
             layers,
@@ -109,7 +107,7 @@ mod tests {
             bail!("expected panel, clock and date in declaration order")
         };
         let (panel, clock, date) = (&panel.meter, &clock.meter, &date.meter);
-        assert_eq!(panel.color, 0x141d2ae0);
+        assert_eq!(panel.fill.start, 0x141d2ae0);
         assert_eq!((clock.x, clock.y, date.y), (0., 6., 52.));
         let Kind::String(label) = &clock.kind else {
             bail!("missing clock label")

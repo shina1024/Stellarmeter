@@ -11,6 +11,7 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/Day.ini
+cargo run -- examples/Agenda.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
@@ -18,6 +19,8 @@ cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.in
 ```
 
 Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
+
+Agenda.ini は文字列の長さに合わせて表示範囲を変える例です。本文または下段の案内を左クリックすると完了表示に、右クリックすると元に戻ります。
 
 Counter.ini は定期更新を使わず、+1、-1、Reset で値を変えます。5 に達すると IfCondition で色と見出しを切り替えます。
 
@@ -46,7 +49,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、ClipString の折り返し、ClipString=2 の ClipStringW・ClipStringH による上限、相対座標 r / R に対応します。均等割り付けや末尾の省略記号には未対応です。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
-- #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
+- メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
 - CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）

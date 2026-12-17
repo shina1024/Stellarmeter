@@ -95,3 +95,35 @@ fn rejects_invalid_explicit_dimensions() {
         assert!(skin(raw).is_err());
     }
 }
+
+#[test]
+fn padding_affects_total_bounds_and_keeps_inner_wrap_width() -> Result<()> {
+    let mut skin = skin(
+        "BackgroundMode=2\nBackgroundMargins=20,0,7,4\nSolidColor=113355\nSolidColor2=56789ABC\nGradientAngle=-45\n[A]\nMeter=String\nText=abc\nPadding=(Max(2,4)),1,6,3\nClipString=2\nW=25\n[B]\nMeter=String\nText=cd\nY=2R\nPadding=2,3,4,5",
+    )?;
+    skin.reflow(|label, text, width| {
+        assert_eq!(width, if text == "abc" { Some(25.) } else { None });
+        measure(label, text, width)
+    })?;
+    let a = &skin.layers[0].meter;
+    assert_eq!(a.content_size(), (25., 15.));
+    assert_eq!((a.w, a.h), (35., 19.));
+    let b = &skin.layers[1].meter;
+    assert_eq!((b.w, b.y, b.h), (26., 21., 23.));
+    assert_eq!((skin.width, skin.height), (42., 48.));
+    assert_eq!(skin.fill.start, 0x113355ff);
+    assert_eq!(skin.fill.end, 0x56789abc);
+    assert_eq!(skin.fill.angle, 315.);
+    Ok(())
+}
+
+#[test]
+fn malformed_margin_and_padding_options_report_errors() {
+    for raw in [
+        "BackgroundMode=3\nBackgroundMargins=0,0,0\n[A]\nMeter=String",
+        "[A]\nMeter=String\nPadding=0,-1,2,3",
+        "[A]\nMeter=Image\nW=30\nH=20\nSolidColor=123456\nPadding=1,2,3,4,5",
+    ] {
+        assert!(skin(raw).is_err());
+    }
+}
