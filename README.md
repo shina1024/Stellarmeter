@@ -10,6 +10,7 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 ```powershell
 cargo run
 cargo run -- examples/Clock.ini
+cargo run -- examples/Day.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
@@ -29,10 +30,12 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 ## 現在の対応範囲
 
 - UTF-8 と BOM 付き UTF-16LE の INI、Variables の単純置換、MeterStyle
-- Update、ローカル時刻の Time と chrono で解釈できる Format、単一 Measure の %1
+- Update、ローカル時刻の Time と chrono で解釈できる Format、複数の Measure を参照する %1・%2 など
 - W と H を指定した String、SolidColor の Image、相対座標 r / R
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
-- CPU（Processor=0）、PhysicalMemory、SwapMemory、数値の UpdateDivider、Percentual、水平 Bar
+- CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
+- Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
+- MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。
 
 マウスアクション、Bang、Lua、DLL、その他の Measure は未実装です。

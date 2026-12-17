@@ -1,0 +1,83 @@
+use super::*;
+use chrono::TimeZone;
+use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
+
+#[test]
+fn memory_holds_value_between_scheduled_samples() -> Result<()> {
+    let opts = Options::from([
+        ("measure".into(), "PhysicalMemory".into()),
+        ("updatedivider".into(), "2".into()),
+    ]);
+    let mut measure = Measure::parse(&opts)?;
+    let mut reading = Reading::default();
+    let mut cpu = Cpu::default();
+    let mut frame = Frame {
+        now: Local::now(),
+        locale: Locale::en_US,
+        counter: 0,
+        sample: Sample::default(),
+        cpu: &mut cpu,
+    };
+    for (free, expected) in [(75, 0.25), (50, 0.25), (25, 0.75)] {
+        frame.sample = Sample {
+            memory: Some(MEMORYSTATUSEX {
+                ullTotalPhys: 100,
+                ullAvailPhys: free,
+                ..Default::default()
+            }),
+            cpu: None,
+        };
+        if measure.schedule.due() {
+            reading = measure.read(&mut frame, &Readings::new())?;
+        }
+        assert_eq!(reading.fraction, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn measures_use_declaration_order_previous_values_and_dividers() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Previous]
+Measure=Calc
+Formula=Current
+[Current]
+Measure=Calc
+Formula=Current+2
+MaxValue=8
+[Double]
+Measure=Calc
+Formula=cURRent * 2
+UpdateDivider=2
+[Once]
+Measure=Calc
+Formula=Counter
+UpdateDivider=-1
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    for (index, twice) in [4., 4., 12.].into_iter().enumerate() {
+        measures.update(Local::now(), Locale::en_US)?;
+        let values = &measures.values;
+        assert_eq!(values["previous"].value, index as f64 * 2.);
+        assert_eq!(values["current"].fraction, (index + 1) as f64 / 4.);
+        assert_eq!(values["double"].value, twice);
+        assert_eq!(values["once"].value, 1.);
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_time_format_can_drive_a_calc_measure() -> Result<()> {
+    let ini =
+        Ini::parse(b"[Hours]\nMeasure=Time\nFormat=%H\n[Half]\nMeasure=Calc\nFormula=Hours/2")?;
+    let mut measures = Measures::parse(&ini)?;
+    let now = Local
+        .with_ymd_and_hms(2026, 12, 17, 15, 30, 45)
+        .single()
+        .unwrap();
+    measures.update(now, Locale::en_US)?;
+    assert_eq!(measures.values["half"].value, 7.5);
+    Ok(())
+}
