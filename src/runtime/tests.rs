@@ -1,9 +1,10 @@
+mod conditions;
 use super::*;
 use crate::{measure::Clock, section::Target};
 use chrono::{Local, Locale, TimeZone};
 use std::path::Path;
 
-fn noon() -> Clock {
+fn morning() -> Clock {
     Clock {
         now: Local
             .with_ymd_and_hms(2026, 12, 17, 6, 0, 0)
@@ -15,7 +16,7 @@ fn noon() -> Clock {
 
 fn example() -> Result<Skin> {
     let mut skin = Skin::load(Path::new("examples/Day.ini"))?;
-    skin.tick(noon())?;
+    skin.tick(morning())?;
     Ok(skin)
 }
 
@@ -29,7 +30,7 @@ fn click_sequence_updates_measure_meter_and_visibility_together() -> Result<()> 
     assert_eq!(layer(&skin, "percent").text, "25.0%");
     for (expected, hidden) in [(0.75, true), (0.25, false)] {
         let action = layer(&skin, "progress").section.options["leftmouseupaction"].clone();
-        assert!(skin.execute(&action, "progress", noon())?.redraw);
+        assert!(skin.execute(&action, "progress", morning())?.redraw);
         assert_eq!(layer(&skin, "progress").fraction, expected);
         assert_eq!(layer(&skin, "caption").hidden, hidden);
         assert_eq!(layer(&skin, "remaining").hidden, !hidden);
@@ -43,11 +44,11 @@ fn measure_update_does_not_bypass_meter_update() -> Result<()> {
     skin.execute(
         "[!SetVariable Mode 1][!UpdateMeasure Amount]",
         "progress",
-        noon(),
+        morning(),
     )?;
     assert_eq!(skin.measures.values["amount"].value, 1080.);
     assert_eq!(layer(&skin, "percent").text, "25.0%");
-    skin.execute("!UpdateMeter Percent", "progress", noon())?;
+    skin.execute("!UpdateMeter Percent", "progress", morning())?;
     assert_eq!(layer(&skin, "percent").text, "75.0%");
     assert_eq!(layer(&skin, "progress").fraction, 0.25);
     Ok(())
@@ -59,14 +60,14 @@ fn changed_option_precedes_style_until_cleared() -> Result<()> {
     skin.execute(
         r#"[!SetOption Caption Text "At [Clock]"][!SetOption Caption X 24][!UpdateMeter Caption]"#,
         "caption",
-        noon(),
+        morning(),
     )?;
     assert_eq!(layer(&skin, "caption").text, "At 06:00");
     assert_eq!(layer(&skin, "caption").meter.x, 24.);
     skin.execute(
         r#"[!SetOption Caption X ""][!UpdateMeter Caption]"#,
         "caption",
-        noon(),
+        morning(),
     )?;
     assert_eq!(layer(&skin, "caption").meter.x, 18.);
     assert!(
@@ -79,7 +80,7 @@ fn changed_option_precedes_style_until_cleared() -> Result<()> {
 #[test]
 fn forced_measure_update_respects_paused_and_disabled_states() -> Result<()> {
     let mut skin = example()?;
-    let clock = noon();
+    let clock = morning();
     for (state, expected) in [
         ("Pause", 360.),
         ("Unpause", 42.),
@@ -102,12 +103,12 @@ fn forced_measure_update_respects_paused_and_disabled_states() -> Result<()> {
 fn explicit_refresh_and_close_are_distinct_window_effects() -> Result<()> {
     let mut skin = example()?;
     let action = layer(&skin, "progress").section.options["rightmouseupaction"].clone();
-    let refresh = skin.execute(&action, "progress", noon())?;
+    let refresh = skin.execute(&action, "progress", morning())?;
     assert!(refresh.refresh && !refresh.close);
     let close = skin.execute(
         "[!DeactivateConfig][!SetVariable Mode 1]",
         "progress",
-        noon(),
+        morning(),
     )?;
     assert!(close.close && !close.refresh);
     assert_eq!(skin.ini.section("variables")?["mode"], "0");
