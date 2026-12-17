@@ -116,6 +116,9 @@ impl Schedule {
 fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<Options> {
     let mut options = ini.resolve(name)?;
     for (key, value) in &mut options {
+        if key == "url" && value.starts_with('[') && !value.starts_with("[&") {
+            continue;
+        }
         if !key.ends_with("action")
             && !key.starts_with("iftrueaction")
             && !key.starts_with("iffalseaction")

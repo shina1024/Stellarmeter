@@ -1,7 +1,7 @@
 # Stellarmeter
 
 Rust と GPUI で Rainmeter スキンを表示する Windows 向けの試作です。
-illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome で表示を確認しています。
+illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome、Network で表示を確認しています。
 
 ## 起動
 
@@ -24,6 +24,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
+- `--allow-web` は WebParser に HTTP・HTTPS での取得を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
 
@@ -39,6 +40,9 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - #@# の解決、BackgroundMode=3 と BackgroundMargins による背景の分割伸縮
 - CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
+- NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
+- WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。Rust の regex 構文を使い、先読み・後方参照など PCRE 固有の式は対象外です。取得上限は 4 MiB、タイムアウトは 12 秒です。
+- 文字列の Substitute（通常の置換）
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。

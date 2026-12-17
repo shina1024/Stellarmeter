@@ -63,6 +63,7 @@ impl Widget {
                 {
                     eprintln!("Refresh: {error:#}");
                 }
+                self.fetch(cx);
                 if effects.redraw {
                     cx.notify();
                 }

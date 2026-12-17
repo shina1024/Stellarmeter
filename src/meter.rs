@@ -47,12 +47,12 @@ pub struct Label {
 }
 
 impl Label {
-    pub fn text(&self, values: &Readings) -> String {
+    pub fn text(&self, values: &Readings) -> Result<String> {
         let mut text = self.template.clone();
         for (i, key) in self.bindings.iter().enumerate().rev() {
-            text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key]));
+            text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key])?);
         }
-        match self.case.as_str() {
+        Ok(match self.case.as_str() {
             "upper" => text.to_uppercase(),
             "lower" => text.to_lowercase(),
             "proper" => text
@@ -67,7 +67,7 @@ impl Label {
                 })
                 .collect(),
             _ => text,
-        }
+        })
     }
 
     fn parse(opts: &Options, values: &Readings) -> Result<Self> {

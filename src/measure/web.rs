@@ -1,0 +1,227 @@
+use crate::ini::Options;
+use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
+use std::{
+    fs::File,
+    io::Read,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
+use url::Url;
+
+const LIMIT: u64 = 4 * 1024 * 1024;
+static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .build()
+        .into()
+});
+
+pub struct Request {
+    url: Url,
+    pattern: Option<Regex>,
+}
+
+impl Request {
+    pub fn fetch(&self) -> Result<Vec<String>> {
+        let text = match self.url.scheme() {
+            "file" => {
+                ensure!(
+                    self.url.host_str().is_none_or(|host| host == "localhost"),
+                    "file URL must refer to a local path"
+                );
+                let path = self
+                    .url
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid file URL"))?;
+                let mut text = String::new();
+                File::open(path)?
+                    .take(LIMIT + 1)
+                    .read_to_string(&mut text)?;
+                ensure!(text.len() as u64 <= LIMIT, "file too large");
+                text
+            }
+            "http" | "https" => CLIENT
+                .get(self.url.as_str())
+                .call()?
+                .body_mut()
+                .with_config()
+                .limit(LIMIT)
+                .read_to_string()?,
+            _ => bail!("unsupported URL scheme"),
+        };
+        captures(self.pattern.as_ref(), &text)
+    }
+}
+
+fn captures(pattern: Option<&Regex>, input: &str) -> Result<Vec<String>> {
+    let Some(pattern) = pattern else {
+        return Ok(vec![input.to_string()]);
+    };
+    let captures = pattern.captures(input).context("RegExp did not match")?;
+    let mut bytes = 0;
+    let mut output = Vec::new();
+    for matched in captures.iter().take(100) {
+        let text = matched.map_or("", |m| m.as_str());
+        bytes += text.len();
+        ensure!(bytes <= LIMIT as usize * 3, "captured text too large");
+        output.push(text.to_owned());
+    }
+    Ok(output)
+}
+
+enum Input {
+    Parent {
+        name: String,
+        pattern: Option<Regex>,
+    },
+    Fetch(Arc<Request>),
+}
+
+pub struct Web {
+    input: Input,
+    index: usize,
+    second: usize,
+    pub value: String,
+    error: String,
+    remaining: u32,
+    interval: u32,
+    ready: bool,
+}
+
+impl Web {
+    pub fn parse(opts: &Options) -> Result<Self> {
+        let source = opts.get("url").context("WebParser requires URL")?;
+        let pattern = opts
+            .get("regexp")
+            .filter(|p| !p.is_empty())
+            .map(|s| Regex::new(s))
+            .transpose()?;
+        let input = if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            Input::Parent {
+                name: name.to_ascii_lowercase(),
+                pattern,
+            }
+        } else {
+            let url = Url::parse(source)?;
+            ensure!(
+                matches!(url.scheme(), "file" | "http" | "https"),
+                "unsupported WebParser protocol"
+            );
+            Input::Fetch(Arc::new(Request { url, pattern }))
+        };
+        let index = opts
+            .get("stringindex")
+            .map_or(Ok(0), |s| s.parse::<usize>())?;
+        let second = opts
+            .get("stringindex2")
+            .map_or(Ok(0), |s| s.parse::<usize>())?;
+        ensure!(
+            index < 100 && second < 100,
+            "StringIndex must be between 0 and 99"
+        );
+        let interval = opts
+            .get("updaterate")
+            .map_or(Ok(600), |s| s.parse::<u32>())?
+            .max(1);
+        Ok(Self {
+            input,
+            index,
+            second,
+            value: String::new(),
+            error: opts.get("errorstring").cloned().unwrap_or_default(),
+            remaining: 0,
+            interval,
+            ready: false,
+        })
+    }
+
+    pub fn tick(&mut self) {
+        if self.remaining == 0 {
+            self.ready = true;
+            self.remaining = self.interval;
+        }
+        self.remaining -= 1;
+    }
+
+    pub fn take_request(&mut self, allow_web: bool) -> Option<Arc<Request>> {
+        let Input::Fetch(request) = &self.input else {
+            return None;
+        };
+        if !self.ready {
+            return None;
+        }
+        self.ready = false;
+        if !allow_web && request.url.scheme() != "file" {
+            return None;
+        }
+        Some(request.clone())
+    }
+
+    pub fn owns(&self, request: &Arc<Request>) -> bool {
+        matches!(&self.input,Input::Fetch(current) if Arc::ptr_eq(request,current))
+    }
+
+    pub fn accepts(&self, name: &str, job: &Arc<Request>) -> bool {
+        match &self.input {
+            Input::Parent { name: parent, .. } => name == parent,
+            Input::Fetch(_) => self.owns(job),
+        }
+    }
+    pub fn apply(&mut self, parent: &str, data: Option<&[String]>) -> bool {
+        let value = match &self.input {
+            Input::Parent { name, pattern } => {
+                if parent != name {
+                    return false;
+                }
+                let value = data.and_then(|d| d.get(self.index));
+                if let (Some(pattern), Some(value)) = (pattern, value) {
+                    captures(Some(pattern), value)
+                        .ok()
+                        .and_then(|c| c.get(self.second).cloned())
+                } else {
+                    value.cloned()
+                }
+            }
+            Input::Fetch(_) => data.and_then(|d| d.get(self.index)).cloned(),
+        };
+        self.value = value.unwrap_or_else(|| self.error.clone());
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_access_is_opt_in_and_rate_limits_requests() -> Result<()> {
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), "https://example.invalid/".into()),
+            ("updaterate".into(), "2".into()),
+        ]))?;
+        web.tick();
+        assert!(web.take_request(false).is_none());
+        web.tick();
+        assert!(web.take_request(true).is_none());
+        web.tick();
+        assert!(web.take_request(true).is_some());
+        assert!(web.take_request(true).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn child_can_extract_nested_capture() -> Result<()> {
+        let parent = captures(Some(&Regex::new("name=(.*)")?), "name=temp:42")?;
+        let mut child = Web::parse(&Options::from([
+            ("url".into(), "[Weather]".into()),
+            ("stringindex".into(), "1".into()),
+            ("regexp".into(), r"temp:(\d+)".into()),
+            ("stringindex2".into(), "1".into()),
+        ]))?;
+        assert!(!child.apply("other", Some(&parent)));
+        assert!(child.apply("weather", Some(&parent)));
+        assert_eq!(child.value, "42");
+        Ok(())
+    }
+}
