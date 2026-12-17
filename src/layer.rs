@@ -11,6 +11,7 @@ pub struct Layer {
     pub meter: Meter,
     pub hidden: bool,
     pub text: String,
+    pub needs_layout: bool,
     pub fraction: f32,
 }
 
@@ -22,6 +23,7 @@ impl Layer {
             hidden: section.enabled("hidden"),
             section,
             text: String::new(),
+            needs_layout: true,
             fraction: 0.,
         })
     }
@@ -52,6 +54,7 @@ impl Layer {
             }
             Kind::Solid | Kind::Image(_) => {}
         }
+        self.needs_layout |= changed;
         Ok(changed)
     }
 }

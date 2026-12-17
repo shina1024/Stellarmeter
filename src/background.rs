@@ -32,6 +32,9 @@ pub fn load(skin: &Skin) -> Result<Option<Arc<RenderImage>>> {
 }
 
 fn source(index: u32, target: u32, original: u32, start: u32, end: u32) -> u32 {
+    if target <= start.saturating_add(end) {
+        return index.min(original - 1);
+    }
     if index < start {
         index
     } else if index >= target - end {

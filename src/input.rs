@@ -91,7 +91,10 @@ impl Widget {
             eprintln!("Refresh: {error:#}");
         }
         self.fetch(window, cx);
-        if effects.redraw {
+        if effects.redraw || self.skin.first_layout() {
+            if let Err(error) = self.update_layout(window) {
+                eprintln!("Layout: {error:#}");
+            }
             cx.notify();
         }
     }
