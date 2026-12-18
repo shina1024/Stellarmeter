@@ -9,6 +9,14 @@ pub struct Fill {
 }
 
 impl Fill {
+    pub fn solid(color: u32) -> Self {
+        Self {
+            start: color,
+            end: color,
+            angle: 0.,
+        }
+    }
+
     pub fn parse(opts: &Options, default: u32) -> Result<Self> {
         let start = color(opts, "solidcolor", default)?;
         let end = color(opts, "solidcolor2", start)?;
@@ -58,6 +66,10 @@ pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
     let Some(value) = opts.get(key) else {
         return Ok(default);
     };
+    color_value(value).with_context(|| format!("invalid {key}"))
+}
+
+pub fn color_value(value: &str) -> Result<u32> {
     if value.is_ascii() && !value.contains(',') && matches!(value.len(), 6 | 8) {
         let raw = u32::from_str_radix(value, 16)?;
         return Ok(if value.len() == 6 {
@@ -73,6 +85,6 @@ pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
             number(part)?.clamp(0., 255.) as u8;
         count += 1;
     }
-    ensure!(count >= 3, "expected RGB or RGBA for {key}");
+    ensure!(count >= 3, "expected RGB or RGBA");
     Ok(u32::from_be_bytes(parts))
 }

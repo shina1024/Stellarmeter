@@ -1,0 +1,160 @@
+use super::{named, numbers, split, value};
+use crate::{ini::Options, meter::fill::components};
+use anyhow::{Result, bail, ensure};
+use lyon::{
+    math::{Angle, point, vector},
+    path::{ArcFlags, BuilderImpl, Path, Winding, builder::WithSvg, traits::SvgPathBuilder},
+};
+
+type Builder = WithSvg<BuilderImpl>;
+
+pub(super) fn build(opts: &Options, kind: &str, args: &str) -> Result<(Path, bool)> {
+    match kind {
+        "rectangle" => rectangle(&numbers(args)?),
+        "ellipse" => ellipse(&numbers(args)?),
+        "path" | "path1" => path(named(opts, args)?),
+        "arc" | "line" | "curve" => {
+            let fields: Vec<_> = components(args).collect();
+            ensure!(fields.len() >= 4, "missing {kind} coordinates");
+            let mut builder = Path::builder().with_svg();
+            builder.move_to(point(value(fields[0])?, value(fields[1])?));
+            let closed = segment(&mut builder, kind, &fields[2..], true)?;
+            if closed {
+                builder.close();
+            }
+            Ok((builder.build(), closed))
+        }
+        _ => bail!("unsupported shape {kind}"),
+    }
+}
+
+fn rectangle(fields: &[f32]) -> Result<(Path, bool)> {
+    let &[x, y, width, height, ref rest @ ..] = fields else {
+        bail!("expected rectangle X,Y,W,H")
+    };
+    ensure!(
+        rest.len() <= 2 && width >= 0. && height >= 0.,
+        "invalid rectangle size"
+    );
+    let radius = rest.first().copied().unwrap_or(0.);
+    let rx = radius.clamp(0., width / 2.);
+    let ry = rest
+        .get(1)
+        .copied()
+        .unwrap_or(radius)
+        .clamp(0., height / 2.);
+    let mut b = Path::builder().with_svg();
+    let (r, bottom) = (x + width, y + height);
+    if rx == 0. || ry == 0. {
+        b.move_to(point(x, y));
+        b.line_to(point(r, y));
+        b.line_to(point(r, bottom));
+        b.line_to(point(x, bottom));
+    } else {
+        let flags = ArcFlags {
+            large_arc: false,
+            sweep: true,
+        };
+        let radii = vector(rx, ry);
+        b.move_to(point(x + rx, y));
+        for (start, end) in [
+            (point(r - rx, y), point(r, y + ry)),
+            (point(r, bottom - ry), point(r - rx, bottom)),
+            (point(x + rx, bottom), point(x, bottom - ry)),
+            (point(x, y + ry), point(x + rx, y)),
+        ] {
+            b.line_to(start);
+            b.arc_to(radii, Angle::zero(), flags, end);
+        }
+    }
+    b.close();
+    Ok((b.build(), true))
+}
+
+fn ellipse(fields: &[f32]) -> Result<(Path, bool)> {
+    let &[x, y, rx, ref rest @ ..] = fields else {
+        bail!("expected ellipse X,Y,RadiusX")
+    };
+    let ry = rest.first().copied().unwrap_or(rx);
+    ensure!(
+        rest.len() <= 1 && rx >= 0. && ry >= 0.,
+        "invalid ellipse radii"
+    );
+    let mut builder = Path::builder();
+    builder.add_ellipse(
+        point(x, y),
+        vector(rx, ry),
+        Angle::zero(),
+        Winding::Positive,
+    );
+    Ok((builder.build(), true))
+}
+
+fn path(raw: &str) -> Result<(Path, bool)> {
+    let mut parts = raw.split('|');
+    let coords = numbers(parts.next().unwrap_or_default())?;
+    let [x, y] = coords.as_slice() else {
+        bail!("expected path start X,Y")
+    };
+    let mut builder = Path::builder().with_svg();
+    builder.move_to(point(*x, *y));
+    let mut closed = false;
+    let mut segments = 0;
+    for part in parts {
+        let (name, args) = split(part)?;
+        if name == "closepath" {
+            closed = value(args)? != 0.;
+            continue;
+        }
+        let kind = name.strip_suffix("to").unwrap_or_default();
+        let fields: Vec<_> = components(args).collect();
+        segment(&mut builder, kind, &fields, false)?;
+        segments += 1;
+    }
+    ensure!(segments > 0, "empty path");
+    if closed {
+        builder.close();
+    }
+    Ok((builder.build(), closed))
+}
+
+fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<bool> {
+    ensure!(f.len() >= 2, "expected end point");
+    let to = point(value(f[0])?, value(f[1])?);
+    let optional = |index: usize, default: f32| -> Result<f32> {
+        match f.get(index) {
+            None | Some(&"*") => Ok(default),
+            Some(field) => value(field),
+        }
+    };
+    match kind {
+        "line" if f.len() == 2 => {
+            b.line_to(to);
+        }
+        "arc" if f.len() <= 7 + usize::from(ending) => {
+            let rx = optional(2, (to - b.current_position()).length() / 2.)?;
+            let ry = optional(3, rx)?;
+            ensure!(rx >= 0. && ry >= 0., "negative arc radius");
+            let flags = ArcFlags {
+                sweep: optional(5, 0.)? == 0.,
+                large_arc: optional(6, 0.)? != 0.,
+            };
+            b.arc_to(vector(rx, ry), Angle::degrees(optional(4, 0.)?), flags, to);
+            return Ok(ending && optional(7, 0.)? != 0.);
+        }
+        "curve" if (4..=7).contains(&f.len()) => {
+            let ctrl = point(value(f[2])?, value(f[3])?);
+            if f.len() >= 6 {
+                b.cubic_bezier_to(ctrl, point(value(f[4])?, value(f[5])?), to);
+            } else {
+                b.quadratic_bezier_to(ctrl, to);
+            }
+            if f.len() % 2 == 1 {
+                ensure!(ending, "use ClosePath to close a path");
+                return Ok(optional(f.len() - 1, 0.)? != 0.);
+            }
+        }
+        _ => bail!("invalid path segment or arguments: {kind}"),
+    }
+    Ok(false)
+}

@@ -15,6 +15,7 @@ mod metrics;
 mod runtime;
 mod section;
 mod skin;
+mod vector;
 mod view;
 
 use anyhow::{Context as _, Result};
