@@ -1,8 +1,10 @@
+mod mouse;
 use crate::{Widget, ini::Options};
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, ScrollWheelEvent,
-    Window, prelude::*, px,
+    Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection,
+    Pixels, Point, ScrollWheelEvent, Window, prelude::*, px,
 };
+pub use mouse::cursor;
 
 fn button_name(button: MouseButton) -> &'static str {
     match button {
@@ -25,32 +27,39 @@ impl Widget {
         &mut self,
         index: Option<usize>,
         event: &str,
+        position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let action = index
-            .and_then(|i| self.skin.layers.get(i))
-            .and_then(|layer| {
-                layer
-                    .section
-                    .options
-                    .get(event)
-                    .map(|s| (layer.section.name.clone(), s.clone()))
-            })
-            .or_else(|| {
-                self.skin
-                    .config
-                    .get(event)
-                    .map(|s| ("rainmeter".into(), s.clone()))
-            });
-        let Some((name, command)) = action else {
+        let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
+        let layer = index.and_then(|i| self.skin.layers.get(i));
+        let (name, options, bounds) =
+            if let Some(layer) = layer.filter(|l| l.section.options.contains_key(event)) {
+                (
+                    layer.section.name.as_str(),
+                    &layer.section.options,
+                    layer.bounds(),
+                )
+            } else if hover && index.is_some() {
+                return;
+            } else {
+                (
+                    "rainmeter",
+                    &self.skin.config,
+                    [0, 0, self.skin.width as i32, self.skin.height as i32],
+                )
+            };
+        let Some(raw) = options.get(event).filter(|s| !s.is_empty()) else {
             return;
         };
-        if command.is_empty() {
-            return;
+        let command = mouse::expand(raw, position, bounds);
+        let name = name.to_owned();
+        if index.is_some() && !hover {
+            cx.stop_propagation();
         }
         self.run_action(&name, &command, window, cx);
     }
+
     pub fn run_action(
         &mut self,
         name: &str,
@@ -100,25 +109,37 @@ impl Widget {
     }
 }
 
-pub fn bind(element: Div, index: Option<usize>, cx: &mut Context<Widget>) -> impl IntoElement {
+pub fn bind(
+    element: Div,
+    index: Option<usize>,
+    cursor: CursorStyle,
+    cx: &mut Context<Widget>,
+) -> impl IntoElement {
     let mut element = element
         .id(("mouse", index.map_or(0, |i| i + 1)))
-        .cursor_pointer()
+        .cursor(cursor)
         .on_hover(cx.listener(move |this, inside: &bool, window, cx| {
             let event = if *inside {
                 "mouseoveraction"
             } else {
                 "mouseleaveaction"
             };
-            this.dispatch(index, event, window, cx);
+            this.dispatch(index, event, window.mouse_position(), window, cx);
         }))
         .on_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
             let button = button_name(e.button);
-            this.dispatch(index, &format!("{button}mousedownaction"), window, cx);
+            this.dispatch(
+                index,
+                &format!("{button}mousedownaction"),
+                e.position,
+                window,
+                cx,
+            );
             if e.click_count == 2 {
                 this.dispatch(
                     index,
                     &format!("{button}mousedoubleclickaction"),
+                    e.position,
                     window,
                     cx,
                 );
@@ -135,7 +156,13 @@ pub fn bind(element: Div, index: Option<usize>, cx: &mut Context<Widget>) -> imp
             } else {
                 "left"
             };
-            this.dispatch(index, &format!("mousescroll{direction}action"), window, cx);
+            this.dispatch(
+                index,
+                &format!("mousescroll{direction}action"),
+                e.position,
+                window,
+                cx,
+            );
         }));
     for button in MouseButton::all() {
         element = element.on_mouse_up(
@@ -144,6 +171,7 @@ pub fn bind(element: Div, index: Option<usize>, cx: &mut Context<Widget>) -> imp
                 this.dispatch(
                     index,
                     &format!("{}mouseupaction", button_name(e.button)),
+                    e.position,
                     window,
                     cx,
                 );
