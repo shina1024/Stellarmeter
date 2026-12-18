@@ -1,4 +1,5 @@
 mod picture;
+mod roundline;
 mod shape;
 pub use picture::{Fit, Picture};
 mod numeric;
@@ -22,6 +23,7 @@ pub struct Meter {
 
 pub enum Kind {
     String(Label),
+    Roundline(roundline::Roundline),
     Bar {
         color: u32,
         key: String,
@@ -61,6 +63,7 @@ impl Meter {
                 }
                 Kind::String(label)
             }
+            "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(opts, &mut w, &mut h)?)),
             "bar" => {
                 let key = get("measurename").to_ascii_lowercase();

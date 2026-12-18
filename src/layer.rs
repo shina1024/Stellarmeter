@@ -37,7 +37,9 @@ impl Layer {
             self.hidden = self.section.enabled("hidden");
             changed = true;
         }
-        match &self.meter.kind {
+        let bounds = self.meter.content_size();
+        match &mut self.meter.kind {
+            Kind::Roundline(line) => changed |= line.update(values, bounds)?,
             Kind::String(label) => {
                 let text = label.text(values)?;
                 if text != self.text {
