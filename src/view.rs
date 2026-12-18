@@ -216,7 +216,12 @@ impl Render for Widget {
             }
             let layer = outer.child(layer);
             root = if input::interactive(&state.section.options) {
-                root.child(input::bind(layer.occlude(), Some(index), cx))
+                root.child(input::bind(
+                    layer.occlude(),
+                    Some(index),
+                    input::cursor(&state.section.options, &self.skin.config),
+                    cx,
+                ))
             } else {
                 root.child(layer)
             };
@@ -225,7 +230,13 @@ impl Render for Widget {
             root = root.child(editor.draw(window, cx));
         }
         if interactive {
-            input::bind(root, None, cx).into_any_element()
+            input::bind(
+                root,
+                None,
+                input::cursor(&self.skin.config, &self.skin.config),
+                cx,
+            )
+            .into_any_element()
         } else {
             root.into_any_element()
         }
