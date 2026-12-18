@@ -66,7 +66,9 @@ cargo run -- --check examples/Agenda.ini
 - UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、MeterStyle
 - `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
 - Time の Format、FormatLocale、固定オフセットの TimeZone、数値と日時文字列の TimeStamp、TimeStampFormat。`FormatLocale` 未指定時は英語、`Local` は OS のロケールを参照します。夏時間コードや Windows 固有の書式すべてには対応していません。
-- Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]` など
+- Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]`
+- Measure の文字列 `[Name]`、数値 `[Name:]`、桁数・倍率・割合（`[Name:/1024,2]`、`[Name:%,1]`）、MinValue、MaxValue、EncodeURL、EscapeRegExp
+- Meter の X・Y・W・H・XW・YH 参照。たとえば `DynamicVariables=1` と `X=([Title:XW]+8)` を指定すると、Title の右端から 8 ピクセル空けて配置します。
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、ClipString の折り返し、ClipString=2 の ClipStringW・ClipStringH による上限、相対座標 r / R に対応します。均等割り付けや末尾の省略記号には未対応です。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
 - Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。

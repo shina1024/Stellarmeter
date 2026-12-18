@@ -51,6 +51,9 @@ impl Skin {
                 {
                     layer.hidden = switch.apply(layer.hidden);
                     self.ini
+                        .meters
+                        .insert(layer.section.name.clone(), layer.bounds());
+                    self.ini
                         .section_mut(&layer.section.name)
                         .insert("hidden".into(), u8::from(layer.hidden).to_string());
                 }

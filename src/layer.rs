@@ -12,6 +12,7 @@ pub struct Layer {
     pub hidden: bool,
     pub text: String,
     pub needs_layout: bool,
+    pub pending_layout: bool,
     pub fraction: f32,
 }
 
@@ -24,21 +25,48 @@ impl Layer {
             section,
             text: String::new(),
             needs_layout: true,
+            pending_layout: true,
             fraction: 0.,
         })
     }
 
     pub fn update(&mut self, ini: &Ini, prev: Option<&Self>, values: &Readings) -> Result<bool> {
+        self.pending_layout = true;
+        self.refresh(ini, prev, values, false)
+    }
+
+    pub fn bounds(&self) -> [i32; 4] {
+        let m = &self.meter;
+        let (w, h) = if self.hidden {
+            (0, 0)
+        } else {
+            (m.w as i32, m.h as i32)
+        };
+        [m.x as i32, m.y as i32, w, h]
+    }
+
+    pub fn refresh(
+        &mut self,
+        ini: &Ini,
+        prev: Option<&Self>,
+        values: &Readings,
+        reflow: bool,
+    ) -> Result<bool> {
         let mut changed = false;
         if let Some(mut new) = self.section.update(ini, values, |opts| {
             Meter::parse(opts, prev.map(|p| &p.meter), values)
         })? {
             if let (Kind::Graph(next), Kind::Graph(old)) = (&mut new.kind, &mut self.meter.kind) {
                 next.inherit(old);
+                if reflow {
+                    next.discard_latest();
+                }
             }
             self.meter = new;
             self.hidden = self.section.enabled("hidden");
             changed = true;
+        } else if reflow {
+            return Ok(false);
         }
         let bounds = self.meter.content_size();
         match &mut self.meter.kind {

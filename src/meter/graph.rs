@@ -129,6 +129,12 @@ impl Graph {
         })
     }
 
+    pub fn discard_latest(&mut self) {
+        for trace in &mut self.series {
+            trace.history.pop_front();
+        }
+    }
+
     pub fn inherit(&mut self, old: &mut Self) {
         for (trace, prev) in self.series.iter_mut().zip(&mut old.series) {
             if trace.name == prev.name {

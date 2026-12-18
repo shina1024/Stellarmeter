@@ -127,3 +127,47 @@ fn malformed_margin_and_padding_options_report_errors() {
         assert!(skin(raw).is_err());
     }
 }
+
+#[test]
+fn measured_sections_resolve_in_formulas_text_and_actions_before_the_next_tick() -> Result<()> {
+    let mut skin = skin(
+        r#"
+DynamicWindowSize=1
+[A]
+Meter=String
+X=50
+Y=10
+Text=ABCD
+StringAlign=Center
+Padding=2,1,2,1
+[B]
+Meter=String
+X=([A:XW]+4)
+Y=[A:Y]
+Text=[A:W] by [A:H]
+DynamicVariables=1
+[Width]
+Measure=Calc
+Formula=[A:W]
+DynamicVariables=1
+"#,
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["a"], [28, 10, 44, 17]);
+    assert_eq!(skin.layers[1].meter.x, 76.);
+    assert_eq!(skin.layers[1].text, "44 by 17");
+    skin.execute("[!SetOption A Text ABCDEF][!Update]", "a", clock())?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.layers[1].meter.x, 86.);
+    assert_eq!(skin.layers[1].text, "64 by 17");
+    skin.execute(
+        "[!SetVariable Edge [A:XW]][!UpdateMeasure Width]",
+        "b",
+        clock(),
+    )?;
+    assert_eq!(skin.ini.section("variables")?["edge"], "82");
+    assert_eq!(skin.measures.values["width"].value, 64.);
+    skin.execute("[!HideMeter A][!UpdateMeter B][!Redraw]", "b", clock())?;
+    assert_eq!(skin.layers[1].text, "0 by 0");
+    Ok(())
+}

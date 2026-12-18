@@ -80,3 +80,26 @@ fn rejects_unknown_sources_and_unsupported_orientation() {
     assert!(graph(true, "GraphStart=Middle").is_err());
     assert!(graph(false, "GraphOrientation=Diagonal").is_err());
 }
+
+#[test]
+fn relayout_after_measuring_a_string_does_not_duplicate_a_graph_sample() -> Result<()> {
+    use crate::{measure::Clock, meter::Kind, skin::Skin};
+    use chrono::{Local, Locale};
+    let ini = Ini::parse(b"[Rainmeter]\nAccurateText=1\n[Data]\nMeasure=Calc\nFormula=Counter\n[Text]\nMeter=String\nMeasureName=Data\n[History]\nMeter=Line\nMeasureName=Data\nX=[Text:XW]\nW=100\nH=30\nDynamicVariables=1")?;
+    let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+    for i in 1..4 {
+        skin.tick(Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        })?;
+        skin.reflow(|_, _, _| Ok((i as f32 * 10., 25.)))?;
+        let layer = &skin.layers[1];
+        assert_eq!(layer.meter.x, i as f32 * 10.);
+        let Kind::Graph(graph) = &layer.meter.kind else {
+            unreachable!()
+        };
+        assert_eq!(graph.series[0].history.len(), i);
+        assert_eq!(graph.series[0].history[0], i as f64);
+    }
+    Ok(())
+}

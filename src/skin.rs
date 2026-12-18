@@ -34,7 +34,7 @@ impl Skin {
         let root = path.parent().context("missing skin directory")?;
         Self::from_ini(ini, root)
     }
-    pub(crate) fn from_ini(ini: Ini, root: &Path) -> Result<Self> {
+    pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
         let config = ini.resolve("rainmeter")?;
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
@@ -58,6 +58,11 @@ impl Skin {
         let margins = matches!(mode, Some("2" | "3"))
             .then(|| edges(&config, "backgroundmargins"))
             .transpose()?;
+        for (name, opts) in &ini.sections {
+            if opts.contains_key("meter") {
+                ini.meters.insert(name.clone(), [0; 4]);
+            }
+        }
         let measures = Measures::parse(&ini)?;
         let mut layers = Vec::new();
         for (name, section) in &ini.sections {
@@ -67,6 +72,7 @@ impl Skin {
             let section = Section::new(&ini, name, &measures.values)?;
             let layer = Layer::new(section, layers.last(), &measures.values)
                 .with_context(|| format!("[{name}]"))?;
+            ini.meters.insert(name.clone(), layer.bounds());
             layers.push(layer);
         }
         ensure!(!layers.is_empty(), "empty skin");
