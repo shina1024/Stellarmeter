@@ -6,6 +6,7 @@ mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;
+mod graph;
 pub use fill::{Fill, color, edges};
 mod label;
 pub use label::{Align, Label, Vertical};
@@ -24,6 +25,7 @@ pub struct Meter {
 pub enum Kind {
     String(Label),
     Roundline(roundline::Roundline),
+    Graph(Box<graph::Graph>),
     Bar {
         color: u32,
         key: String,
@@ -63,6 +65,11 @@ impl Meter {
                 }
                 Kind::String(label)
             }
+            kind @ ("line" | "histogram") => Kind::Graph(Box::new(graph::Graph::parse(
+                opts,
+                values,
+                kind == "histogram",
+            )?)),
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(opts, &mut w, &mut h)?)),
             "bar" => {

@@ -39,6 +39,8 @@ enum Source {
 #[derive(Default)]
 pub struct Reading {
     pub value: f64,
+    pub min: f64,
+    pub max: f64,
     pub fraction: f64,
     pub text: Option<String>,
     pub timestamp: Option<i64>,
@@ -221,6 +223,8 @@ impl Measure {
         };
         Ok(Reading {
             timestamp: None,
+            min: self.min,
+            max,
             value,
             fraction,
             text: text.map(|s| self.substitutions.apply(s)).transpose()?,

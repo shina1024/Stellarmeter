@@ -23,7 +23,7 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    fn push(&mut self, color: Fill, geometry: VertexBuffers<Point, u16>) {
+    pub fn push(&mut self, color: Fill, geometry: VertexBuffers<Point, u16>) {
         for point in &geometry.vertices {
             self.width = self.width.max(point.x.ceil());
             self.height = self.height.max(point.y.ceil());
