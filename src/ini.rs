@@ -9,6 +9,7 @@ pub type Options = HashMap<String, String>;
 pub struct Ini {
     pub sections: Vec<(String, Options)>,
     builtins: Options,
+    pub meters: HashMap<String, [i32; 4]>,
 }
 
 impl Ini {
@@ -106,6 +107,13 @@ impl Ini {
             merged.insert("imagename".into(), image.to_string_lossy().into_owned());
         }
         Ok(merged)
+    }
+
+    pub fn variable(&self, name: &str) -> Option<&str> {
+        self.builtins
+            .get(name)
+            .or_else(|| self.section("variables").ok()?.get(name))
+            .map(String::as_str)
     }
 
     fn expand(&self, input: &str, section: &str) -> Result<String> {

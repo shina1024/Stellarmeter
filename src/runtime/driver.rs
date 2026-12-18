@@ -88,6 +88,11 @@ impl Work {
                         }
                         let changed =
                             layer.update(&skin.ini, before.last(), &skin.measures.values)?;
+                        if changed {
+                            skin.ini
+                                .meters
+                                .insert(layer.section.name.clone(), layer.bounds());
+                        }
                         self.effects.redraw |= changed && target.is_none();
                         if let Some(action) = layer
                             .section
@@ -105,7 +110,7 @@ impl Work {
                     }
                 }
                 Step::Command(name, command) => {
-                    let bang = Bang::parse(&command, &name, &skin.measures.values)
+                    let bang = Bang::parse(&command, &name, &skin.measures.values, &skin.ini)
                         .with_context(|| format!("action in [{name}]"))?;
                     skin.apply(bang, &mut self)?;
                     if self.effects.close {

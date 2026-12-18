@@ -1,4 +1,5 @@
 use crate::{
+    ini::Ini,
     measure::Readings,
     section::{Target, expand},
 };
@@ -107,14 +108,14 @@ fn tokens(mut rest: &str) -> Result<Vec<&str>> {
 }
 
 impl Bang {
-    pub fn parse(command: &str, current: &str, values: &Readings) -> Result<Self> {
+    pub fn parse(command: &str, current: &str, values: &Readings, ini: &Ini) -> Result<Self> {
         let tokens = tokens(command)?;
         let (head, raw) = tokens.split_first().context("empty action")?;
         let user = values
             .get(&current.to_ascii_lowercase())
             .and_then(|r| r.text.as_deref());
         let resolve = |token: &str| {
-            let value = expand(token, values);
+            let value = expand(token, values, ini);
             if let Some(input) = user
                 && value.contains("$UserInput$")
             {
@@ -208,15 +209,19 @@ mod tests {
         )?;
         assert_eq!(commands.len(), 3);
         let values = Readings::new();
-        let Bang::Option(_, _, text) = Bang::parse(commands[0], "label", &values)? else {
+        let Bang::Option(_, _, text) = Bang::parse(commands[0], "label", &values, &Ini::default())?
+        else {
             bail!("expected option")
         };
         assert_eq!(text, "quoted ] [ value");
-        let Bang::Variable(_, value) = Bang::parse(commands[1], "label", &values)? else {
+        let Bang::Variable(_, value) = Bang::parse(commands[1], "label", &values, &Ini::default())?
+        else {
             bail!("expected variable")
         };
         assert_eq!(value, "([Count] + 1)");
-        let Bang::Option(_, _, empty) = Bang::parse(commands[2], "label", &values)? else {
+        let Bang::Option(_, _, empty) =
+            Bang::parse(commands[2], "label", &values, &Ini::default())?
+        else {
             bail!("expected option")
         };
         assert!(empty.is_empty());
@@ -238,11 +243,12 @@ mod tests {
             r#"[!SetVariable Title "$UserInput$"]["https://example.invalid/?q=$UserInput$"]"#,
         )?;
         assert_eq!(actions.len(), 2);
-        let Bang::Variable(_, text) = Bang::parse(actions[0], "input", &values)? else {
+        let Bang::Variable(_, text) = Bang::parse(actions[0], "input", &values, &Ini::default())?
+        else {
             bail!("expected variable")
         };
         assert_eq!(text, entry);
-        let Bang::Open(args) = Bang::parse(actions[1], "input", &values)? else {
+        let Bang::Open(args) = Bang::parse(actions[1], "input", &values, &Ini::default())? else {
             bail!("expected url")
         };
         let url = url::Url::parse(&args[0])?;

@@ -71,9 +71,19 @@ impl Skin {
     ) -> Result<bool> {
         let previous = (self.width, self.height);
         let accurate = self.accurate_text();
+        let mut changed_before = false;
         for i in 0..self.layers.len() {
             let (before, current) = self.layers.split_at_mut(i);
             let layer = &mut current[0];
+            if changed_before
+                && layer.pending_layout
+                && layer.section.references_geometry
+                && !layer.section.dirty
+                && layer.section.enabled("dynamicvariables")
+            {
+                layer.refresh(&self.ini, before.last(), &self.measures.values, true)?;
+            }
+            layer.pending_layout = false;
             let meter = &mut layer.meter;
             if layer.needs_layout
                 && let Kind::String(label) = &meter.kind
@@ -107,6 +117,11 @@ impl Skin {
                 before.last().map(|p| (&p.meter, p.hidden)),
             )?;
             layer.needs_layout = false;
+            let bounds = layer.bounds();
+            if self.ini.meters.get(&layer.section.name) != Some(&bounds) {
+                self.ini.meters.insert(layer.section.name.clone(), bounds);
+                changed_before = true;
+            }
         }
         if self.frame.initial || self.frame.dynamic {
             self.fit()?;
