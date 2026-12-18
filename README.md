@@ -11,6 +11,7 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/Dial.ini
+cargo run -- examples/Pulse.ini
 cargo run -- examples/Day.ini
 cargo run -- examples/Agenda.ini
 cargo run -- examples/Horizon.ini
@@ -21,6 +22,8 @@ cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.in
 ```
 
 Dial.ini は Shape で文字盤を描き、Roundline の針と外周の帯で現在時刻を表示します。
+
+Pulse.ini は CPU とメモリの使用率を表示します。CPU の履歴をヒストグラムにし、2 系列の折れ線を重ねています。履歴は起動後の実測値で右端から埋まります。
 
 Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
 
@@ -66,6 +69,7 @@ cargo run -- --check examples/Agenda.ini
 - Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]` など
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、ClipString の折り返し、ClipString=2 の ClipStringW・ClipStringH による上限、相対座標 r / R に対応します。均等割り付けや末尾の省略記号には未対応です。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
+- Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
 - Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1。複数の図形、Extend、塗り・線色、2 色の LinearGradient、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Combine、RadialGradient、パスの区間ごとの線設定には未対応です。
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale

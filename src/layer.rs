@@ -30,15 +30,22 @@ impl Layer {
 
     pub fn update(&mut self, ini: &Ini, prev: Option<&Self>, values: &Readings) -> Result<bool> {
         let mut changed = false;
-        if let Some(new) = self.section.update(ini, values, |opts| {
+        if let Some(mut new) = self.section.update(ini, values, |opts| {
             Meter::parse(opts, prev.map(|p| &p.meter), values)
         })? {
+            if let (Kind::Graph(next), Kind::Graph(old)) = (&mut new.kind, &mut self.meter.kind) {
+                next.inherit(old);
+            }
             self.meter = new;
             self.hidden = self.section.enabled("hidden");
             changed = true;
         }
         let bounds = self.meter.content_size();
         match &mut self.meter.kind {
+            Kind::Graph(graph) => {
+                graph.update(values, bounds)?;
+                changed = true;
+            }
             Kind::Roundline(line) => changed |= line.update(values, bounds)?,
             Kind::String(label) => {
                 let text = label.text(values)?;

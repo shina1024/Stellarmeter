@@ -138,6 +138,9 @@ impl Render for Widget {
                 .overflow_hidden();
             match &meter.kind {
                 Kind::Solid => {}
+                Kind::Graph(graph) => {
+                    layer = layer.child(vector(graph.drawing.clone()));
+                }
                 Kind::Roundline(line) => {
                     layer = layer.child(vector(line.drawing.clone()));
                 }
