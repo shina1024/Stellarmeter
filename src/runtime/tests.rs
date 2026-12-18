@@ -1,4 +1,5 @@
 mod conditions;
+mod strings;
 use super::*;
 use crate::{measure::Clock, section::Target};
 use chrono::{Local, Locale, TimeZone};

@@ -1,7 +1,9 @@
 mod events;
 mod network;
+mod string;
 mod substitute;
 mod time;
+mod uptime;
 mod web;
 pub use network::Traffic;
 use network::{Direction, Network};
@@ -22,6 +24,8 @@ use storage::Storage;
 enum Source {
     Cpu,
     Input(String),
+    Text(string::Text),
+    Uptime(uptime::Uptime),
     Ram,
     Swap,
     Network(Network),
@@ -31,7 +35,7 @@ enum Source {
     Time(time::Time),
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub struct Reading {
     pub value: f64,
     pub fraction: f64,
@@ -77,6 +81,8 @@ impl Measure {
                 );
                 Source::Cpu
             }
+            "string" => Source::Text(string::Text::parse(opts)?),
+            "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "plugin"
                 if opts.get("plugin").is_some_and(|v| {
@@ -106,17 +112,22 @@ impl Measure {
             Source::Network(net) => net.divisor(),
             _ => 1.,
         };
+        let invert = !matches!(source, Source::Text(_))
+            && opts.get("invertmeasure").is_some_and(|v| v == "1");
         Ok(Self {
             source,
             events: events::Events::parse(opts)?,
-            substitutions: Substitutions::parse(opts.get("substitute").map_or("", String::as_str))?,
+            substitutions: Substitutions::parse(
+                opts.get("substitute").map_or("", String::as_str),
+                opts.get("regexpsubstitute").is_some_and(|v| v == "1"),
+            )?,
             min: opts.get("minvalue").map_or(Ok(0.), |v| number(v))? / divisor,
             max: opts
                 .get("maxvalue")
                 .map(|v| number(v))
                 .transpose()?
                 .map(|v| v / divisor),
-            invert: opts.get("invertmeasure").is_some_and(|v| v == "1"),
+            invert,
         })
     }
 
@@ -129,6 +140,15 @@ impl Measure {
                 return self.web_reading();
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
+            Source::Text(value) => {
+                text = Some(value.value.clone());
+                (value.number, 1.)
+            }
+            Source::Uptime(timer) => {
+                let (value, formatted) = timer.read();
+                text = Some(formatted);
+                (value, 1.)
+            }
             Source::Input(value) => {
                 text = Some(value.clone());
                 (

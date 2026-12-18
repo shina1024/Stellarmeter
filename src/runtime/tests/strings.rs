@@ -1,0 +1,98 @@
+use super::*;
+use crate::ini::Ini;
+
+fn init(raw: &str) -> Result<Skin> {
+    let mut skin = Skin::from_ini(Ini::parse(raw.as_bytes())?, Path::new("."))?;
+    skin.tick(morning())?;
+    Ok(skin)
+}
+
+#[test]
+fn string_measure_keeps_its_numeric_prefix_before_regex_replacement() -> Result<()> {
+    let mut skin = init(
+        r#"
+[Rainmeter]
+Update=-1
+[Variables]
+Rate=25
+[Speed]
+Measure=String
+String=#Rate# ms
+RegExpSubstitute=1
+Substitute="(\d+) ms":"latency \1"
+InvertMeasure=1
+DynamicVariables=1
+[Seconds]
+Measure=Calc
+Formula=Speed / 1000
+[Output]
+Meter=String
+MeasureName=Speed
+MeasureName2=Seconds
+Text=%1 (%2s)
+NumOfDecimals=3
+"#,
+    )?;
+    assert_eq!(layer(&skin, "output").text, "latency 25 (0.025s)");
+    skin.execute("[!SetVariable Rate 330][!Update]", "output", morning())?;
+    assert_eq!(layer(&skin, "output").text, "latency 330 (0.330s)");
+    Ok(())
+}
+
+#[test]
+fn uptime_uses_absolute_seconds_and_rolls_days_into_hours_unless_shown() -> Result<()> {
+    let mut skin = init(
+        r#"
+[Rainmeter]
+Update=-1
+[Delta]
+Measure=Calc
+Formula=-90065.875
+[Timer]
+Measure=Uptime
+SecondsValue=[Delta]
+DynamicVariables=1
+[Value]
+Meter=String
+MeasureName=Timer
+"#,
+    )?;
+    assert_eq!(layer(&skin, "value").text, "1d 1:01");
+    assert_eq!(skin.measures.values["timer"].value, 90065.);
+    skin.execute(
+        "[!SetOption Timer Format \"%3!02i!:%2!02i!:%1!03i! %%\"][!Update]",
+        "value",
+        morning(),
+    )?;
+    assert_eq!(layer(&skin, "value").text, "25:01:005 %");
+    skin.execute(
+        "[!SetOption Timer AddDaysToHours 0][!Update]",
+        "value",
+        morning(),
+    )?;
+    assert_eq!(layer(&skin, "value").text, "01:01:005 %");
+    Ok(())
+}
+
+#[test]
+fn uptime_without_override_reads_the_system_counter_and_locale_is_available() -> Result<()> {
+    let skin = init(
+        "[Rainmeter]\n[U]\nMeasure=UpTime\n[Input]\nMeasure=String\nString=123 W\nNumberConversionFormat=Locale\n[Label]\nMeter=String\nMeasureName=U",
+    )?;
+    assert!(skin.measures.values["u"].value > 0.);
+    assert_eq!(skin.measures.values["input"].value, 123.);
+    assert!(layer(&skin, "label").text.contains("d "));
+    Ok(())
+}
+
+#[test]
+fn invalid_format_is_a_load_error() {
+    for format in ["%7", "%1!10f!", "%1!900i!", "%2!i"] {
+        assert!(
+            init(&format!(
+                "[Rainmeter]\n[U]\nMeasure=Uptime\nFormat={format}\n[Label]\nMeter=String"
+            ))
+            .is_err()
+        );
+    }
+}
