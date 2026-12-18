@@ -52,7 +52,7 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Solid | Kind::Image(_) => {}
+            Kind::Solid | Kind::Image(_) | Kind::Shape(_) => {}
         }
         self.needs_layout |= changed;
         Ok(changed)

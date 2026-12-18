@@ -10,6 +10,7 @@ dependencies = [
  "chrono",
  "gpui",
  "image",
+ "lyon",
  "raw-window-handle",
  "regex",
  "sys-locale",

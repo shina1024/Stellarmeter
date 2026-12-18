@@ -1,4 +1,5 @@
 mod picture;
+mod shape;
 pub use picture::{Fit, Picture};
 mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
@@ -28,6 +29,7 @@ pub enum Kind {
     },
     Solid,
     Image(Picture),
+    Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
 fn coordinate(value: &str, previous: f32, extent: f32) -> Result<f32> {
@@ -59,6 +61,7 @@ impl Meter {
                 }
                 Kind::String(label)
             }
+            "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(opts, &mut w, &mut h)?)),
             "bar" => {
                 let key = get("measurename").to_ascii_lowercase();
                 ensure!(values.contains_key(&key), "unknown bar measure {key}");

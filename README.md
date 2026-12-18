@@ -12,6 +12,7 @@ cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/Day.ini
 cargo run -- examples/Agenda.ini
+cargo run -- examples/Horizon.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
@@ -21,6 +22,8 @@ cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.in
 Day.ini は時刻から一日の経過率を計算します。割合の行かバーを左クリックすると残り時間の割合に切り替わります。右クリックでスキンを再読み込みします。
 
 Agenda.ini は文字列の長さに合わせて表示範囲を変える例です。本文または下段の案内を左クリックすると完了表示に、右クリックすると元に戻ります。
+
+Horizon.ini は Shape で夕景を描く時計です。時刻の左クリックで秒も表示し、右クリックで元に戻します。
 
 Counter.ini は定期更新を使わず、+1、-1、Reset で値を変えます。5 に達すると IfCondition で色と見出しを切り替えます。
 
@@ -60,6 +63,7 @@ cargo run -- --check examples/Agenda.ini
 - Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]` など
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、ClipString の折り返し、ClipString=2 の ClipStringW・ClipStringH による上限、相対座標 r / R に対応します。均等割り付けや末尾の省略記号には未対応です。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
+- Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1。複数の図形、Extend、塗り・線色、2 色の LinearGradient、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Combine、RadialGradient、パスの区間ごとの線設定には未対応です。
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
 - メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
 - CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar

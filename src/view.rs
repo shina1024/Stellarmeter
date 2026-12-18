@@ -11,19 +11,31 @@ impl Skin {
     }
 }
 
+fn label_font(label: &Label) -> Font {
+    let mut face = font(label.face.clone());
+    if label.bold {
+        face.weight = FontWeight::BOLD;
+    }
+    if label.italic {
+        face.style = FontStyle::Italic;
+    }
+    face
+}
+
+fn natural_height(window: &Window, label: &Label) -> f32 {
+    let system = window.text_system();
+    let face = system.resolve_font(&label_font(label));
+    let size = px(label.size);
+    f32::from(system.ascent(face, size) - system.descent(face, size)).max(1.)
+}
+
 fn measure(
     window: &Window,
     label: &Label,
     text: &str,
     wrap: Option<f32>,
 ) -> anyhow::Result<(f32, f32)> {
-    let mut font = font(label.face.clone());
-    if label.bold {
-        font.weight = FontWeight::BOLD;
-    }
-    if label.italic {
-        font.style = FontStyle::Italic;
-    }
+    let font = label_font(label);
     let text = text.replace("\r\n", "\n");
     let run = TextRun {
         font,
@@ -39,12 +51,16 @@ fn measure(
             .shape_text(text.into(), px(label.size), &[run], wrap.map(px), None)?;
     let mut width = 0_f32;
     let mut height = 0_f32;
+    let spacing = natural_height(window, label);
     for line in lines {
-        let size = line.size(px(label.line_height()));
+        let size = line.size(px(spacing));
         width = width.max(size.width.into());
         height += f32::from(size.height);
     }
-    Ok((width, height.max(label.line_height())))
+    if wrap.is_some() && height > spacing {
+        height += 1.;
+    }
+    Ok((width, height.max(spacing)))
 }
 
 impl Widget {
@@ -66,6 +82,23 @@ fn paint(fill: crate::meter::Fill) -> Background {
         linear_color_stop(rgba(fill.start), 0.),
         linear_color_stop(rgba(fill.end), 1.),
     )
+}
+
+fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let offset = lyon::math::vector(bounds.origin.x.into(), bounds.origin.y.into());
+            for mesh in &drawing.meshes {
+                let mut geometry = mesh.geometry.clone();
+                for vertex in &mut geometry.vertices {
+                    *vertex += offset;
+                }
+                window.paint_path(PathBuilder::build_path(geometry), paint(mesh.color));
+            }
+        },
+    )
+    .size_full()
 }
 
 impl Render for Widget {
@@ -105,6 +138,9 @@ impl Render for Widget {
                 .overflow_hidden();
             match &meter.kind {
                 Kind::Solid => {}
+                Kind::Shape(drawing) => {
+                    layer = layer.child(vector(drawing.clone()));
+                }
                 Kind::Image(pic) => {
                     let fit = match pic.fit {
                         Fit::Fill => ObjectFit::Fill,
@@ -134,7 +170,9 @@ impl Render for Widget {
                     let inset = label.inset(self.skin.accurate_text());
                     let value = state.text.replace("\r\n", "\n");
                     let wrap = label.wrap && h >= label.size * 1.8;
-                    let line_height = if wrap || value.contains('\n') {
+                    let line_height = if label.auto_height {
+                        natural_height(window, label)
+                    } else if wrap || value.contains('\n') {
                         label.line_height()
                     } else {
                         h
