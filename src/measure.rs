@@ -1,3 +1,4 @@
+mod average;
 mod events;
 mod network;
 mod string;
@@ -22,7 +23,7 @@ use std::collections::HashMap;
 use storage::Storage;
 
 enum Source {
-    Cpu,
+    Cpu(Cpu),
     Input(String),
     Text(string::Text),
     Uptime(uptime::Uptime),
@@ -49,17 +50,17 @@ pub type Readings = HashMap<String, Reading>;
 mod collection;
 pub use collection::{Clock, Interrupted, Measures, Pass, WebUpdate};
 
-struct Frame<'a> {
+struct Frame {
     now: DateTime<Local>,
     locale: Locale,
     counter: u64,
     sample: Sample,
-    cpu: &'a mut Cpu,
 }
 
 struct Measure {
     source: Source,
     events: events::Events,
+    average: average::Average,
     min: f64,
     max: Option<f64>,
     invert: bool,
@@ -75,11 +76,9 @@ impl Measure {
             .as_str()
         {
             "cpu" => {
-                ensure!(
-                    opts.get("processor").is_none_or(|p| p == "0"),
-                    "only Processor=0 is supported"
-                );
-                Source::Cpu
+                let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
+                ensure!(n >= 0. && n.fract() == 0., "invalid Processor");
+                Source::Cpu(Cpu::new(n as usize))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
@@ -117,6 +116,7 @@ impl Measure {
         Ok(Self {
             source,
             events: events::Events::parse(opts)?,
+            average: average::Average::parse(opts)?,
             substitutions: Substitutions::parse(
                 opts.get("substitute").map_or("", String::as_str),
                 opts.get("regexpsubstitute").is_some_and(|v| v == "1"),
@@ -131,7 +131,7 @@ impl Measure {
         })
     }
 
-    fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
+    fn read(&mut self, frame: &mut Frame, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
@@ -160,7 +160,7 @@ impl Measure {
                     1.,
                 )
             }
-            Source::Cpu => (frame.sample.cpu(frame.cpu)?, 100.),
+            Source::Cpu(cpu) => (cpu.read(&mut frame.sample.cpu)?, 100.),
             Source::Ram | Source::Swap => {
                 let status = frame.sample.memory()?;
                 let (total, available) = if matches!(self.source, Source::Ram) {
@@ -192,7 +192,7 @@ impl Measure {
         self.reading(raw, total, text)
     }
 
-    fn web_reading(&self) -> Result<Reading> {
+    fn web_reading(&mut self) -> Result<Reading> {
         let Source::Web(web) = &self.source else {
             bail!("not WebParser")
         };
@@ -206,7 +206,8 @@ impl Measure {
         self.reading(value, 1., Some(web.value.clone()))
     }
 
-    fn reading(&self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
+    fn reading(&mut self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
+        let raw = self.average.push(raw);
         let max = self.max.unwrap_or(total);
         let value = if self.invert {
             max + self.min - raw

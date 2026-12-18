@@ -12,13 +12,11 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
     let mut measure = Measure::parse(&opts)?;
     let mut schedule = Schedule::parse(&opts)?;
     let mut reading = Reading::default();
-    let mut cpu = Cpu::default();
     let mut frame = Frame {
         now: Local::now(),
         locale: Locale::en_US,
         counter: 0,
         sample: Sample::default(),
-        cpu: &mut cpu,
     };
     for (free, expected) in [(75, 0.25), (50, 0.25), (25, 0.75)] {
         frame.sample = Sample {
@@ -129,5 +127,31 @@ StringIndex=2
     live.receive("source", &current, Some(&parts))?;
     assert_eq!(live.values["source"].text.as_deref(), Some("City"));
     assert_eq!(live.values["child"].value, 15.);
+    Ok(())
+}
+
+#[test]
+fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Result<()> {
+    let mut ini = Ini::parse(b"[Variables]\nN=2\n[Avg]\nMeasure=Calc\nFormula=#N#\nMaxValue=10\nDynamicVariables=1\nUpdateDivider=2\nAverageSize=3")?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    for (n, expected) in [
+        (2, 2.),
+        (10, 2.),
+        (5, 3.),
+        (1, 3.),
+        (8, 5.),
+        (7, 5.),
+        (2, 5.),
+    ] {
+        ini.section_mut("variables")
+            .insert("n".into(), n.to_string());
+        measures.update(&ini, clock, None)?;
+        assert_eq!(measures.values["avg"].value, expected);
+        assert_eq!(measures.values["avg"].fraction, expected / 10.);
+    }
     Ok(())
 }

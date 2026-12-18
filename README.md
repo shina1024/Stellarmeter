@@ -70,7 +70,7 @@ cargo run -- --check examples/Agenda.ini
 - Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1。複数の図形、Extend、塗り・線色、2 色の LinearGradient、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Combine、RadialGradient、パスの区間ごとの線設定には未対応です。
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
 - メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
-- CPU（Processor=0）、PhysicalMemory、SwapMemory、UpdateDivider、Percentual、水平・垂直 Bar
+- CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
 - WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。Rust の regex 構文を使い、先読み・後方参照など PCRE 固有の式は対象外です。取得上限は 4 MiB、タイムアウトは 12 秒です。
@@ -79,7 +79,7 @@ cargo run -- --check examples/Agenda.ini
 - Substitute の通常置換と RegExpSubstitute=1。正規表現の置換には `\0`（一致全体）と `\1` 以降（キャプチャ）を使用できます。正規表現の対応範囲は WebParser と同じです。
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
-- CPU は最初の測定を基準にし、2回目以降に使用率を表示します。SWAP は Windows のコミット上限と残量から計算します。
+- CPU は Measure ごとの初回測定を基準にし、2回目以降に使用率を表示します。`AverageSize` で直近の更新値の移動平均を取り、初回はその値で計算期間を埋めます。SWAP は Windows のコミット上限と残量から計算します。
 
 ## 条件と更新
 

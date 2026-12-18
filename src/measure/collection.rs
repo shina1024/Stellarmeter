@@ -2,7 +2,7 @@ use super::{Frame, Measure, Reading, Readings};
 use super::{Request, Source};
 use crate::{
     ini::Ini,
-    metrics::{Cpu, Sample},
+    metrics::Sample,
     section::{Section, Target},
 };
 use anyhow::{Context, Result};
@@ -23,7 +23,6 @@ pub struct Measures {
     entries: Vec<(Section, Measure)>,
     pub values: Readings,
     pub counter: u64,
-    cpu: Cpu,
 }
 
 impl Measures {
@@ -47,7 +46,6 @@ impl Measures {
             entries,
             values,
             counter: 0,
-            cpu: Cpu::default(),
         })
     }
 
@@ -94,7 +92,6 @@ impl Measures {
             locale: pass.clock.locale,
             counter: self.counter,
             sample: pass.sample,
-            cpu: &mut self.cpu,
         };
         for (section, measure) in self.entries.iter_mut().skip(pass.index) {
             pass.index += 1;
@@ -103,6 +100,12 @@ impl Measures {
             }
             if let Some(mut new) = section.update(ini, &self.values, Measure::parse)? {
                 new.events.inherit(&measure.events);
+                new.average.inherit(&mut measure.average);
+                if let (Source::Cpu(next), Source::Cpu(previous)) =
+                    (&mut new.source, &measure.source)
+                {
+                    next.inherit(previous);
+                }
                 *measure = new;
             }
             if section.enabled("paused") {
