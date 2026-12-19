@@ -62,6 +62,11 @@ impl Layer {
                     next.discard_latest();
                 }
             }
+            if let (Kind::Button(next), Kind::Button(old)) = (&mut new.kind, &self.meter.kind)
+                && !self.section.enabled("hidden")
+            {
+                next.inherit_input(old);
+            }
             self.meter = new;
             self.hidden = self.section.enabled("hidden");
             changed = true;
@@ -99,7 +104,7 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Solid | Kind::Shape(_) => {}
+            Kind::Solid | Kind::Shape(_) | Kind::Button(_) => {}
         }
         self.needs_layout |= changed;
         Ok(changed)
