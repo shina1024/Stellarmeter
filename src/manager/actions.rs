@@ -87,7 +87,7 @@ impl Manager {
                     Ok(Err(error)) => this.scan_error = Some(format!("{error:#}")),
                     _ => {}
                 }
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.notify();
             });
         })
@@ -103,7 +103,20 @@ impl Manager {
         } else {
             let widget = Widget::load(entry.path.clone(), self.flags)?;
             let origin = self.origin(window, &widget, cx);
-            widget.open(origin, cx)?;
+            let manager = window.window_handle().downcast::<Self>();
+            let path = entry.path.clone();
+            widget.open_at(origin, None, cx, move |result, cx| {
+                if let Some(manager) = manager {
+                    let _ = manager.update(cx, |this, window, cx| {
+                        if let Err(error) = result
+                            && this.current().is_some_and(|e| e.path == path)
+                        {
+                            this.error = Some(format!("{error:#}"));
+                        }
+                        this.sync(window, cx);
+                    });
+                }
+            });
         }
         Ok(())
     }

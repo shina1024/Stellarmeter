@@ -5,7 +5,16 @@ illustro の Clock、System、Disk（1 Disk・2 Disks）、Recycle Bin、Welcome
 
 ## 起動
 
-Windows の Rust MSVC 環境でリポジトリのルートから実行します。
+Windows で Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、リポジトリのルートから実行します。GPUI 0.3 の Windows バックエンドは Direct3D 11 を使用します。リリースビルドには SDK 付属の `fxc.exe` が必要です。[GPUI の Windows 向け環境構築手順](https://github.com/zed-industries/gpui/blob/v0.3.0/docs/src/platforms/windows.md)も参照してください。
+
+管理画面をリリース版で起動するには次を実行します。
+
+```powershell
+cargo build --release --locked
+.\target\release\Stellarmeter.exe --manage
+```
+
+開発中は次のコマンドで直接起動できます。
 
 ```powershell
 cargo run
@@ -166,6 +175,6 @@ Lua、任意の DLL プラグインのロード、ごみ箱の削除操作など
 
 ```powershell
 cargo fmt --check
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
 ```

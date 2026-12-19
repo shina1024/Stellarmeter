@@ -5,14 +5,26 @@ use anyhow::{Context as _, Result};
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
+#[derive(Default)]
+struct Opening(std::collections::HashSet<PathBuf>);
+
+impl Global for Opening {}
+
+fn pending(cx: &App) -> bool {
+    !cx.global::<Opening>().0.is_empty()
+}
+
+fn quit_if_idle(cx: &mut App) {
+    if !pending(cx) && dispatch::idle(cx) && cx.windows().is_empty() {
+        cx.quit();
+    }
+}
+
 pub fn install(cx: &mut App) {
+    cx.set_quit_mode(QuitMode::Explicit);
+    cx.set_global(Opening::default());
     cx.set_global(dispatch::Dispatcher::default());
-    cx.on_window_closed(|cx| {
-        if cx.windows().is_empty() && dispatch::idle(cx) {
-            cx.quit();
-        }
-    })
-    .detach();
+    cx.on_window_closed(|cx, _| quit_if_idle(cx)).detach();
 }
 
 pub fn open_all(widgets: Vec<Widget>, cx: &mut App) {
@@ -23,13 +35,13 @@ pub fn open_all(widgets: Vec<Widget>, cx: &mut App) {
         .collect();
     let origins = arrange(screen, &sizes);
     for (widget, origin) in widgets.into_iter().zip(origins) {
-        if let Err(error) = widget.open(origin, cx) {
-            eprintln!("Failed to open widget: {error:#}");
-        }
+        widget.open_at(origin, None, cx, |result, _| {
+            if let Err(error) = result {
+                eprintln!("Failed to open widget: {error:#}");
+            }
+        });
     }
-    if cx.windows().is_empty() {
-        cx.quit();
-    }
+    quit_if_idle(cx);
 }
 
 fn arrange(screen: Bounds<Pixels>, sizes: &[Size<Pixels>]) -> Vec<Point<Pixels>> {
@@ -95,16 +107,17 @@ impl Widget {
         })
     }
 
-    pub fn open(self, origin: Point<Pixels>, cx: &mut App) -> Result<WindowHandle<Self>> {
-        self.open_at(origin, None, cx)
-    }
-
-    fn open_at(
+    pub fn open_at(
         mut self,
         origin: Point<Pixels>,
         position: Option<(i32, i32)>,
         cx: &mut App,
-    ) -> Result<WindowHandle<Self>> {
+        complete: impl FnOnce(Result<WindowHandle<Self>>, &mut App) + 'static,
+    ) {
+        let path = self.path.clone();
+        if !cx.global_mut::<Opening>().0.insert(path.clone()) {
+            return;
+        }
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -116,7 +129,7 @@ impl Widget {
             is_minimizable: false,
             ..Default::default()
         };
-        cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Stellarmeter");
             cx.new(|cx| {
                 match desktop::setup(
@@ -158,7 +171,17 @@ impl Widget {
                 cx.defer_in(window, Widget::refresh);
                 self
             })
+        });
+        cx.spawn(async move |cx| {
+            let result = opening.await;
+            cx.update(|cx| {
+                cx.global_mut::<Opening>().0.remove(&path);
+                complete(result, cx);
+                dispatch::resume(cx);
+                quit_if_idle(cx);
+            });
         })
+        .detach();
     }
 }
 

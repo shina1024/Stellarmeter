@@ -5,12 +5,13 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
-fastrand = "2.5"
 chrono = { version = "0.4", features = ["unstable-locales"] }
-gpui = { version = "0.2.2", default-features = false, features = ["windows-manifest"] }
+fastrand = "2.5"
+gpui = { version = "0.3.0", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { version = "0.3.0", default-features = false }
 lyon = "1"
 raw-window-handle = { version = "0.6", features = ["std"] }
-windows = { version = "0.61.3", features = [
+windows = { version = "0.101.0", features = [
     "Wdk_System_SystemInformation",
     "Wdk_System_SystemServices",
     "Win32_Globalization",
@@ -32,7 +33,7 @@ windows = { version = "0.61.3", features = [
 ] }
 regex = "1"
 unicode-segmentation = "1"
-ureq = "3.4"
+ureq = "3.6"
 url = "2"
 sys-locale = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff", "webp", "ico"] }

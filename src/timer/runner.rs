@@ -1,6 +1,6 @@
 use super::{List, Request, Step};
 use crate::Widget;
-use gpui::{Context, Task, Timer, Window};
+use gpui::{Context, Task, Window};
 use std::{collections::HashMap, time::Duration};
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -65,7 +65,7 @@ impl Widget {
             for step in steps {
                 let (name, interval, count) = match &step {
                     Step::Wait(delay) => {
-                        Timer::after(*delay).await;
+                        cx.background_executor().timer(*delay).await;
                         continue;
                     }
                     Step::Run {
@@ -77,7 +77,9 @@ impl Widget {
                 };
                 for index in 0..count {
                     if index > 0 {
-                        Timer::after(interval.max(Duration::from_millis(1))).await;
+                        cx.background_executor()
+                            .timer(interval.max(Duration::from_millis(1)))
+                            .await;
                     }
                     let running = this.update_in(cx, |widget, window, cx| {
                         if !widget.timers.owns(&owner, id) {

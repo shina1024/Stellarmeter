@@ -62,7 +62,7 @@ impl Widget {
         self.timer = self.skin.update.map(|interval| {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
-                    Timer::after(interval).await;
+                    cx.background_executor().timer(interval).await;
                     if this.update_in(cx, Self::refresh).is_err() {
                         break;
                     }
@@ -102,19 +102,16 @@ fn main() -> Result<()> {
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
         cli::Command::Check(path) => check::run(&path)?,
-        cli::Command::Manage(folder, flags) => Application::new().run(move |cx| {
+        cli::Command::Manage(folder, flags) => gpui_platform::application().run(move |cx| {
             host::install(cx);
-            if let Err(error) = manager::open(folder, flags, cx) {
-                eprintln!("Failed to open the skin manager: {error:#}");
-                cx.quit();
-            }
+            manager::open(folder, flags, cx);
         }),
         cli::Command::Show(paths, flags) => {
             let widgets = paths
                 .into_iter()
                 .map(|path| Widget::load(path, flags))
                 .collect::<Result<Vec<_>>>()?;
-            Application::new().run(move |cx| {
+            gpui_platform::application().run(move |cx| {
                 host::install(cx);
                 host::open_all(widgets, cx);
             });

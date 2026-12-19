@@ -27,18 +27,18 @@ struct Manager {
     keyboard: Option<actions::Control>,
 }
 
-pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) -> Result<()> {
+pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(936.), px(630.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(736.), px(484.))),
         ..Default::default()
     };
-    let manager = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         window.set_window_title("Stellarmeter   /   スキン管理");
         cx.new(|cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             let mut manager = Manager {
                 flags,
                 sources: library::sources(folder),
@@ -60,14 +60,24 @@ pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) -> Result<()> {
             manager.scan(None, window, cx);
             manager
         })
-    })?;
-    cx.on_window_closed(move |cx| {
-        cx.defer(move |cx| {
-            let _ = manager.update(cx, Manager::sync);
+    });
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| match result {
+            Ok(manager) => cx
+                .on_window_closed(move |cx, _| {
+                    cx.defer(move |cx| {
+                        let _ = manager.update(cx, Manager::sync);
+                    });
+                })
+                .detach(),
+            Err(error) => {
+                eprintln!("Failed to open the skin manager: {error:#}");
+                cx.quit();
+            }
         });
     })
     .detach();
-    Ok(())
 }
 
 pub fn synchronize(rescan: bool, cx: &mut App) {
@@ -200,7 +210,9 @@ impl Manager {
                 if let Some(interval) = widget.skin.update {
                     self.timer = Some(cx.spawn_in(window, async move |this, cx| {
                         loop {
-                            Timer::after(interval.max(Duration::from_millis(250))).await;
+                            cx.background_executor()
+                                .timer(interval.max(Duration::from_millis(250)))
+                                .await;
                             if !matches!(
                                 this.update_in(cx, |this, window, cx| {
                                     let Some(widget) = &mut this.preview else {
