@@ -91,6 +91,20 @@ pub fn scan(sources: &[Source]) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
+pub fn append(entries: &mut Vec<Entry>, additional: Vec<Entry>) -> Option<usize> {
+    let first = additional.first()?.path.clone();
+    let mut paths = entries
+        .iter()
+        .map(|e| e.path.clone())
+        .collect::<HashSet<_>>();
+    entries.extend(
+        additional
+            .into_iter()
+            .filter(|entry| paths.insert(entry.path.clone())),
+    );
+    entries.iter().position(|entry| entry.path == first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +128,17 @@ mod tests {
         let roots = |path| sources(Some(PathBuf::from(path)));
         assert!(scan(&roots("src/skin")).unwrap().is_empty());
         assert!(scan(&roots("tests/fixtures/does-not-exist")).is_err());
+    }
+
+    #[test]
+    fn adding_a_subfolder_selects_it_without_duplicate_rows() -> Result<()> {
+        let scan_folder = |path| scan(&sources(Some(PathBuf::from(path))));
+        let mut current = scan_folder("tests/fixtures/scan")?;
+        let folder = scan_folder("tests/fixtures/scan/Sub")?;
+        assert_eq!(append(&mut current, folder), Some(1));
+        assert_eq!(current.len(), 2);
+        assert_eq!(append(&mut current, scan_folder("examples")?), Some(2));
+        assert_eq!(current[2].group, "examples");
+        Ok(())
     }
 }

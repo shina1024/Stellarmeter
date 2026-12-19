@@ -1,13 +1,16 @@
 use super::Manager;
 use crate::Widget;
 use anyhow::Result;
-use gpui::{Context, KeyDownEvent, Pixels, Point, ScrollStrategy, Window, point, px};
+use gpui::{
+    Context, KeyDownEvent, PathPromptOptions, Pixels, Point, ScrollStrategy, Window, point, px,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {
     All,
     Active,
     List,
+    Folder,
     Scan,
     Reload,
     Toggle,
@@ -16,7 +19,7 @@ pub(super) enum Control {
 impl Manager {
     pub(super) fn enabled(&self, control: Control) -> bool {
         match control {
-            Control::Scan => !self.scanning,
+            Control::Scan | Control::Folder => !self.scanning,
             Control::List => !self.visible.is_empty(),
             Control::All | Control::Active => !self.entries.is_empty(),
             Control::Reload => self.current().is_some(),
@@ -32,11 +35,13 @@ impl Manager {
         }
         match control {
             Control::All | Control::Active => {
+                self.scan_error = None;
                 self.only_active = control == Control::Active;
                 self.sync(window, cx);
                 self.reveal();
             }
-            Control::Scan => self.scan(window, cx),
+            Control::Scan => self.scan(None, window, cx),
+            Control::Folder => self.pick_folder(window, cx),
             Control::List | Control::Toggle => {
                 if !self.enabled(Control::Toggle) {
                     return;
@@ -61,6 +66,32 @@ impl Manager {
             }
         }
         cx.notify();
+    }
+
+    fn pick_folder(&self, window: &Window, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("フォルダーを追加".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = selection.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(Ok(Some(mut paths))) => {
+                        if let Some(folder) = paths.pop() {
+                            this.scan(Some(folder), window, cx);
+                        }
+                    }
+                    Ok(Err(error)) => this.scan_error = Some(format!("{error:#}")),
+                    _ => {}
+                }
+                window.focus(&this.focus);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn toggle(&mut self, window: &Window, cx: &mut Context<Self>) -> Result<()> {
@@ -150,6 +181,7 @@ impl Manager {
                     Control::All,
                     Control::Active,
                     Control::List,
+                    Control::Folder,
                     Control::Scan,
                     Control::Reload,
                     Control::Toggle,
@@ -173,6 +205,7 @@ impl Manager {
                 }
             }
             "enter" | "space" => self.action(self.keyboard.unwrap_or(Control::Toggle), window, cx),
+            "o" if event.keystroke.modifiers.control => self.action(Control::Folder, window, cx),
             "f5" => self.action(
                 if event.keystroke.modifiers.shift || self.current().is_none() {
                     Control::Scan

@@ -55,7 +55,7 @@ pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) -> Result<()> {
                 scroll: UniformListScrollHandle::default(),
                 keyboard: None,
             };
-            manager.scan(window, cx);
+            manager.scan(None, window, cx);
             manager
         })
     })?;
@@ -69,13 +69,16 @@ pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) -> Result<()> {
 }
 
 impl Manager {
-    fn scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn scan(&mut self, folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.scanning {
             return;
         }
         self.scanning = true;
         self.scan_error = None;
-        let sources = self.sources.clone();
+        let sources = match &folder {
+            Some(path) => library::sources(Some(path.clone())),
+            None => self.sources.clone(),
+        };
         let work = cx.background_spawn(async move { library::scan(&sources) });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
@@ -83,10 +86,25 @@ impl Manager {
                 this.scanning = false;
                 match result {
                     Ok(entries) => {
-                        let last = this.current().map(|entry| entry.path.clone());
-                        this.entries = entries;
-                        this.selected =
-                            last.and_then(|p| this.entries.iter().position(|e| e.path == p));
+                        if let Some(folder) = folder {
+                            if entries.is_empty() {
+                                this.scan_error =
+                                    Some(format!("INI がありません。{}", folder.display()));
+                                cx.notify();
+                                return;
+                            }
+                            this.selected = library::append(&mut this.entries, entries);
+                            this.only_active = false;
+                            this.sources.retain(|s| s.directory.is_dir());
+                            if !this.sources.iter().any(|s| s.directory == folder) {
+                                this.sources.extend(library::sources(Some(folder)));
+                            }
+                        } else {
+                            let last = this.current().map(|entry| entry.path.clone());
+                            this.entries = entries;
+                            this.selected =
+                                last.and_then(|p| this.entries.iter().position(|e| e.path == p));
+                        }
                         this.reconcile(true, window, cx);
                         this.reveal();
                     }
@@ -135,7 +153,9 @@ impl Manager {
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan_error = None;
         if self.selected == Some(index) {
+            cx.notify();
             return;
         }
         self.selected = Some(index);
