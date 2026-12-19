@@ -3,7 +3,7 @@ use std::{env, ffi::OsString, path::PathBuf};
 
 pub const USAGE: &str =
     "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [skin.ini ...]
-Stellarmeter --check [skin.ini | folder]";
+Stellarmeter --manage [folder]\nStellarmeter --check [skin.ini | folder]";
 
 #[derive(Clone, Copy, Default)]
 pub struct Flags {
@@ -16,12 +16,14 @@ pub struct Flags {
 pub enum Command {
     Help,
     Check(PathBuf),
+    Manage(Option<PathBuf>, Flags),
     Show(Vec<PathBuf>, Flags),
 }
 
 impl Command {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self> {
         let mut check = false;
+        let mut manage = false;
         let mut flags = Flags::default();
         let mut inputs = Vec::new();
         for arg in args {
@@ -32,9 +34,15 @@ impl Command {
                 Some("--allow-web") => flags.allow_web = true,
                 Some("--allow-launch") => flags.allow_launch = true,
                 Some("--check") => check = true,
+                Some("--manage") => manage = true,
                 Some(value) if value.starts_with("--") => bail!("unexpected argument {arg:?}"),
                 _ => inputs.push(PathBuf::from(arg)),
             }
+        }
+        if manage {
+            ensure!(!check, "choose either --manage or --check");
+            ensure!(inputs.len() <= 1, "--manage accepts at most one folder");
+            return Ok(Self::Manage(inputs.pop(), flags));
         }
         if inputs.is_empty() {
             inputs.push(skin_path()?);
@@ -97,5 +105,23 @@ mod tests {
     #[test]
     fn check_does_not_silently_drop_extra_paths() {
         assert!(Command::parse(["--check", "one", "two"].map(OsString::from)).is_err());
+    }
+
+    #[test]
+    fn manager_accepts_one_optional_root_and_keeps_widget_flags() -> Result<()> {
+        assert!(matches!(
+            Command::parse(["--manage"].map(OsString::from))?,
+            Command::Manage(None, _)
+        ));
+        let args = ["--manage", "examples", "--desktop", "--allow-web"];
+        let Command::Manage(Some(root), flags) = Command::parse(args.map(OsString::from))? else {
+            bail!("expected manager")
+        };
+        assert_eq!(root, PathBuf::from("examples"));
+        assert!(flags.desktop && flags.allow_web);
+        assert!(!flags.through && !flags.allow_launch);
+        assert!(Command::parse(["--manage", "--check"].map(OsString::from)).is_err());
+        assert!(Command::parse(["--manage", "one", "two"].map(OsString::from)).is_err());
+        Ok(())
     }
 }

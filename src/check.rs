@@ -35,7 +35,6 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     files.sort();
-    ensure!(!files.is_empty(), "no skins found under {}", root.display());
     Ok(files)
 }
 
@@ -59,6 +58,11 @@ pub fn run(input: &Path) -> Result<()> {
     } else {
         vec![input.to_owned()]
     };
+    ensure!(
+        !paths.is_empty(),
+        "no skins found under {}",
+        input.display()
+    );
     let clock = Clock {
         now: Local::now(),
         locale: system_locale(),

@@ -12,6 +12,7 @@ mod ini;
 mod input;
 mod launch;
 mod layer;
+mod manager;
 mod measure;
 mod meter;
 mod metrics;
@@ -95,6 +96,13 @@ fn main() -> Result<()> {
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
         cli::Command::Check(path) => check::run(&path)?,
+        cli::Command::Manage(folder, flags) => Application::new().run(move |cx| {
+            host::install(cx);
+            if let Err(error) = manager::open(folder, flags, cx) {
+                eprintln!("Failed to open the skin manager: {error:#}");
+                cx.quit();
+            }
+        }),
         cli::Command::Show(paths, flags) => {
             let widgets = paths
                 .into_iter()
