@@ -1,4 +1,5 @@
-use super::{Frame, Measure, Reading, Readings};
+mod scripts;
+use super::{Frame, Measure, Reading, Readings, script};
 use super::{Request, Source};
 use crate::{
     ini::Ini,
@@ -21,6 +22,7 @@ pub struct WebUpdate {
 }
 pub struct Measures {
     entries: Vec<(Section, Measure)>,
+    scripts: bool,
     pub values: Readings,
     pub counter: u64,
 }
@@ -44,6 +46,7 @@ impl Measures {
         }
         Ok(Self {
             entries,
+            scripts: false,
             values,
             counter: 0,
         })
@@ -63,6 +66,7 @@ pub struct Interrupted {
     pub pass: Pass,
     pub name: String,
     pub actions: Vec<String>,
+    pub commands: Vec<script::Command>,
 }
 
 impl Measures {
@@ -105,16 +109,39 @@ impl Measures {
                 match (&mut new.source, &mut measure.source) {
                     (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
                     (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
+                    (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
                     _ => {}
                 }
                 *measure = new;
             }
-            if section.enabled("paused") {
-                continue;
+            let mut commands = Vec::new();
+            let paused = section.enabled("paused");
+            let disabled = section.enabled("disabled");
+            if self.scripts
+                && let Source::Script(script) = &mut measure.source
+            {
+                let view = script::View {
+                    ini,
+                    section,
+                    values: &self.values,
+                };
+                script.initialize(view, &mut commands)?;
+                if !paused && !disabled {
+                    script.update(view, &mut commands)?;
+                }
             }
-            if section.enabled("disabled") {
-                if let Some(reading) = self.values.get_mut(&section.name) {
+            if paused || disabled {
+                if !paused && let Some(reading) = self.values.get_mut(&section.name) {
                     *reading = Reading::default();
+                }
+                if !commands.is_empty() {
+                    pass.sample = frame.sample;
+                    return Ok(Some(Interrupted {
+                        pass,
+                        name: section.name.clone(),
+                        actions: Vec::new(),
+                        commands,
+                    }));
                 }
                 continue;
             }
@@ -131,12 +158,13 @@ impl Measures {
                 .events
                 .evaluate(section, &self.values, changed)
                 .with_context(|| format!("[{}]", section.name))?;
-            if !actions.is_empty() {
+            if !actions.is_empty() || !commands.is_empty() {
                 pass.sample = frame.sample;
                 return Ok(Some(Interrupted {
                     pass,
                     name: section.name.clone(),
                     actions,
+                    commands,
                 }));
             }
         }

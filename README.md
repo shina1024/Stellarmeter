@@ -29,6 +29,7 @@ cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- examples/Studio/Controls/Controls.ini
 cargo run -- examples/Stopwatch.ini
+cargo run -- --allow-script examples/Calendar.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
@@ -51,6 +52,8 @@ Studio の Controls.ini は操作パネルと時計を一緒に開きます。To
 
 Stopwatch.ini は Rotator の秒針、Bitmap の数字、Button の操作を組み合わせたストップウォッチです。左のボタンで計測を開始・一時停止・再開し、右のボタンでリセットします。数字は分と秒で、100 分経つと 00 分に戻ります。画像は `examples/@Resources/Stopwatch` にあります。
 
+Calendar.ini は Lua で日付を計算し、今日に枠を付けます。左右の矢印で前後の月に移動し、下の Today で今月に戻ります。Lua が無効なときは起動方法を表示します。
+
 引数を省略すると、ユーザーの Documents、Program Files 内の Rainmeter の順に
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
 Rainmeter 本体の起動は不要です。illustro は同梱していません。
@@ -63,6 +66,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--allow-web` は WebParser に HTTP・HTTPS での取得を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
+- `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
 
@@ -169,7 +173,15 @@ cargo run -- --check examples/Agenda.ini
 
 InputText、SysInfo、WebParser、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
 
-Lua、任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
+任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
+
+## Lua スクリプト
+
+`Measure=Script` と `ScriptFile=#@#Calendar.lua` のような指定で、組み込みの Lua 5.1 を使えます。`--check` は指定ファイルの存在と構文を検査します。スクリプト本体と `dofile` は実行しません。
+
+- `Initialize()` は読み込み時に一度、`Update()` は Measure の更新時に呼び出されます。数値と文字列を別々に返すスクリプト、旧式の `GetStringValue()`、`!CommandMeasure` からの関数呼び出しにも対応します。
+- `SKIN` から変数、Measure、Meter の取得、オプション変更、数式評価、変数展開、Bang の実行ができます。`SELF` と取得したオブジェクトからは名前・オプション、Measure の値、Meter の位置やサイズなどを取得できます。Lua からの命令も通常のスキンと同じ外部起動・通信の設定に従います。
+- LuaJIT 固有の機能、`io`、`os`、`package`、`debug`、ファイル書き込みには対応していません。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下の `.lua` ファイルに限ります。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
 未対応のオプションは無視されることがあります。
 
 ## 検証

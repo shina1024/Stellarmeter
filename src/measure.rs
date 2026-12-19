@@ -3,6 +3,8 @@ mod events;
 mod network;
 mod power;
 mod registry;
+mod script;
+pub use script::Command as ScriptCommand;
 mod string;
 mod substitute;
 mod sysinfo;
@@ -34,6 +36,7 @@ enum Source {
     Uptime(uptime::Uptime),
     SysInfo(sysinfo::SysInfo),
     Registry(registry::Registry),
+    Script(Box<script::Script>),
     Power(power::Power),
     Ram,
     Swap,
@@ -116,6 +119,7 @@ impl Measure {
             "actiontimer" => Source::ActionTimer,
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "registry" => Source::Registry(registry::Registry::parse(opts)?),
+            "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
@@ -157,6 +161,10 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer => (0., 1.),
+            Source::Script(script) => {
+                text = script.value.1.take();
+                (script.value.0, 1.)
+            }
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
             Source::Web(web) => {
                 web.tick();

@@ -75,6 +75,7 @@ impl Widget {
         let mut skin = Skin::load_in(&self.path, self.skin.ini.library())?;
         skin.ini.window_position(desktop::bounds(window)?);
         skin.measures.counter = self.skin.measures.counter;
+        skin.measures.allow_scripts(self.flags.allow_script);
         let effects = skin.tick(self.clock())?;
         skin.layout(window)?;
         let image = background::load(&skin)?;

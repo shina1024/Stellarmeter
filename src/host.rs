@@ -118,6 +118,7 @@ impl Widget {
         if !cx.global_mut::<Opening>().0.insert(path.clone()) {
             return;
         }
+        self.skin.measures.allow_scripts(self.flags.allow_script);
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

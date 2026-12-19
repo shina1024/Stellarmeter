@@ -8,6 +8,7 @@ use std::{
 
 pub(super) struct Section {
     pub name: String,
+    pub spelling: String,
     pub values: Options,
     includes: Vec<String>,
 }
@@ -26,19 +27,23 @@ fn legacy(bytes: &[u8], page: u32) -> Result<String> {
     Ok(String::from_utf16(&output[..count as usize])?)
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
-    let source = if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
+pub(crate) fn decode(bytes: &[u8]) -> Result<String> {
+    if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let (pairs, remainder) = data.as_chunks::<2>();
         ensure!(remainder.is_empty(), "truncated UTF-16 input");
         let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-        String::from_utf16(&units)?
+        Ok(String::from_utf16(&units)?)
     } else if let Some(utf8) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        std::str::from_utf8(utf8)?.to_owned()
+        Ok(std::str::from_utf8(utf8)?.to_owned())
     } else if let Ok(text) = std::str::from_utf8(bytes) {
-        text.to_owned()
+        Ok(text.to_owned())
     } else {
-        legacy(bytes, windows::Win32::Globalization::CP_ACP)?
-    };
+        legacy(bytes, windows::Win32::Globalization::CP_ACP)
+    }
+}
+
+pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
+    let source = decode(bytes)?;
     let mut sections = Vec::new();
     let mut seen = HashSet::new();
     let mut duplicate = false;
@@ -53,6 +58,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
             if !duplicate {
                 sections.push(Section {
                     name,
+                    spelling: header.trim().into(),
                     values: Options::new(),
                     includes: Vec::new(),
                 });
@@ -101,6 +107,9 @@ impl Ini {
         let dir = path.parent().context("missing include directory")?;
         let sections = parse(&fs::read(path)?).with_context(|| path.display().to_string())?;
         for section in sections {
+            self.spellings
+                .entry(section.name.clone())
+                .or_insert(section.spelling);
             self.section_mut(&section.name).extend(section.values);
             for include in section.includes {
                 let name = self.expand(&include, &section.name)?;

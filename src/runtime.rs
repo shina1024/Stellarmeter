@@ -103,6 +103,10 @@ impl Skin {
                     work.effects
                         .timers
                         .push(crate::timer::command(section, &action)?);
+                } else if let Some(commands) =
+                    self.measures.script_command(&self.ini, &name, &action)?
+                {
+                    work.script(&name, commands)?;
                 } else if crate::measure::measure_type(self.ini.section(&name)?)?
                     == "recyclemanager"
                     && action.eq_ignore_ascii_case("openbin")
