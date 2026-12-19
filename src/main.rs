@@ -2,6 +2,7 @@ mod background;
 mod bang;
 mod check;
 mod cli;
+mod config;
 mod desktop;
 mod displays;
 mod editor;
@@ -67,7 +68,7 @@ impl Widget {
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        let mut skin = Skin::load(&self.path)?;
+        let mut skin = Skin::load_in(&self.path, self.skin.ini.library())?;
         skin.ini.window_position(desktop::bounds(window)?);
         skin.measures.counter = self.skin.measures.counter;
         let effects = skin.tick(self.clock())?;

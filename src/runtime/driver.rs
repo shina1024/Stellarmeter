@@ -146,6 +146,12 @@ impl Skin {
         work.run(self, clock)
     }
 
+    pub fn receive(&mut self, command: Bang, clock: Clock) -> Result<Effects> {
+        let mut work = Work::default();
+        self.apply(command, &mut work)?;
+        work.run(self, clock)
+    }
+
     pub fn after_fetch(
         &mut self,
         updates: Vec<crate::measure::WebUpdate>,

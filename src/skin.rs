@@ -29,8 +29,12 @@ pub struct Skin {
 
 impl Skin {
     pub fn load(path: &Path) -> Result<Self> {
+        Self::load_in(path, None)
+    }
+
+    pub fn load_in(path: &Path, library: Option<&Path>) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let ini = Ini::load(&path)?;
+        let ini = Ini::load(&path, library)?;
         let root = path.parent().context("missing skin directory")?;
         Self::from_ini(ini, root)
     }

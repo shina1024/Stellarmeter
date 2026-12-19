@@ -78,6 +78,7 @@ impl Section {
     }
 }
 
+#[derive(Clone)]
 pub enum Target {
     All,
     Name(String),

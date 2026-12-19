@@ -68,6 +68,21 @@ pub fn open(folder: Option<PathBuf>, flags: Flags, cx: &mut App) -> Result<()> {
     Ok(())
 }
 
+pub fn synchronize(rescan: bool, cx: &mut App) {
+    for manager in cx
+        .windows()
+        .into_iter()
+        .filter_map(|h| h.downcast::<Manager>())
+    {
+        let _ = manager.update(cx, |this, window, cx| {
+            this.sync(window, cx);
+            if rescan {
+                this.scan(None, window, cx);
+            }
+        });
+    }
+}
+
 impl Manager {
     fn scan(&mut self, folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.scanning {
@@ -134,6 +149,11 @@ impl Manager {
             .filter_map(|handle| handle.downcast::<Widget>())
             .filter_map(|handle| Some((handle.read(cx).ok()?.path.clone(), handle)))
             .collect();
+        let before = self.current().map(|entry| entry.path.clone());
+        library::include_active(&mut self.entries, self.active.keys());
+        let current = before
+            .as_ref()
+            .and_then(|path| self.entries.iter().position(|e| e.path == *path));
         self.visible = self
             .entries
             .iter()
@@ -141,12 +161,11 @@ impl Manager {
             .filter(|(_, entry)| !self.only_active || self.active.contains_key(&entry.path))
             .map(|(i, _)| i)
             .collect();
-        let selected = self
-            .selected
+        let selected = current
             .filter(|i| self.visible.contains(i))
             .or_else(|| self.visible.first().copied());
-        if reload || self.selected != selected {
-            self.selected = selected;
+        self.selected = selected;
+        if reload || before.as_ref() != self.current().map(|e| &e.path) {
             self.preview_selected(window, cx);
         }
         cx.notify();

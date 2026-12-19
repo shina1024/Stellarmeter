@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn include_resolves_resources_and_keeps_order() -> Result<()> {
-        let ini = Ini::load(&std::path::absolute("examples/Day.ini")?)?;
+        let ini = Ini::load(&std::path::absolute("examples/Day.ini")?, None)?;
         let names: Vec<_> = ini.sections.iter().map(|(n, _)| n.as_str()).collect();
         assert!(names.starts_with(&["rainmeter", "variables", "base", "hours"]));
         let opts = ini.resolve("Percent")?;

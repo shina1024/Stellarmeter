@@ -48,10 +48,16 @@ fn restore(file: &Path) -> Option<(i32, i32)> {
     (!monitor.is_invalid()).then_some((x, y))
 }
 
-pub fn setup(window: &Window, path: &Path, desktop: bool, through: bool) -> Result<PathBuf> {
+pub fn setup(
+    window: &Window,
+    path: &Path,
+    desktop: bool,
+    through: bool,
+    position: Option<(i32, i32)>,
+) -> Result<PathBuf> {
     let hwnd = handle(window)?;
     let file = position_file(path)?;
-    let position = restore(&file);
+    let position = position.or_else(|| restore(&file));
     let (x, y) = position.unwrap_or_default();
     let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
     if position.is_none() {

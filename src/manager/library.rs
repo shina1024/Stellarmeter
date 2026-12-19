@@ -18,6 +18,7 @@ pub struct Entry {
     pub title: String,
     pub group: String,
     pub relative: String,
+    temporary: bool,
 }
 
 pub fn sources(directory: Option<PathBuf>) -> Vec<Source> {
@@ -85,14 +86,36 @@ pub fn scan(sources: &[Source]) -> Result<Vec<Entry>> {
                 relative: relative.to_string_lossy().into_owned(),
                 group,
                 path,
+                temporary: false,
             });
         }
     }
     Ok(entries)
 }
 
+pub fn include_active<'a>(entries: &mut Vec<Entry>, active: impl Iterator<Item = &'a PathBuf>) {
+    let mut open: HashSet<_> = active.collect();
+    entries.retain(|entry| open.remove(&entry.path) || !entry.temporary);
+    let mut extra = Vec::from_iter(open);
+    extra.sort();
+    for path in extra {
+        entries.push(Entry {
+            title: path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            group: path.parent().map(name).unwrap_or_default(),
+            relative: path.to_string_lossy().into_owned(),
+            path: path.clone(),
+            temporary: true,
+        });
+    }
+}
+
 pub fn append(entries: &mut Vec<Entry>, additional: Vec<Entry>) -> Option<usize> {
     let first = additional.first()?.path.clone();
+    entries.retain(|e| !e.temporary || !additional.iter().any(|new| new.path == e.path));
     let mut paths = entries
         .iter()
         .map(|e| e.path.clone())
@@ -139,6 +162,24 @@ mod tests {
         assert_eq!(current.len(), 2);
         assert_eq!(append(&mut current, scan_folder("examples")?), Some(2));
         assert_eq!(current[2].group, "examples");
+        Ok(())
+    }
+
+    #[test]
+    fn skins_opened_by_bangs_follow_their_window_until_indexed() -> Result<()> {
+        let folder = sources(Some(PathBuf::from("tests/fixtures/scan/Sub")));
+        let file = std::path::absolute("tests/fixtures/scan/Sub/Clock.INI")?;
+        let mut current = Vec::new();
+        include_active(&mut current, std::iter::once(&file));
+        assert_eq!(current.len(), 1);
+        assert!(current[0].temporary);
+        include_active(&mut current, std::iter::empty());
+        assert!(current.is_empty());
+        include_active(&mut current, std::iter::once(&file));
+        append(&mut current, scan(&folder)?);
+        include_active(&mut current, std::iter::empty());
+        assert_eq!(current.len(), 1);
+        assert!(!current[0].temporary);
         Ok(())
     }
 }

@@ -115,3 +115,34 @@ fn explicit_refresh_and_close_are_distinct_window_effects() -> Result<()> {
     assert_eq!(skin.ini.section("variables")?["mode"], "0");
     Ok(())
 }
+
+#[test]
+fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
+    use crate::bang::HostAction;
+    let mut panel = Skin::load(Path::new("examples/Studio/Controls/Controls.ini"))?;
+    let mut clock = Skin::load(Path::new("examples/Studio/Clock/Compact.ini"))?;
+    let first = panel.tick(morning())?;
+    assert!(
+        matches!(first.host.as_slice(), [HostAction::Activate { config, file: Some(file), toggle: false }]
+        if config == r"Studio\Clock" && file == "Compact.ini")
+    );
+    assert!(panel.tick(morning())?.host.is_empty());
+    clock.tick(morning())?;
+    let command = layer(&panel, "gold").section.options["leftmouseupaction"].clone();
+    let effects = panel.execute(&command, "gold", morning())?;
+    assert_eq!(effects.host.len(), 2);
+    for action in effects.host {
+        let HostAction::Send(Target::Name(target), command) = action else {
+            anyhow::bail!("expected a message for Studio clock");
+        };
+        assert_eq!(target, r"Studio\Clock");
+        clock.receive(*command, morning())?;
+    }
+    assert_eq!(panel.ini.variable("accent"), Some("75E0C1"));
+    assert_eq!(clock.ini.variable("accent"), Some("FFCB78"));
+    assert_eq!(
+        layer(&clock, "clock").section.options["fontcolor"],
+        "FFCB78"
+    );
+    Ok(())
+}

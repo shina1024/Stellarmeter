@@ -14,14 +14,20 @@ pub struct Ini {
 }
 
 impl Ini {
-    pub fn load(path: &Path) -> Result<Self> {
+    pub fn load(path: &Path, library: Option<&Path>) -> Result<Self> {
         let dir = path.parent().context("missing skin directory")?;
+        let skins = library.unwrap_or_else(|| crate::config::library(dir));
         let root = dir
             .ancestors()
-            .find(|p| p.join("@Resources").is_dir())
-            .unwrap_or(dir);
-        let skins = root.parent().unwrap_or(root);
-        let folder = |path: &Path| format!("{}{}", path.display(), std::path::MAIN_SEPARATOR);
+            .find(|p| p.parent() == Some(skins))
+            .unwrap_or(skins);
+        let folder = |path: &Path| {
+            format!(
+                "{}{}",
+                path.display().to_string().trim_end_matches(['/', '\\']),
+                std::path::MAIN_SEPARATOR
+            )
+        };
         let mut ini = Self {
             builtins: Options::from([
                 ("@".into(), folder(&root.join("@Resources"))),
@@ -51,6 +57,10 @@ impl Ini {
         ini.displays.populate(&mut ini.builtins);
         ini.read_file(path, &mut Vec::new())?;
         Ok(ini)
+    }
+
+    pub fn library(&self) -> Option<&Path> {
+        self.builtins.get("skinspath").map(Path::new)
     }
 
     #[cfg(test)]
