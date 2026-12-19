@@ -13,9 +13,10 @@ use network::{Direction, Network};
 use substitute::Substitutions;
 pub use web::Request;
 use web::Web;
+mod calc;
 mod storage;
 use crate::{
-    formula::{Formula, number},
+    formula::number,
     ini::Options,
     metrics::{Cpu, Sample},
 };
@@ -37,7 +38,7 @@ enum Source {
     Network(Network),
     Web(Box<Web>),
     Storage(Storage),
-    Calc(Formula),
+    Calc(calc::Calc),
     Time(time::Time),
 }
 
@@ -121,9 +122,7 @@ impl Measure {
             "webparser" => Source::Web(Box::new(Web::parse(opts)?)),
             "freediskspace" => Source::Storage(Storage::disk(opts)?),
             "recyclemanager" => Source::Storage(Storage::recycle(opts)?),
-            "calc" => Source::Calc(Formula::parse(
-                opts.get("formula").map_or("0", String::as_str),
-            )?),
+            "calc" => Source::Calc(calc::Calc::parse(opts)?),
             "time" => Source::Time(time::Time::parse(opts)?),
             kind => bail!("unsupported measure {kind}"),
         };
@@ -193,18 +192,7 @@ impl Measure {
                 };
                 (total.saturating_sub(available) as f64, total as f64)
             }
-            Source::Calc(formula) => {
-                let value = formula.eval(&mut |name| {
-                    if let Some(reading) = values.get(name) {
-                        Ok(reading.value)
-                    } else if name == "counter" {
-                        Ok(frame.counter as f64)
-                    } else {
-                        bail!("unknown measure {name}")
-                    }
-                })?;
-                (value, 1.)
-            }
+            Source::Calc(calc) => (calc.read(values, frame.counter)?, 1.),
             Source::Time(timer) => {
                 let (value, text, stamp) = timer.read(frame.now, frame.locale);
                 let mut reading = self.reading(value, 1., Some(text))?;

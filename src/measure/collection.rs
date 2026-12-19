@@ -102,10 +102,10 @@ impl Measures {
             if let Some(mut new) = section.update(ini, &self.values, Measure::parse)? {
                 new.events.inherit(&measure.events);
                 new.average.inherit(&mut measure.average);
-                if let (Source::Cpu(next), Source::Cpu(previous)) =
-                    (&mut new.source, &measure.source)
-                {
-                    next.inherit(previous);
+                match (&mut new.source, &mut measure.source) {
+                    (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
+                    (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
+                    _ => {}
                 }
                 *measure = new;
             }
