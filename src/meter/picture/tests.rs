@@ -1,0 +1,89 @@
+use super::*;
+use crate::measure::Reading;
+use image::{Rgba, RgbaImage};
+
+#[test]
+fn measure_names_override_static_files_and_compose_numbered_templates() -> Result<()> {
+    let values = Readings::from([
+        (
+            "theme".into(),
+            Reading {
+                text: Some("Sun".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "count".into(),
+            Reading {
+                value: 12.,
+                ..Default::default()
+            },
+        ),
+    ]);
+    let mut opts = Options::from([
+        ("imagename".into(), "ignored.png".into()),
+        ("measurename".into(), "Theme".into()),
+        ("measurename2".into(), "Count".into()),
+    ]);
+    let bindings = bindings(&opts, &values)?;
+    assert_eq!(filename(&opts, &bindings, &values)?, "Sun");
+    opts.insert("imagename".into(), "%1-%2.png".into());
+    assert_eq!(filename(&opts, &bindings, &values)?, "Sun-12.png");
+    Ok(())
+}
+
+#[test]
+fn a_bound_picture_changes_at_update_and_reuses_unchanged_frames() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    RgbaImage::from_pixel(10, 16, Rgba([26, 43, 71, 255])).save(directory.path().join("0.png"))?;
+    RgbaImage::from_pixel(18, 6, Rgba([81, 14, 33, 255])).save(directory.path().join("1.png"))?;
+    let mut values = Readings::from([("state".into(), Reading::default())]);
+    let opts = Options::from([
+        (
+            "imagepath".into(),
+            directory.path().to_string_lossy().into_owned(),
+        ),
+        ("measurename".into(), "State".into()),
+        ("imagerotate".into(), "90".into()),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    let mut picture = Picture::parse(&opts, &values, &mut w, &mut h)?;
+    assert_eq!(picture.update(&opts, &values)?, Some((16., 10.)));
+    let first = picture.image.as_ref().unwrap().clone();
+    assert_eq!(&first.as_bytes(0).unwrap()[..4], &[71, 43, 26, 255]);
+    assert_eq!(picture.update(&opts, &values)?, None);
+    assert!(Arc::ptr_eq(&first, picture.image.as_ref().unwrap()));
+    values.get_mut("state").unwrap().value = 1.;
+    assert_eq!(picture.update(&opts, &values)?, Some((6., 18.)));
+    assert_ne!(picture.image.as_ref().unwrap().id, first.id);
+    values.get_mut("state").unwrap().text = Some(String::new());
+    assert_eq!(picture.update(&opts, &values)?, Some((1., 1.)));
+    assert!(picture.image.is_none());
+    Ok(())
+}
+
+#[test]
+fn hardcoded_files_load_before_the_first_update_and_respect_aspect() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let data = RgbaImage::from_pixel(24, 12, Rgba([210, 70, 31, 255]));
+    for ext in ["png", "bmp", "jpg", "tiff", "gif", "webp", "ico"] {
+        let file = directory.path().join(format!("sample.{ext}"));
+        if ext == "jpg" {
+            image::DynamicImage::ImageRgba8(data.clone())
+                .to_rgb8()
+                .save(&file)?;
+        } else {
+            data.save(&file)?;
+        }
+        let opts = Options::from([
+            ("imagename".into(), file.to_string_lossy().into_owned()),
+            ("imagecrop".into(), "2,1,20,10".into()),
+            ("imagetint".into(), "FFFFFFFF".into()),
+        ]);
+        let (mut w, mut h) = (72., 0.);
+        let picture = Picture::parse(&opts, &Readings::default(), &mut w, &mut h)?;
+        assert!(picture.image.is_some());
+        assert_eq!((w, h), (72., 36.));
+    }
+    Ok(())
+}

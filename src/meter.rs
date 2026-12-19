@@ -7,9 +7,21 @@ use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;
 mod graph;
-pub use fill::{Fill, color, edges};
+pub use fill::{Fill, color, components, edges};
 mod label;
 pub use label::{Align, Label, Vertical};
+
+fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    let mut key = "measurename".to_string();
+    while let Some(name) = opts.get(&key).filter(|s| !s.is_empty()) {
+        let name = name.to_ascii_lowercase();
+        ensure!(values.contains_key(&name), "unknown measure {name}");
+        names.push(name);
+        key = format!("measurename{}", names.len() + 1);
+    }
+    Ok(names)
+}
 
 pub struct Meter {
     anchor: (f32, f32),
@@ -32,7 +44,7 @@ pub enum Kind {
         vertical: bool,
     },
     Solid,
-    Image(Picture),
+    Image(Box<Picture>),
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
@@ -90,10 +102,14 @@ impl Meter {
                     color: color(opts, "barcolor", 0x00ff00ff)?,
                 }
             }
-            "image" if opts.get("imagename").is_some_and(|name| !name.is_empty()) => {
-                Kind::Image(Picture::parse(opts, &mut w, &mut h)?)
+            "image"
+                if ["imagename", "measurename"]
+                    .iter()
+                    .any(|key| opts.get(*key).is_some_and(|s| !s.is_empty())) =>
+            {
+                Kind::Image(Box::new(Picture::parse(opts, values, &mut w, &mut h)?))
             }
-            "image" if opts.contains_key("solidcolor") => Kind::Solid,
+            "image" => Kind::Solid,
             other => bail!("unsupported meter {other}"),
         };
         ensure!(

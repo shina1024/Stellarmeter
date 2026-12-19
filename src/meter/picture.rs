@@ -1,52 +1,172 @@
-use crate::{formula::number, ini::Options};
-use anyhow::{Context, Result, bail};
-use std::path::PathBuf;
+use super::{bindings, edges, numeric::NumericFormat};
+use crate::{ini::Options, measure::Readings, raster};
+use anyhow::{Result, bail, ensure};
+use gpui::RenderImage;
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
+
+#[cfg(test)]
+mod tests;
 
 pub struct Picture {
-    pub path: PathBuf,
-    pub alpha: f32,
-    pub grayscale: bool,
+    bindings: Vec<String>,
+    requested: (f32, f32),
+    loaded: Option<(PathBuf, Option<SystemTime>, Option<SystemTime>)>,
+    mask: Option<(PathBuf, Options)>,
+    pub image: Option<Arc<RenderImage>>,
     pub fit: Fit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Fit {
     Fill,
     Contain,
     Cover,
 }
 
+pub fn path(opts: &Options, name: &str) -> PathBuf {
+    let mut path = PathBuf::from(opts.get("imagepath").map_or("", String::as_str)).join(name);
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    path
+}
+
+fn filename(opts: &Options, bindings: &[String], values: &Readings) -> Result<String> {
+    let mut name = opts.get("imagename").cloned().unwrap_or_default();
+    let Some(first) = bindings.first() else {
+        return Ok(name);
+    };
+    let numeric = NumericFormat::parse(&Options::new())?;
+    let mut replaced = false;
+    for (index, binding) in bindings.iter().enumerate().rev() {
+        let token = format!("%{}", index + 1);
+        if name.contains(&token) {
+            replaced = true;
+            name = name.replace(&token, &numeric.format(&values[binding])?);
+        }
+    }
+    if replaced {
+        Ok(name)
+    } else {
+        numeric.format(&values[first])
+    }
+}
+
 impl Picture {
-    pub fn parse(opts: &Options, width: &mut f32, height: &mut f32) -> Result<Self> {
-        let mut path = PathBuf::from(&opts["imagename"]);
-        if path.extension().is_none() {
-            path.set_extension("png");
-        }
-        let (w, h) = image::image_dimensions(&path).with_context(|| path.display().to_string())?;
-        match (*width > 0., *height > 0.) {
-            (true, true) => {}
-            (false, false) => {
-                *width = w as f32;
-                *height = h as f32;
-            }
-            (true, false) => *height = *width * (h as f32 / w as f32),
-            (false, true) => *width = *height * (w as f32 / h as f32),
-        }
+    pub fn parse(
+        opts: &Options,
+        values: &Readings,
+        width: &mut f32,
+        height: &mut f32,
+    ) -> Result<Self> {
         let fit = match opts.get("preserveaspectratio").map(String::as_str) {
             None | Some("0") => Fit::Fill,
             Some("1") => Fit::Contain,
             Some("2") => Fit::Cover,
             Some(value) => bail!("invalid PreserveAspectRatio {value}"),
         };
-        let alpha = opts
-            .get("imagealpha")
-            .map_or(Ok(255.), |s| number(s))?
-            .clamp(0., 255.) as f32
-            / 255.;
-        Ok(Self {
-            path,
-            fit,
-            alpha,
-            grayscale: opts.get("greyscale").is_some_and(|s| s == "1"),
-        })
+        let mask = opts
+            .get("maskimagename")
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                let options = opts
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        Some((key.strip_prefix("mask")?.to_owned(), value.clone()))
+                    })
+                    .collect::<Options>();
+                (path(&options, name), options)
+            });
+        let mut picture = Self {
+            bindings: bindings(opts, values)?,
+            requested: (*width, *height),
+            loaded: None,
+            image: None,
+            fit: if mask.is_some() { Fit::Fill } else { fit },
+            mask,
+        };
+        if picture.bindings.is_empty() && !opts.get("dynamicvariables").is_some_and(|v| v == "1") {
+            if let Some((w, h)) = picture.update(opts, values)? {
+                (*width, *height) = (w, h);
+            }
+        } else {
+            *width = width.max(1.);
+            *height = height.max(1.);
+        }
+        Ok(picture)
+    }
+
+    pub fn update(&mut self, opts: &Options, values: &Readings) -> Result<Option<(f32, f32)>> {
+        let dynamic = opts.get("dynamicvariables").is_some_and(|s| s == "1");
+        if self.loaded.is_some() && !dynamic && self.bindings.is_empty() {
+            return Ok(None);
+        }
+        let name = filename(opts, &self.bindings, values)?;
+        if name.is_empty() {
+            self.loaded = None;
+            return Ok(self
+                .image
+                .take()
+                .map(|_| (self.requested.0.max(1.), self.requested.1.max(1.))));
+        }
+        let path = path(opts, &name);
+        let modified = |path: &PathBuf| {
+            if dynamic {
+                path.metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+            } else {
+                None
+            }
+        };
+        let timestamp = modified(&path);
+        let mask_timestamp = self.mask.as_ref().and_then(|(p, _)| modified(p));
+        let key = (path, timestamp, mask_timestamp);
+        if self.loaded.as_ref() == Some(&key) {
+            return Ok(None);
+        }
+        let mut pixels = raster::load(&key.0, opts)?;
+        let mask = self
+            .mask
+            .as_ref()
+            .map(|(file, opts)| raster::load(file, opts))
+            .transpose()?;
+        let natural = mask.as_ref().unwrap_or(&pixels);
+        let (width, height) = (natural.width() as f32, natural.height() as f32);
+        let (mut w, mut h) = self.requested;
+        let tile = mask.is_none() && opts.get("tile").is_some_and(|value| value == "1");
+        match (w > 0., h > 0.) {
+            (true, true) => {}
+            (false, false) => (w, h) = (width, height),
+            (true, false) => {
+                h = if tile {
+                    height
+                } else {
+                    (w * height / width).round().max(1.)
+                }
+            }
+            (false, true) => {
+                w = if tile {
+                    width
+                } else {
+                    (h * width / height).round().max(1.)
+                }
+            }
+        }
+        ensure!(
+            w.is_finite() && h.is_finite() && w <= 16384. && h <= 16384.,
+            "invalid meter size"
+        );
+        let (tw, th) = (w.ceil() as u32, h.ceil() as u32);
+        if let Some(mask) = mask {
+            pixels = raster::mask(&pixels, &mask, tw, th)?;
+        } else if tile {
+            pixels = raster::tile(pixels, tw, th)?;
+        } else if self.fit == Fit::Fill && opts.contains_key("scalemargins") {
+            pixels = raster::stretch(pixels, tw, th, edges(opts, "scalemargins")?)?;
+        }
+        self.loaded = Some(key);
+        self.image = Some(raster::render(pixels));
+        Ok(Some((w, h)))
     }
 }

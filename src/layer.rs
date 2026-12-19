@@ -89,7 +89,15 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Solid | Kind::Image(_) | Kind::Shape(_) => {}
+            Kind::Image(picture) => {
+                if let Some((w, h)) = picture.update(&self.section.options, values)? {
+                    let [left, top, right, bottom] = self.meter.padding;
+                    self.meter.w = w + left + right;
+                    self.meter.h = h + top + bottom;
+                    changed = true;
+                }
+            }
+            Kind::Solid | Kind::Shape(_) => {}
         }
         self.needs_layout |= changed;
         Ok(changed)

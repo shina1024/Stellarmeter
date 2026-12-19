@@ -1,0 +1,215 @@
+use super::check_size;
+use crate::{formula::number, ini::Options, meter::components};
+use anyhow::{Result, bail, ensure};
+use image::{Rgba, RgbaImage, imageops};
+
+pub(super) fn crop(pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
+    let Some(value) = opts.get("imagecrop") else {
+        return Ok(pixels);
+    };
+    let parts = components(value).map(number).collect::<Result<Vec<_>>>()?;
+    ensure!(
+        (4..=5).contains(&parts.len()),
+        "expected X,Y,W,H[,Origin] in ImageCrop"
+    );
+    let (w, h) = (parts[2] as u32, parts[3] as u32);
+    check_size(w, h)?;
+    let (sw, sh) = pixels.dimensions();
+    let (ox, oy) = match parts.get(4).copied().unwrap_or(1.) as i32 {
+        1 => (0, 0),
+        2 => (sw, 0),
+        3 => (sw, sh),
+        4 => (0, sh),
+        5 => (sw / 2, sh / 2),
+        mode => bail!("invalid ImageCrop origin {mode}"),
+    };
+    let x = (parts[0] + f64::from(ox)) as i32;
+    let y = (parts[1] + f64::from(oy)) as i32;
+    Ok(RgbaImage::from_fn(w, h, |u, v| {
+        let sx = i64::from(x) + i64::from(u);
+        let sy = i64::from(y) + i64::from(v);
+        if (0..i64::from(sw)).contains(&sx) && (0..i64::from(sh)).contains(&sy) {
+            *pixels.get_pixel(sx as u32, sy as u32)
+        } else {
+            Rgba([0; 4])
+        }
+    }))
+}
+
+pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
+    match opts
+        .get("imageflip")
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("none") => {}
+        Some("horizontal") => imageops::flip_horizontal_in_place(&mut pixels),
+        Some("vertical") => imageops::flip_vertical_in_place(&mut pixels),
+        Some("both") => imageops::rotate180_in_place(&mut pixels),
+        Some(mode) => bail!("invalid ImageFlip {mode}"),
+    }
+    let Some(raw) = opts.get("imagerotate") else {
+        return Ok(pixels);
+    };
+    let degrees = number(raw)?.rem_euclid(360.);
+    match degrees {
+        0. => Ok(pixels),
+        90. => Ok(imageops::rotate90(&pixels)),
+        180. => Ok(imageops::rotate180(&pixels)),
+        270. => Ok(imageops::rotate270(&pixels)),
+        _ => {
+            let (w, h) = (f64::from(pixels.width()), f64::from(pixels.height()));
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let bounds = (w * cos.abs() + h * sin.abs(), w * sin.abs() + h * cos.abs());
+            let (out_w, out_h) = (bounds.0.ceil() as u32, bounds.1.ceil() as u32);
+            check_size(out_w, out_h)?;
+            let center = (w * 0.5, h * 0.5);
+            Ok(rotate(
+                &pixels,
+                (out_w, out_h),
+                center,
+                (bounds.0 * 0.5, bounds.1 * 0.5),
+                degrees.to_radians(),
+            ))
+        }
+    }
+}
+
+pub fn rotate(
+    pixels: &RgbaImage,
+    size: (u32, u32),
+    pivot: (f64, f64),
+    target: (f64, f64),
+    radians: f64,
+) -> RgbaImage {
+    let (w, h) = size;
+    let (sin, cos) = radians.sin_cos();
+    RgbaImage::from_fn(w, h, |x, y| {
+        let dx = f64::from(x) + 0.5 - target.0;
+        let dy = f64::from(y) + 0.5 - target.1;
+        sample(
+            pixels,
+            pivot.0 + dx * cos + dy * sin - 0.5,
+            pivot.1 - dx * sin + dy * cos - 0.5,
+        )
+    })
+}
+
+fn sample(pixels: &RgbaImage, x: f64, y: f64) -> Rgba<u8> {
+    let (w, h) = pixels.dimensions();
+    if x <= -1. || y <= -1. || x >= f64::from(w) || y >= f64::from(h) {
+        return Rgba([0; 4]);
+    }
+    let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - f64::from(x0), y - f64::from(y0));
+    let mut channels = [0.; 4];
+    for (u, ax) in [(x0, 1. - fx), (x0 + 1, fx)] {
+        for (v, ay) in [(y0, 1. - fy), (y0 + 1, fy)] {
+            if let Some(pixel) = pixels.get_pixel_checked(u as u32, v as u32) {
+                let weight = ax * ay * f64::from(pixel[3]);
+                for i in 0..3 {
+                    channels[i] += f64::from(pixel[i]) * weight;
+                }
+                channels[3] += weight;
+            }
+        }
+    }
+    let alpha = channels[3];
+    if alpha > 0. {
+        for channel in &mut channels[..3] {
+            *channel /= alpha;
+        }
+    }
+    Rgba(channels.map(|v| v.round() as u8))
+}
+
+pub fn mask(source: &RgbaImage, mask: &RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
+    check_size(w, h)?;
+    let ratio = (source.width() as f64 / w as f64).min(source.height() as f64 / h as f64);
+    let sw = (w as f64 * ratio).round().max(1.) as u32;
+    let sh = (h as f64 * ratio).round().max(1.) as u32;
+    let cropped = imageops::crop_imm(
+        source,
+        (source.width() - sw) / 2,
+        (source.height() - sh) / 2,
+        sw,
+        sh,
+    );
+    let mut pixels = imageops::resize(&*cropped, w, h, imageops::FilterType::CatmullRom);
+    let resized;
+    let mask = if mask.dimensions() == (w, h) {
+        mask
+    } else {
+        resized = imageops::resize(mask, w, h, imageops::FilterType::CatmullRom);
+        &resized
+    };
+    for (pixel, mask) in pixels.pixels_mut().zip(mask.pixels()) {
+        pixel[3] = ((u16::from(pixel[3]) * u16::from(mask[3]) + 127) / 255) as u8;
+    }
+    Ok(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matrix() -> RgbaImage {
+        RgbaImage::from_fn(6, 4, |x, y| Rgba([x as u8, y as u8, 11, 255]))
+    }
+
+    #[test]
+    fn masking_uses_a_centered_cover_and_multiplies_alpha() -> Result<()> {
+        let mut input = matrix();
+        input[(2, 1)][3] = 48;
+        let mut alpha = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 192]));
+        alpha[(0, 0)][3] = 0;
+        let result = mask(&input, &alpha, 4, 4)?;
+        assert_eq!(result[(0, 0)][3], 0);
+        assert_eq!(result[(1, 1)].0, [2, 1, 11, 36]);
+        assert_eq!(result[(3, 3)].0, [4, 3, 11, 192]);
+        Ok(())
+    }
+
+    #[test]
+    fn crops_use_the_requested_origin_and_pad_outside_pixels() -> Result<()> {
+        for (raw, x, y) in [
+            ("0,0,2,2", 0, 0),
+            ("-2,0,2,2,2", 4, 0),
+            ("-2,-2,2,2,3", 4, 2),
+            ("0,-2,2,2,4", 0, 2),
+            ("-1,-1,2,2,5", 2, 1),
+        ] {
+            let opts = Options::from([("imagecrop".into(), raw.into())]);
+            let result = crop(matrix(), &opts)?;
+            assert_eq!(result.dimensions(), (2, 2));
+            assert_eq!(result[(0, 0)].0, [x, y, 11, 255]);
+        }
+        let opts = Options::from([("imagecrop".into(), "-1,0,2,2".into())]);
+        let blank = crop(matrix(), &opts)?;
+        assert_eq!(blank[(0, 0)].0, [0; 4]);
+        assert_eq!(blank[(1, 0)], matrix()[(0, 0)]);
+        for raw in ["0,1", "0,0,0,4", "0,0,4,5,8", "0,0,25000,1"] {
+            let opts = Options::from([("imagecrop".into(), raw.into())]);
+            assert!(crop(matrix(), &opts).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flips_before_rotating_and_preserves_straight_alpha() -> Result<()> {
+        let opts = Options::from([
+            ("imageflip".into(), "Horizontal".into()),
+            ("imagerotate".into(), "-90".into()),
+        ]);
+        let result = transform(matrix(), &opts)?;
+        assert_eq!(result.dimensions(), (4, 6));
+        assert_eq!(result[(0, 0)], matrix()[(0, 0)]);
+        assert_eq!(result[(3, 5)], matrix()[(5, 3)]);
+        let data = RgbaImage::from_pixel(2, 2, Rgba([20, 70, 220, 255]));
+        assert_eq!(sample(&data, -0.5, 0.5).0, [20, 70, 220, 128]);
+        let diagonal = transform(data, &Options::from([("imagerotate".into(), "45".into())]))?;
+        assert_eq!(diagonal.dimensions(), (3, 3));
+        assert_eq!(diagonal[(1, 1)].0, [20, 70, 220, 255]);
+        Ok(())
+    }
+}

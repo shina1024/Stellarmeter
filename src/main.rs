@@ -17,6 +17,7 @@ mod manager;
 mod measure;
 mod meter;
 mod metrics;
+mod raster;
 mod runtime;
 mod section;
 mod skin;
@@ -34,6 +35,7 @@ struct Widget {
     path: PathBuf,
     locale: Locale,
     background: Option<Arc<RenderImage>>,
+    textures: view::Textures,
     timer: Option<Task<()>>,
     flags: cli::Flags,
     editor: Option<editor::Editor>,

@@ -1,4 +1,4 @@
-use crate::{background, measure::Clock, meter::Kind, skin::Skin, system_locale};
+use crate::{background, measure::Clock, skin::Skin, system_locale};
 use anyhow::{Context, Result, ensure};
 use chrono::Local;
 use std::{
@@ -42,12 +42,6 @@ fn inspect(path: &Path, clock: Clock) -> Result<(usize, usize)> {
     let mut skin = Skin::load(path)?;
     skin.tick(clock)?;
     background::load(&skin)?;
-    for layer in &skin.layers {
-        if let Kind::Image(pic) = &layer.meter.kind {
-            image::open(&pic.path)
-                .with_context(|| format!("[{}] {}", layer.section.name, pic.path.display()))?;
-        }
-    }
     Ok((skin.measures.values.len(), skin.layers.len()))
 }
 
