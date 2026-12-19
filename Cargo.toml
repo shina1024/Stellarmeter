@@ -10,6 +10,7 @@ fastrand = "2.5"
 gpui = { version = "0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform = { version = "0.3.0", default-features = false }
 lyon = "1"
+mlua = { version = "0.12.3", features = ["lua51", "vendored", "anyhow"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
 windows = { version = "0.101.0", features = [
     "Wdk_System_SystemInformation",

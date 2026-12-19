@@ -117,6 +117,15 @@ fn tokens(mut rest: &str) -> Result<Vec<&str>> {
 impl Bang {
     pub fn parse(command: &str, current: &str, values: &Readings, ini: &Ini) -> Result<Self> {
         let tokens = tokens(command)?;
+        Self::from_tokens(&tokens, current, values, ini)
+    }
+
+    pub fn from_tokens(
+        tokens: &[&str],
+        current: &str,
+        values: &Readings,
+        ini: &Ini,
+    ) -> Result<Self> {
         let (head, raw) = tokens.split_first().context("empty action")?;
         let user = values
             .get(&current.to_ascii_lowercase())

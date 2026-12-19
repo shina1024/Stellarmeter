@@ -1,13 +1,15 @@
 mod file;
+pub(crate) use file::decode;
 
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, path::Path};
 
 pub type Options = HashMap<String, String>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Ini {
     pub sections: Vec<(String, Options)>,
+    spellings: Options,
     builtins: Options,
     pub displays: crate::displays::Displays,
     pub meters: HashMap<String, [i32; 4]>,
@@ -67,6 +69,7 @@ impl Ini {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut ini = Self::default();
         for section in file::parse(bytes)? {
+            ini.spellings.insert(section.name.clone(), section.spelling);
             ini.sections.push((section.name, section.values));
         }
         Ok(ini)
@@ -146,7 +149,11 @@ impl Ini {
             .map(String::as_str)
     }
 
-    fn expand(&self, input: &str, section: &str) -> Result<String> {
+    pub fn spelling<'a>(&'a self, section: &'a str) -> &'a str {
+        self.spellings.get(section).map_or(section, String::as_str)
+    }
+
+    pub(crate) fn expand(&self, input: &str, section: &str) -> Result<String> {
         let mut output = String::new();
         let variables = self.section("variables").ok();
         let mut stack = vec![input];
@@ -173,7 +180,7 @@ impl Ini {
                 output.push_str(literal);
                 output.push('#');
             } else if key == "currentsection" {
-                output.push_str(section);
+                output.push_str(self.spelling(section));
             } else if let Some(value) = self.builtins.get(&key) {
                 output.push_str(value);
             } else if let Some(value) = variables.and_then(|v| v.get(&key)) {

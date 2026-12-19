@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, ffi::OsString, path::PathBuf};
 
 pub const USAGE: &str =
-    "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [skin.ini ...]
+    "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [--allow-script] [skin.ini ...]
 Stellarmeter --manage [folder]\nStellarmeter --check [skin.ini | folder]";
 
 #[derive(Clone, Copy, Default)]
@@ -11,6 +11,7 @@ pub struct Flags {
     pub through: bool,
     pub allow_web: bool,
     pub allow_launch: bool,
+    pub allow_script: bool,
 }
 
 pub enum Command {
@@ -33,6 +34,7 @@ impl Command {
                 Some("--click-through") => flags.through = true,
                 Some("--allow-web") => flags.allow_web = true,
                 Some("--allow-launch") => flags.allow_launch = true,
+                Some("--allow-script") => flags.allow_script = true,
                 Some("--check") => check = true,
                 Some("--manage") => manage = true,
                 Some(value) if value.starts_with("--") => bail!("unexpected argument {arg:?}"),
@@ -98,7 +100,7 @@ mod tests {
             ]
         );
         assert!(flags.desktop);
-        assert!(!flags.allow_web && !flags.allow_launch);
+        assert!(!flags.allow_web && !flags.allow_launch && !flags.allow_script);
         Ok(())
     }
 
@@ -113,12 +115,18 @@ mod tests {
             Command::parse(["--manage"].map(OsString::from))?,
             Command::Manage(None, _)
         ));
-        let args = ["--manage", "examples", "--desktop", "--allow-web"];
+        let args = [
+            "--manage",
+            "examples",
+            "--desktop",
+            "--allow-web",
+            "--allow-script",
+        ];
         let Command::Manage(Some(root), flags) = Command::parse(args.map(OsString::from))? else {
             bail!("expected manager")
         };
         assert_eq!(root, PathBuf::from("examples"));
-        assert!(flags.desktop && flags.allow_web);
+        assert!(flags.desktop && flags.allow_web && flags.allow_script);
         assert!(!flags.through && !flags.allow_launch);
         assert!(Command::parse(["--manage", "--check"].map(OsString::from)).is_err());
         assert!(Command::parse(["--manage", "one", "two"].map(OsString::from)).is_err());

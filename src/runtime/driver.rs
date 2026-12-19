@@ -1,7 +1,7 @@
 use super::Effects;
 use crate::{
     bang::{self, Bang},
-    measure::{Clock, Interrupted, Pass},
+    measure::{Clock, Interrupted, Pass, ScriptCommand},
     section::Target,
     skin::Skin,
 };
@@ -9,6 +9,8 @@ use anyhow::{Context, Result, ensure};
 
 enum Step {
     Action(String, Vec<String>),
+    Script(Box<Bang>),
+    Initialize(usize),
     Start(Option<Target>),
     Resume(Box<Pass>),
     Meters {
@@ -25,16 +27,34 @@ pub(super) struct Work {
 }
 
 impl Work {
+    fn count(&mut self, name: &str, count: usize) -> Result<()> {
+        self.commands += count;
+        ensure!(
+            self.commands <= 1024,
+            "action loop or command limit in [{name}]"
+        );
+        Ok(())
+    }
+
+    pub(super) fn script(&mut self, name: &str, commands: Vec<ScriptCommand>) -> Result<()> {
+        for command in commands.into_iter().rev() {
+            match command {
+                ScriptCommand::Raw(text) => self.action(name, &text)?,
+                ScriptCommand::Parsed(bang) => {
+                    self.count(name, 1)?;
+                    self.pending.push(Step::Script(bang));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn action(&mut self, name: &str, raw: &str) -> Result<()> {
         if raw.is_empty() {
             return Ok(());
         }
         let commands = bang::split(raw)?;
-        self.commands += commands.len();
-        ensure!(
-            self.commands <= 1024,
-            "action loop or command limit in [{name}]"
-        );
+        self.count(name, commands.len())?;
         self.pending.push(Step::Action(
             name.into(),
             commands.into_iter().rev().map(str::to_owned).collect(),
@@ -87,6 +107,7 @@ impl Work {
             for action in trigger.actions.iter().rev() {
                 self.action(&trigger.name, action)?;
             }
+            self.script(&trigger.name, trigger.commands)?;
         }
         Ok(())
     }
@@ -94,6 +115,20 @@ impl Work {
     fn run(mut self, skin: &mut Skin, clock: Clock) -> Result<Effects> {
         while let Some(step) = self.pending.pop() {
             match step {
+                Step::Initialize(start) => {
+                    if let Some(init) = skin.measures.initialize_scripts(&skin.ini, start)? {
+                        self.pending.push(Step::Initialize(init.next));
+                        self.script(&init.name, init.commands)?;
+                    }
+                }
+                Step::Script(bang) => {
+                    if !matches!(*bang, Bang::Delay(_)) {
+                        skin.apply(*bang, &mut self)?;
+                    }
+                    if self.effects.close {
+                        break;
+                    }
+                }
                 Step::Start(target) => {
                     self.interrupt(skin.measures.update(&skin.ini, clock, target)?)?
                 }
@@ -156,6 +191,9 @@ impl Skin {
             work.action("rainmeter", command)?;
         }
         work.cycle(self)?;
+        if initial {
+            work.pending.push(Step::Initialize(0));
+        }
         let effects = work.run(self, clock)?;
         self.initialized = true;
         ensure!(
