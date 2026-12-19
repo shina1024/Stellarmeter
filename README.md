@@ -18,6 +18,7 @@ cargo run -- examples/Agenda.ini
 cargo run -- examples/Horizon.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
+cargo run -- examples/Studio/Controls/Controls.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
@@ -35,6 +36,8 @@ Horizon.ini は Shape で夕景を描く時計です。時刻の左クリック�
 Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーをクリックして値を変えます。5 に達すると IfCondition で色と見出しを切り替えます。
 
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
+
+Studio の Controls.ini は操作パネルと時計を一緒に開きます。Toggle clock で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。色見本を押すと表示中の時計の色が変わります。
 
 引数を省略すると、ユーザーの Documents、Program Files 内の Rainmeter の順に
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
@@ -121,15 +124,22 @@ cargo run -- --check examples/Agenda.ini
 
 マウスの押下・解放・ダブルクリック、進入・退出、ホイールを処理します。
 `$MouseX$`・`$MouseY$` は操作を定義したメーター（またはスキン）の左上からの距離、`$MouseX:%$`・`$MouseY:%$` は割合を返します。MouseActionCursor と MouseActionCursorName（HAND、TEXT、CROSS、NO、サイズ変更系）も利用できます。独自のカーソルファイルは未対応です。
-メーターまたは [Rainmeter] セクションに書かれた、現在のスキンに対する次の命令を利用できます。
+メーターまたは [Rainmeter] セクションなどから次の命令を利用できます。
 
 - `!SetVariable`、`!SetOption`、`!MoveMeter`、`!ShowMeter`、`!HideMeter`、`!ToggleMeter`
 - `!EnableMeasure`、`!DisableMeasure`、`!ToggleMeasure`、`!PauseMeasure`、`!UnpauseMeasure`、`!TogglePauseMeasure`
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
+- `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`
 
 `DynamicVariables=1` のセクションは更新時に変数を読み直します。
 連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
 `Update=-1` では初回の更新後、定期タイマーを起動しません。
+
+### スキン間の操作
+
+同じプロセスにある別のスキンを、フォルダー名で指定できます。たとえば `[!SetVariable Accent FFCB78 "Studio\Clock"][!Update "Studio\Clock"]` は時計だけの変数を変更して更新します。末尾の設定名に `*` を渡すと全スキンが対象になります。`!SetVariableGroup`、`!UpdateGroup`、`!RefreshGroup` などは [Rainmeter] の Group を対象にします。
+
+`[!ActivateConfig "Studio\Clock" "Full.ini"]` は同じフォルダーの別の INI に切り替えます。ファイル名を省くと次の INI に進みます。起動先は元のスキンの `#SKINSPATH#` 以下に限定し、親ディレクトリへの移動、リンク、@Resources、@Vault は使用できません。起動先にも元の起動オプションが適用されます。一連のスキン間命令は循環を防ぐため 256 件を上限としています。
 
 InputText、SysInfo、WebParser、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
 

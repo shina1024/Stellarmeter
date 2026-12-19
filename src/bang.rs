@@ -1,3 +1,6 @@
+mod routing;
+pub use routing::HostAction;
+
 use crate::{
     ini::Ini,
     measure::Readings,
@@ -5,7 +8,9 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 
+#[derive(Clone)]
 pub enum Bang {
+    Host(HostAction),
     Variable(String, String),
     Option(Target, String, String),
     Visibility(Target, Switch),
@@ -21,6 +26,7 @@ pub enum Bang {
     Command(String, String),
 }
 
+#[derive(Clone, Copy)]
 pub enum Switch {
     On,
     Off,
@@ -132,8 +138,15 @@ impl Bang {
             return Ok(Self::Open(tokens.iter().map(|s| resolve(s)).collect()));
         };
         let command = verb.to_ascii_lowercase();
+        let command = command.strip_prefix("rainmeter").unwrap_or(&command);
+        let args: Vec<_> = raw.iter().map(|s| resolve(s)).collect();
+        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+        routing::parse(command, &args, current)
+    }
+
+    fn local(command: &str, args: &[&str], current: &str) -> Result<Self> {
         let group = command.ends_with("group");
-        let name = command.strip_suffix("group").unwrap_or(&command);
+        let name = command.strip_suffix("group").unwrap_or(command);
         let target = |s: &str| {
             if s == "*" {
                 Target::All
@@ -143,9 +156,6 @@ impl Bang {
                 Target::Name(s.into())
             }
         };
-        let args: Vec<_> = raw.iter().map(|s| resolve(s)).collect();
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        let args = args.as_slice();
         let subject = || target(args.first().copied().unwrap_or(current));
         let result = match (name, args) {
             ("commandmeasure", [name, action]) => {
@@ -192,7 +202,7 @@ impl Bang {
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
             ("deactivateconfig", []) => Self::Close,
-            _ => bail!("unknown bang or invalid arguments: {head}"),
+            _ => bail!("unknown bang or invalid arguments: !{command}"),
         };
         Ok(result)
     }

@@ -78,6 +78,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !effects.host.is_empty() {
+            self.post(effects.host, window.bounds(), cx);
+        }
         if effects.close {
             window.remove_window();
             return;

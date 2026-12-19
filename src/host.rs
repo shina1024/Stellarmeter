@@ -1,11 +1,14 @@
+mod dispatch;
+
 use crate::{Widget, background, cli::Flags, desktop, skin::Skin, system_locale};
 use anyhow::{Context as _, Result};
 use gpui::{prelude::*, *};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn install(cx: &mut App) {
+    cx.set_global(dispatch::Dispatcher::default());
     cx.on_window_closed(|cx| {
-        if cx.windows().is_empty() {
+        if cx.windows().is_empty() && dispatch::idle(cx) {
             cx.quit();
         }
     })
@@ -71,7 +74,12 @@ fn arrange(screen: Bounds<Pixels>, sizes: &[Size<Pixels>]) -> Vec<Point<Pixels>>
 
 impl Widget {
     pub fn load(path: PathBuf, flags: Flags) -> Result<Self> {
-        let skin = Skin::load(&path).with_context(|| path.display().to_string())?;
+        Self::load_in(path, flags, None)
+    }
+
+    fn load_in(path: PathBuf, flags: Flags, library: Option<&Path>) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        let skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
         Ok(Self {
             skin,
@@ -85,7 +93,16 @@ impl Widget {
         })
     }
 
-    pub fn open(mut self, origin: Point<Pixels>, cx: &mut App) -> Result<WindowHandle<Self>> {
+    pub fn open(self, origin: Point<Pixels>, cx: &mut App) -> Result<WindowHandle<Self>> {
+        self.open_at(origin, None, cx)
+    }
+
+    fn open_at(
+        mut self,
+        origin: Point<Pixels>,
+        position: Option<(i32, i32)>,
+        cx: &mut App,
+    ) -> Result<WindowHandle<Self>> {
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -100,7 +117,13 @@ impl Widget {
         cx.open_window(options, move |window, cx| {
             window.set_window_title("Stellarmeter");
             cx.new(|cx| {
-                match desktop::setup(window, &self.path, self.flags.desktop, self.flags.through) {
+                match desktop::setup(
+                    window,
+                    &self.path,
+                    self.flags.desktop,
+                    self.flags.through,
+                    position,
+                ) {
                     Ok(file) => {
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, _| {
                             let position = desktop::bounds(window).and_then(|area| {

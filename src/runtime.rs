@@ -8,6 +8,7 @@ pub struct Effects {
     pub redraw: bool,
     pub refresh: bool,
     pub close: bool,
+    pub host: Vec<crate::bang::HostAction>,
     pub open: Vec<Vec<String>>,
     pub editor: Option<(String, String)>,
 }
@@ -15,6 +16,7 @@ pub struct Effects {
 impl Skin {
     fn apply(&mut self, bang: Bang, work: &mut Work) -> Result<()> {
         match bang {
+            Bang::Host(command) => work.effects.host.push(command),
             Bang::Variable(key, value) => {
                 let value = if value.starts_with('(') && value.ends_with(')') {
                     number(&value)?.to_string()
