@@ -273,6 +273,12 @@ impl Manager {
 
 impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.textures.sync(
+            self.preview
+                .as_ref()
+                .map_or_else(Vec::new, |widget| widget.images()),
+            window,
+        );
         div()
             .id("skin-manager")
             .size_full()

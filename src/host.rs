@@ -86,6 +86,7 @@ impl Widget {
             path,
             flags,
             background,
+            textures: Default::default(),
             locale: system_locale(),
             timer: None,
             editor: None,

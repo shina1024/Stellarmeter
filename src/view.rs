@@ -4,6 +4,20 @@ use crate::{
     skin::Skin,
 };
 use gpui::{Context, prelude::*, *};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct Textures(Vec<Arc<RenderImage>>);
+
+impl Textures {
+    pub fn sync(&mut self, next: Vec<Arc<RenderImage>>, window: &mut Window) {
+        for image in std::mem::replace(&mut self.0, next) {
+            if !self.0.iter().any(|current| current.id == image.id) {
+                let _ = window.drop_image(image);
+            }
+        }
+    }
+}
 
 impl Skin {
     pub fn layout(&mut self, window: &Window) -> anyhow::Result<bool> {
@@ -64,6 +78,22 @@ fn measure(
 }
 
 impl Widget {
+    pub fn images(&self) -> Vec<Arc<RenderImage>> {
+        self.background
+            .iter()
+            .chain(
+                self.skin
+                    .layers
+                    .iter()
+                    .filter_map(|layer| match &layer.meter.kind {
+                        Kind::Image(pic) => pic.image.as_ref(),
+                        _ => None,
+                    }),
+            )
+            .cloned()
+            .collect()
+    }
+
     pub fn update_layout(&mut self, window: &mut Window) -> anyhow::Result<()> {
         if self.skin.layout(window)? {
             self.background = crate::background::load(&self.skin)?;
@@ -149,13 +179,9 @@ impl Widget {
                         Fit::Contain => ObjectFit::Contain,
                         Fit::Cover => ObjectFit::Cover,
                     };
-                    layer = layer.child(
-                        img(pic.path.clone())
-                            .size_full()
-                            .object_fit(fit)
-                            .grayscale(pic.grayscale)
-                            .opacity(pic.alpha),
-                    );
+                    if let Some(image) = &pic.image {
+                        layer = layer.child(img(image.clone()).size_full().object_fit(fit));
+                    }
                 }
                 Kind::Bar {
                     color, vertical, ..
@@ -230,6 +256,7 @@ impl Widget {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);
         if !interactive {

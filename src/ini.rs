@@ -111,13 +111,15 @@ impl Ini {
                 *value = self.expand(value, name)?;
             }
         }
-        if let Some(name) = merged.get("imagename").filter(|s| !s.is_empty())
+        if merged
+            .get("meter")
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
             && let Some(dir) = self.builtins.get("currentpath")
         {
-            let image = Path::new(dir)
-                .join(merged.get("imagepath").map_or("", String::as_str))
-                .join(name);
-            merged.insert("imagename".into(), image.to_string_lossy().into_owned());
+            for key in ["imagepath", "maskimagepath"] {
+                let directory = Path::new(dir).join(merged.get(key).map_or("", String::as_str));
+                merged.insert(key.into(), directory.to_string_lossy().into_owned());
+            }
         }
         Ok(merged)
     }

@@ -70,14 +70,7 @@ impl Label {
 
     pub(super) fn parse(opts: &Options, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
-        let mut bindings = Vec::new();
-        let mut key = "measurename".to_string();
-        while let Some(name) = opts.get(&key) {
-            let name = name.to_ascii_lowercase();
-            ensure!(values.contains_key(&name), "unknown measure {name}");
-            bindings.push(name);
-            key = format!("measurename{}", bindings.len() + 1);
-        }
+        let bindings = super::bindings(opts, values)?;
         let size = opts.get("fontsize").map_or(Ok(10.), |v| number(v))? as f32;
         ensure!(size > 0. && size <= 12288., "invalid font size");
         let (align, vertical) = alignment(get("stringalign"))?;
