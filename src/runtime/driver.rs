@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 enum Step {
-    Command(String, String),
+    Action(String, Vec<String>),
     Start(Option<Target>),
     Resume(Box<Pass>),
     Meters {
@@ -29,16 +29,35 @@ impl Work {
         if raw.is_empty() {
             return Ok(());
         }
-        for command in bang::split(raw)?.into_iter().rev() {
-            self.commands += 1;
-            ensure!(
-                self.commands <= 1024,
-                "action loop or command limit in [{name}]"
-            );
-            self.pending
-                .push(Step::Command(name.into(), command.into()));
-        }
+        let commands = bang::split(raw)?;
+        self.commands += commands.len();
+        ensure!(
+            self.commands <= 1024,
+            "action loop or command limit in [{name}]"
+        );
+        self.pending.push(Step::Action(
+            name.into(),
+            commands.into_iter().rev().map(str::to_owned).collect(),
+        ));
         Ok(())
+    }
+
+    pub(super) fn delay(&mut self, delay: std::time::Duration) {
+        if let Some(Step::Action(section, commands)) = self.pending.pop()
+            && !commands.is_empty()
+        {
+            let mut action = String::new();
+            for command in commands.into_iter().rev() {
+                action.push('[');
+                action.push_str(&command);
+                action.push(']');
+            }
+            self.effects.timers.push(crate::timer::Request::After {
+                section,
+                delay,
+                action,
+            });
+        }
     }
 
     pub(super) fn measures(&mut self, target: Target) {
@@ -109,9 +128,15 @@ impl Work {
                         }
                     }
                 }
-                Step::Command(name, command) => {
+                Step::Action(name, mut commands) => {
+                    let Some(command) = commands.pop() else {
+                        continue;
+                    };
                     let bang = Bang::parse(&command, &name, &skin.measures.values, &skin.ini)
                         .with_context(|| format!("action in [{name}]"))?;
+                    if !commands.is_empty() || matches!(bang, Bang::Delay(_)) {
+                        self.pending.push(Step::Action(name, commands));
+                    }
                     skin.apply(bang, &mut self)?;
                     if self.effects.close {
                         break;

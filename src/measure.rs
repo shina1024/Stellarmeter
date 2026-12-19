@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use storage::Storage;
 
 enum Source {
+    ActionTimer,
     Cpu(Cpu),
     Input(String),
     Text(string::Text),
@@ -91,7 +92,9 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     let name = file.strip_suffix(".dll").unwrap_or(&file);
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
-        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" => Ok(name.to_owned()),
+        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" => {
+            Ok(name.to_owned())
+        }
         _ => bail!("unsupported plugin {path}"),
     }
 }
@@ -107,6 +110,7 @@ impl Measure {
             "string" => Source::Text(string::Text::parse(opts)?),
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
+            "actiontimer" => Source::ActionTimer,
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram,
@@ -150,6 +154,7 @@ impl Measure {
     fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
+            Source::ActionTimer => (0., 1.),
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
             Source::Web(web) => {
                 web.tick();

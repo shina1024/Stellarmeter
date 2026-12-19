@@ -89,6 +89,7 @@ impl Widget {
             textures: Default::default(),
             locale: system_locale(),
             timer: None,
+            timers: Default::default(),
             editor: None,
             jobs: Default::default(),
         })

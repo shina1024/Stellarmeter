@@ -144,6 +144,12 @@ cargo run -- --check examples/Agenda.ini
 連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
 `Update=-1` では初回の更新後、定期タイマーを起動しません。
 
+### 待機と繰り返し
+
+`[!ShowMeter Notice][!Redraw][!Delay 2000][!HideMeter Notice][!Redraw]` は Notice を 2 秒間だけ表示します。`!Delay` は同じ操作に続く命令だけを待機させ、待ち時間は最短 16 ミリ秒です。待機中も別の操作や通常の更新は続きます。
+
+`Measure=ActionTimer` と `Measure=Plugin` + `Plugin=ActionTimer.dll` では、名前付きの操作を `ActionList1=Start | Wait 250 | Repeat Step, 50, 10 | Finish` のように指定します。`[!CommandMeasure Timer "Execute 1"]` で Timer のリストを実行し、`[!CommandMeasure Timer "Stop 1"]` で中止します。同じリストの重複実行は無視され、`IgnoreWarnings=1` でその警告を抑制できます。再読み込み時には保留中の操作を取り消します。
+
 ### スキン間の操作
 
 同じプロセスにある別のスキンを、フォルダー名で指定できます。たとえば `[!SetVariable Accent FFCB78 "Studio\Clock"][!Update "Studio\Clock"]` は時計だけの変数を変更して更新します。末尾の設定名に `*` を渡すと全スキンが対象になります。`!SetVariableGroup`、`!UpdateGroup`、`!RefreshGroup` などは [Rainmeter] の Group を対象にします。
