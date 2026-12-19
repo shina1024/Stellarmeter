@@ -105,6 +105,7 @@ impl Widget {
                         Kind::Image(pic) => pic.image.as_ref(),
                         Kind::Rotator(hand) => hand.image.as_ref(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
+                        Kind::Button(button) => Some(button.image()),
                         _ => None,
                     }),
             )
@@ -183,6 +184,9 @@ impl Widget {
                 .when(clip, |d| d.overflow_hidden());
             match &meter.kind {
                 Kind::Solid => {}
+                Kind::Button(button) => {
+                    layer = layer.child(img(button.image().clone()).size_full());
+                }
                 Kind::Graph(graph) => {
                     layer = layer.child(vector(graph.drawing.clone()));
                 }
@@ -276,12 +280,14 @@ impl Widget {
                 }
             }
             let layer = outer.child(layer);
-            root = if input::interactive(&state.section.options)
+            let button = matches!(meter.kind, Kind::Button(_));
+            root = if (button || input::interactive(&state.section.options))
                 && let Some(cx) = cx.as_deref_mut()
             {
                 root.child(input::bind(
                     layer.occlude(),
                     Some(index),
+                    button,
                     input::cursor(&state.section.options, &self.skin.config),
                     cx,
                 ))
@@ -309,6 +315,7 @@ impl Render for Widget {
             input::bind(
                 root,
                 None,
+                false,
                 input::cursor(&self.skin.config, &self.skin.config),
                 cx,
             )

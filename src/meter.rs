@@ -1,4 +1,6 @@
 mod bitmap;
+mod button;
+pub use button::ButtonEvent;
 mod picture;
 mod rotation;
 mod roundline;
@@ -42,6 +44,7 @@ pub enum Kind {
     Roundline(roundline::Roundline),
     Rotator(Box<rotation::Rotator>),
     Bitmap(Box<bitmap::Bitmap>),
+    Button(button::Button),
     Graph(Box<graph::Graph>),
     Bar {
         color: u32,
@@ -88,6 +91,7 @@ impl Meter {
                 kind == "histogram",
             )?)),
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
+            "button" => Kind::Button(button::Button::parse(opts, &mut w, &mut h)?),
             "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse(
                 opts, values, &mut w, &mut h,
             )?)),

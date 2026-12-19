@@ -144,6 +144,7 @@ impl Widget {
                 }
                 cx.observe_window_activation(window, |this: &mut Widget, window, cx| {
                     if !window.is_window_active() {
+                        this.cancel_buttons(cx);
                         this.dismiss_editor(window, cx);
                     }
                 })

@@ -103,6 +103,7 @@ cargo run -- --check examples/Agenda.ini
 - PreserveAspectRatio、Tile、ScaleMargins、MaskImageName と MaskImagePath。マスクと元画像のアルファを合成し、マスクの縦横比に合わせて元画像の中央を切り抜きます。回転や拡大の境界に Rainmeter 本体とわずかな色の差があります。
 - Rotator の ImageName、OffsetX・OffsetY、StartAngle、RotationAngle と ValueRemainder。Measure の割合または時刻などの余りから画像の回転角度を計算します。
 - Bitmap の BitmapImage、BitmapFrames、BitmapZeroFrame、BitmapExtend、BitmapDigits、BitmapAlign、BitmapSeparation。縦並び・横並びの画像を使えます。BitmapTransitionFrames を指定すると、[Rainmeter] の TransitionUpdate（既定 100 ミリ秒）に従って中間のコマを描きます。
+- Button の ButtonImage と ButtonCommand。通常・押下・ホバーの順に並べた3コマの画像を使い、透明部分のクリックやボタン外での解放では命令を実行しません。
 - メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
 - `#SCREENAREAWIDTH#`、`#WORKAREAHEIGHT#` などの画面・作業領域の変数と `@N` での画面指定、プライマリー・仮想デスクトップ、`#CURRENTCONFIGWIDTH#`・`#CURRENTCONFIGHEIGHT#`、`[$DisplayW]`・`[$SkinW]` など。モニター構成はスキン読み込み時に取得します。
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。

@@ -127,6 +127,7 @@ fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)>
             continue;
         }
         if !key.starts_with("command")
+            && key != "buttoncommand"
             && !key
                 .trim_end_matches(|c: char| c.is_ascii_digit())
                 .ends_with("action")
