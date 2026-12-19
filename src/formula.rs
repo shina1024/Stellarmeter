@@ -20,6 +20,23 @@ impl Formula {
         parser::parse(input)
     }
 
+    pub fn bind(&mut self, key: &str, generate: &mut impl FnMut() -> f64) {
+        match self {
+            Self::Reference(name) if name == key => *self = Self::Constant(generate()),
+            Self::Unary(_, arg) => arg.bind(key, generate),
+            Self::Binary(_, left, right) => {
+                left.bind(key, generate);
+                right.bind(key, generate);
+            }
+            Self::Select(a, b, c) | Self::Clamp(a, b, c) => {
+                a.bind(key, generate);
+                b.bind(key, generate);
+                c.bind(key, generate);
+            }
+            _ => {}
+        }
+    }
+
     pub fn eval(&self, lookup: &mut impl FnMut(&str) -> Result<f64>) -> Result<f64> {
         let value = match self {
             Self::Constant(n) => *n,

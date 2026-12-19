@@ -119,6 +119,7 @@ cargo run -- --check examples/Agenda.ini
 - Uptime の稼働秒数と SecondsValue、Format の日・時・分・秒、ゼロ埋めと AddDaysToHours
 - Substitute の通常置換と RegExpSubstitute=1。正規表現の置換には `\0`（一致全体）と `\1` 以降（キャプチャ）を使用できます。正規表現の対応範囲は WebParser と同じです。
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
+- Calc の `Random` は LowBound から HighBound までの整数を返します。既定では読み込み時に固定し、UpdateRandom=1 で更新ごとに抽選します。UniqueRandom=1 では上下限の差が 65,535 以下なら、一巡するまで同じ値を返しません。
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は Measure ごとの初回測定を基準にし、2回目以降に使用率を表示します。`AverageSize` で直近の更新値の移動平均を取り、初回はその値で計算期間を埋めます。SWAP は Windows のコミット上限と残量から計算します。
 
