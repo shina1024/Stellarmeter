@@ -19,6 +19,7 @@ cargo run -- examples/Horizon.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- examples/Studio/Controls/Controls.ini
+cargo run -- examples/Stopwatch.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
@@ -38,6 +39,8 @@ Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーを�
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
 Studio の Controls.ini は操作パネルと時計を一緒に開きます。Toggle clock で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。色見本を押すと表示中の時計の色が変わります。
+
+Stopwatch.ini は Rotator の秒針、Bitmap の数字、Button の操作を組み合わせたストップウォッチです。左のボタンで計測を開始・一時停止・再開し、右のボタンでリセットします。数字は分と秒で、100 分経つと 00 分に戻ります。画像は `examples/@Resources/Stopwatch` にあります。
 
 引数を省略すると、ユーザーの Documents、Program Files 内の Rainmeter の順に
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。

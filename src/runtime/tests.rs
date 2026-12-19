@@ -21,6 +21,36 @@ fn example() -> Result<Skin> {
     Ok(skin)
 }
 
+#[test]
+fn stopwatch_pauses_resumes_and_resets_without_counting_paused_time() -> Result<()> {
+    let mut skin = Skin::load(Path::new("examples/Stopwatch.ini"))?;
+    let at = |seconds| Clock {
+        now: morning().now + chrono::Duration::seconds(seconds),
+        ..morning()
+    };
+    let click = |skin: &mut Skin, name: &str, seconds| -> Result<()> {
+        let command = layer(skin, name).section.options["buttoncommand"].clone();
+        skin.execute(&command, name, at(seconds))?;
+        Ok(())
+    };
+    skin.tick(at(0))?;
+    assert_eq!(skin.measures.values["elapsed"].value, 0.);
+    click(&mut skin, "toggle", 3)?;
+    skin.tick(at(68))?;
+    assert_eq!(skin.measures.values["minutes"].value, 1.);
+    assert_eq!(skin.measures.values["seconds"].value, 5.);
+    click(&mut skin, "toggle", 70)?;
+    skin.tick(at(90))?;
+    assert_eq!(skin.measures.values["elapsed"].value, 67.);
+    click(&mut skin, "toggle", 95)?;
+    skin.tick(at(106))?;
+    assert_eq!(skin.measures.values["elapsed"].value, 78.);
+    click(&mut skin, "reset", 107)?;
+    skin.tick(at(109))?;
+    assert_eq!(skin.measures.values["elapsed"].value, 0.);
+    Ok(())
+}
+
 fn layer<'a>(skin: &'a Skin, name: &str) -> &'a crate::layer::Layer {
     skin.layers.iter().find(|l| l.section.name == name).unwrap()
 }
