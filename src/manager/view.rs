@@ -101,16 +101,20 @@ impl Manager {
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .gap(px(8.))
                     .p(px(16.))
                     .border_t_1()
                     .border_color(rgb(BORDER))
+                    .child(
+                        self.button(Control::Folder, "フォルダーを追加", cx)
+                            .flex_1(),
+                    )
                     .child(self.button(
                         Control::Scan,
                         if self.scanning {
-                            "検索中…"
+                            "検索中"
                         } else {
-                            "スキンを再検索"
+                            "再検索"
                         },
                         cx,
                     )),
@@ -179,11 +183,7 @@ impl Manager {
             .p(px(28.))
             .gap(px(22.));
         if let Some(error) = &self.scan_error {
-            body = body.child(
-                div()
-                    .text_color(rgb(ERROR))
-                    .child(format!("検索に失敗しました。{error}")),
-            );
+            body = body.child(div().text_color(rgb(ERROR)).child(error.clone()));
         }
         let Some(entry) = self.current() else {
             let message = if self.scanning {
