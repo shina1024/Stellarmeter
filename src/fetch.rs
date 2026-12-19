@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 impl Widget {
     pub fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
-        for (name, job) in self.skin.measures.requests(self.allow_web) {
+        for (name, job) in self.skin.measures.requests(self.flags.allow_web) {
             if self
                 .jobs
                 .get(&name)

@@ -10,6 +10,7 @@ Windows の Rust MSVC 環境でリポジトリのルートから実行します�
 ```powershell
 cargo run
 cargo run -- examples/Clock.ini
+cargo run -- examples/Day.ini examples/Clock.ini examples/Counter.ini
 cargo run -- examples/Dial.ini
 cargo run -- examples/Pulse.ini
 cargo run -- examples/Day.ini
@@ -39,6 +40,7 @@ Focus.ini の下段をクリックして文字を入力し、Enter で確定、E
 illustro の Clock.ini を探します。見つからない場合は examples/Clock.ini を開きます。
 Rainmeter 本体の起動は不要です。illustro は同梱していません。
 背景画像を使う場合は Clock と同じ階層の @Resources フォルダーも必要です。
+複数の INI を空白区切りで渡すと、1 プロセスで個別のウィンドウを開きます。同じパスの重複を除き、初回は画面中央に並べます。個別に閉じても残りのスキンは動作し、最後のウィンドウを閉じると終了します。
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
