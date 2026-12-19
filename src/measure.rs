@@ -2,6 +2,7 @@ mod average;
 mod events;
 mod network;
 mod power;
+mod registry;
 mod string;
 mod substitute;
 mod sysinfo;
@@ -32,6 +33,7 @@ enum Source {
     Text(string::Text),
     Uptime(uptime::Uptime),
     SysInfo(sysinfo::SysInfo),
+    Registry(registry::Registry),
     Power(power::Power),
     Ram,
     Swap,
@@ -113,6 +115,7 @@ impl Measure {
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
+            "registry" => Source::Registry(registry::Registry::parse(opts)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
@@ -161,6 +164,11 @@ impl Measure {
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
             Source::SysInfo(info) => (info.read(frame.displays, &mut text)?, 1.),
+            Source::Registry(registry) => {
+                let (number, value) = registry.read();
+                text = value;
+                (number, 1.)
+            }
             Source::Power(power) => power.read(&mut frame.sample, &mut text)?,
             Source::Text(value) => {
                 text = Some(value.value.clone());

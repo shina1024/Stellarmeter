@@ -3,7 +3,6 @@ use windows::{
     Wdk::System::SystemServices::RtlGetVersion,
     Win32::{
         System::{
-            Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
             SystemInformation::{
                 GetNativeSystemInfo, GetTickCount64, OSVERSIONINFOW, PROCESSOR_ARCHITECTURE_AMD64,
                 PROCESSOR_ARCHITECTURE_ARM64, PROCESSOR_ARCHITECTURE_IA64, SYSTEM_INFO,
@@ -12,7 +11,6 @@ use windows::{
         },
         UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
     },
-    core::w,
 };
 
 pub(super) fn bits_and_pagesize() -> (u32, u32) {
@@ -77,22 +75,9 @@ pub(super) fn version(product: bool) -> Result<String> {
             format!("Windows {}.{}", info.dwMajorVersion, info.dwMinorVersion)
         });
     }
-    let mut name = [0u16; 256];
-    let mut bytes = size_of_val(&name) as u32;
-    // SAFETY: both keys are terminated constants and bytes is the capacity of the UTF-16 output.
-    unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
-            w!("ProductName"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(name.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        )
-        .ok()?;
-    }
-    let value = string(&name);
+    let value = windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")?
+        .get_string("ProductName")?;
     Ok(if eleven {
         value.replacen("Windows 10", "Windows 11", 1)
     } else {

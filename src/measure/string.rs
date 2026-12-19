@@ -13,19 +13,36 @@ pub struct Text {
 impl Text {
     pub fn parse(opts: &Options) -> Result<Self> {
         let value = opts.get("string").cloned().unwrap_or_default();
+        let number = NumberFormat::parse(opts)?.convert(&value);
+        Ok(Self { value, number })
+    }
+}
+
+pub(super) enum NumberFormat {
+    Default,
+    Locale { decimal: String, group: String },
+}
+
+impl NumberFormat {
+    pub fn parse(opts: &Options) -> Result<Self> {
         let mode = opts
             .get("numberconversionformat")
             .map_or("default", String::as_str);
-        let number = match mode.to_ascii_lowercase().as_str() {
-            "default" => prefix(&value),
-            "locale" => localized(
-                &value,
-                &separator(LOCALE_SDECIMAL)?,
-                &separator(LOCALE_STHOUSAND)?,
-            ),
+        match mode.to_ascii_lowercase().as_str() {
+            "default" => Ok(Self::Default),
+            "locale" => Ok(Self::Locale {
+                decimal: separator(LOCALE_SDECIMAL)?,
+                group: separator(LOCALE_STHOUSAND)?,
+            }),
             _ => bail!("invalid NumberConversionFormat {mode}"),
-        };
-        Ok(Self { value, number })
+        }
+    }
+
+    pub fn convert(&self, value: &str) -> f64 {
+        match self {
+            Self::Default => prefix(value),
+            Self::Locale { decimal, group } => localized(value, decimal, group),
+        }
     }
 }
 
