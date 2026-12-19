@@ -3,6 +3,7 @@ mod events;
 mod network;
 mod string;
 mod substitute;
+mod sysinfo;
 mod time;
 mod uptime;
 mod web;
@@ -27,6 +28,7 @@ enum Source {
     Input(String),
     Text(string::Text),
     Uptime(uptime::Uptime),
+    SysInfo(sysinfo::SysInfo),
     Ram,
     Swap,
     Network(Network),
@@ -52,7 +54,8 @@ pub type Readings = HashMap<String, Reading>;
 mod collection;
 pub use collection::{Clock, Interrupted, Measures, Pass, WebUpdate};
 
-struct Frame {
+struct Frame<'a> {
+    displays: &'a crate::displays::Displays,
     now: DateTime<Local>,
     locale: Locale,
     counter: u64,
@@ -69,14 +72,30 @@ struct Measure {
     substitutions: Substitutions,
 }
 
+pub fn measure_type(opts: &Options) -> Result<String> {
+    let kind = opts
+        .get("measure")
+        .context("missing Measure")?
+        .to_ascii_lowercase();
+    if kind != "plugin" {
+        return Ok(kind);
+    }
+    let path = opts.get("plugin").context("missing Plugin")?;
+    let file = path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let name = file.strip_suffix(".dll").unwrap_or(&file);
+    match name {
+        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" => Ok(name.to_owned()),
+        _ => bail!("unsupported plugin {path}"),
+    }
+}
+
 impl Measure {
     fn parse(opts: &Options) -> Result<Self> {
-        let source = match opts
-            .get("measure")
-            .context("missing Measure")?
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        let source = match measure_type(opts)?.as_str() {
             "cpu" => {
                 let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
                 ensure!(n >= 0. && n.fract() == 0., "invalid Processor");
@@ -85,16 +104,7 @@ impl Measure {
             "string" => Source::Text(string::Text::parse(opts)?),
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
-            "plugin"
-                if opts.get("plugin").is_some_and(|v| {
-                    v.rsplit(['\\', '/']).next().is_some_and(|n| {
-                        n.eq_ignore_ascii_case("inputtext")
-                            || n.eq_ignore_ascii_case("inputtext.dll")
-                    })
-                }) =>
-            {
-                Source::Input(String::new())
-            }
+            "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
@@ -133,7 +143,7 @@ impl Measure {
         })
     }
 
-    fn read(&mut self, frame: &mut Frame, values: &Readings) -> Result<Reading> {
+    fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
@@ -142,6 +152,7 @@ impl Measure {
                 return self.web_reading();
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
+            Source::SysInfo(info) => (info.read(frame.displays, &mut text)?, 1.),
             Source::Text(value) => {
                 text = Some(value.value.clone());
                 (value.number, 1.)

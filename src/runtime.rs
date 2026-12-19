@@ -95,11 +95,8 @@ impl Skin {
             Bang::Command(name, action) => {
                 if self.measures.is_input(&name) {
                     work.effects.editor = Some((name, action));
-                } else if self
-                    .ini
-                    .section(&name)?
-                    .get("measure")
-                    .is_some_and(|s| s.eq_ignore_ascii_case("recyclemanager"))
+                } else if crate::measure::measure_type(self.ini.section(&name)?)?
+                    == "recyclemanager"
                     && action.eq_ignore_ascii_case("openbin")
                 {
                     work.effects

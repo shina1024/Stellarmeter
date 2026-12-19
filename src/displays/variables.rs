@@ -1,0 +1,145 @@
+use super::{Area, Displays, Monitor};
+use crate::ini::Options;
+
+fn area(vars: &mut Options, prefix: &str, suffix: &str, bounds: Area) {
+    for (key, value) in [
+        ("x", bounds.x),
+        ("y", bounds.y),
+        ("w", bounds.w),
+        ("h", bounds.h),
+    ] {
+        let unit = match key {
+            "w" if !prefix.starts_with('$') => "width",
+            "h" if !prefix.starts_with('$') => "height",
+            _ => key,
+        };
+        vars.insert(format!("{prefix}{unit}{suffix}"), value.to_string());
+    }
+}
+
+fn monitor(vars: &mut Options, display: &Monitor, numbered: bool) {
+    let number = if numbered {
+        display.number.to_string()
+    } else {
+        String::new()
+    };
+    let prefix = format!("$display{number}");
+    let suffix = if numbered {
+        format!("@{number}")
+    } else {
+        String::new()
+    };
+    let screen = display.bounds.logical(display.factor);
+    let work = display.work.logical(display.factor);
+    area(vars, "screenarea", &suffix, screen);
+    area(vars, "workarea", &suffix, work);
+    area(vars, &prefix, "", screen);
+    area(vars, &format!("{prefix}workarea"), "", work);
+    area(vars, &format!("{prefix}physical"), "", display.bounds);
+    area(vars, &format!("{prefix}workareaphysical"), "", display.work);
+    vars.insert(format!("{prefix}number"), display.number.to_string());
+    vars.insert(format!("{prefix}name"), display.name.clone());
+    vars.insert(format!("{prefix}dpifactor"), display.factor.to_string());
+}
+
+impl Displays {
+    pub fn populate(&self, vars: &mut Options) {
+        vars.insert("$displaycount".into(), self.count().to_string());
+        for display in &self.0 {
+            monitor(vars, display, true);
+        }
+        if let Some(primary) = self.get(None) {
+            area(
+                vars,
+                "pscreenarea",
+                "",
+                primary.bounds.logical(primary.factor),
+            );
+            area(vars, "pworkarea", "", primary.work.logical(primary.factor));
+            monitor(vars, primary, false);
+        }
+        area(vars, "vscreenarea", "", self.virtual_screen(false));
+        area(
+            vars,
+            "$displayvirtualscreen",
+            "",
+            self.virtual_screen(false),
+        );
+        area(
+            vars,
+            "$displayvirtualscreenphysical",
+            "",
+            self.virtual_screen(true),
+        );
+        self.position(vars, Area::default());
+    }
+
+    pub fn position(&self, vars: &mut Options, window: Area) {
+        let factor = if let Some(display) = self.current(window) {
+            if vars
+                .get("$displaynumber")
+                .and_then(|s| s.parse::<usize>().ok())
+                != Some(display.number)
+            {
+                monitor(vars, display, false);
+            }
+            display.factor
+        } else {
+            1.
+        };
+        let logical = window.logical(factor);
+        for (key, n) in [("x", logical.x), ("y", logical.y)] {
+            vars.insert(format!("currentconfig{key}"), n.to_string());
+            vars.insert(format!("$skin{key}"), n.to_string());
+        }
+        area(vars, "$skinphysical", "", window);
+        vars.insert("$skindpifactor".into(), factor.to_string());
+        vars.insert("$skinzoomfactor".into(), "1".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn display(x: i32, number: usize, primary: bool) -> Monitor {
+        let bounds = Area {
+            x,
+            y: 0,
+            w: 1600,
+            h: 900,
+        };
+        Monitor {
+            number,
+            primary,
+            name: format!("Display{number}"),
+            bounds,
+            work: Area { h: 862, ..bounds },
+            factor: 1.,
+        }
+    }
+
+    #[test]
+    fn choosing_the_mostly_covered_screen_keeps_primary_and_virtual_sizes() {
+        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let mut vars = Options::new();
+        screens.populate(&mut vars);
+        assert_eq!(vars["$displaynumber"], "2");
+        assert_eq!(vars["vscreenareawidth"], "3200");
+        assert_eq!(vars["screenareax@1"], "-1600");
+        assert_eq!(vars["workareaheight@2"], "862");
+        screens.position(
+            &mut vars,
+            Area {
+                x: -112,
+                y: 30,
+                w: 140,
+                h: 75,
+            },
+        );
+        assert_eq!(vars["$displaynumber"], "1");
+        assert_eq!(vars["screenareax"], "-1600");
+        assert_eq!(vars["pscreenareax"], "0");
+        assert_eq!(vars["$skinx"], "-112");
+        assert_eq!(vars["$display1physicalw"], "1600");
+    }
+}

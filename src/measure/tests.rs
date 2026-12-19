@@ -13,6 +13,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
     let mut schedule = Schedule::parse(&opts)?;
     let mut reading = Reading::default();
     let mut frame = Frame {
+        displays: &Default::default(),
         now: Local::now(),
         locale: Locale::en_US,
         counter: 0,

@@ -9,6 +9,7 @@ pub type Options = HashMap<String, String>;
 pub struct Ini {
     pub sections: Vec<(String, Options)>,
     builtins: Options,
+    pub displays: crate::displays::Displays,
     pub meters: HashMap<String, [i32; 4]>,
 }
 
@@ -46,6 +47,8 @@ impl Ini {
             ]),
             ..Self::default()
         };
+        ini.displays = crate::displays::Displays::load().unwrap_or_default();
+        ini.displays.populate(&mut ini.builtins);
         ini.read_file(path, &mut Vec::new())?;
         Ok(ini)
     }
@@ -107,6 +110,19 @@ impl Ini {
             merged.insert("imagename".into(), image.to_string_lossy().into_owned());
         }
         Ok(merged)
+    }
+
+    pub fn window_position(&mut self, area: crate::displays::Area) {
+        self.displays.position(&mut self.builtins, area);
+    }
+
+    pub fn extent(&mut self, width: f32, height: f32) {
+        for (key, value) in [("width", width), ("height", height)] {
+            self.builtins
+                .insert(format!("currentconfig{key}"), (value as i32).to_string());
+            self.builtins
+                .insert(format!("$skin{}", &key[..1]), (value as i32).to_string());
+        }
     }
 
     pub fn variable(&self, name: &str) -> Option<&str> {

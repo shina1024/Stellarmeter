@@ -9,7 +9,26 @@ chrono = { version = "0.4", features = ["unstable-locales"] }
 gpui = { version = "0.2.2", default-features = false, features = ["windows-manifest"] }
 lyon = "1"
 raw-window-handle = { version = "0.6", features = ["std"] }
-windows = { version = "0.61.3", features = ["Wdk_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+windows = { version = "0.61.3", features = [
+    "Wdk_System_SystemInformation",
+    "Wdk_System_SystemServices",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 regex = "1"
 unicode-segmentation = "1"
 ureq = "3.4"

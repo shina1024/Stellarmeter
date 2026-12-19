@@ -95,12 +95,16 @@ pub fn setup(window: &Window, path: &Path, desktop: bool, through: bool) -> Resu
     Ok(file)
 }
 
-pub fn save(window: &Window, file: &Path) -> Result<()> {
+pub fn bounds(window: &Window) -> Result<crate::displays::Area> {
     let hwnd = handle(window)?;
     let mut bounds = RECT::default();
     // SAFETY: the handle is borrowed from this live window and bounds is writable.
     unsafe { GetWindowRect(hwnd, &mut bounds)? };
-    let data = format!("{},{}", bounds.left, bounds.top);
+    Ok(bounds.into())
+}
+
+pub fn save(bounds: crate::displays::Area, file: &Path) -> Result<()> {
+    let data = format!("{},{}", bounds.x, bounds.y);
     if fs::read_to_string(file).ok().as_ref() != Some(&data) {
         fs::create_dir_all(file.parent().context("missing settings directory")?)?;
         fs::write(file, data)?;

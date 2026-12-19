@@ -1,0 +1,197 @@
+mod native;
+
+use crate::{displays::Displays, ini::Options};
+use anyhow::{Context, Result, bail};
+use std::env;
+
+pub enum SysInfo {
+    Text(String),
+    Constant(f64),
+    Display(String, Option<usize>),
+    Zone(String),
+    Idle,
+}
+
+impl SysInfo {
+    pub fn parse(opts: &Options) -> Result<Self> {
+        let kind = opts
+            .get("sysinfotype")
+            .context("missing SysInfoType")?
+            .to_ascii_lowercase();
+        let environment = |key| Self::Text(env::var(key).unwrap_or_default());
+        Ok(match kind.as_str() {
+            "user_name" => environment("USERNAME"),
+            "computer_name" | "host_name" => environment("COMPUTERNAME"),
+            "os_version" | "os_product_name" => {
+                Self::Text(native::version(kind == "os_product_name")?)
+            }
+            "os_bits" => Self::Constant(native::bits_and_pagesize().0.into()),
+            "pagesize" => Self::Constant(native::bits_and_pagesize().1.into()),
+            "idle_time" => Self::Idle,
+            "num_monitors"
+            | "screen_size"
+            | "screen_width"
+            | "screen_height"
+            | "virtual_screen_top"
+            | "virtual_screen_left"
+            | "virtual_screen_width"
+            | "virtual_screen_height"
+            | "work_area"
+            | "work_area_top"
+            | "work_area_left"
+            | "work_area_width"
+            | "work_area_height" => {
+                let number = opts
+                    .get("sysinfodata")
+                    .filter(|n| !n.is_empty() && *n != "-1")
+                    .map(|n| n.parse::<usize>())
+                    .transpose()?;
+                Self::Display(kind, number)
+            }
+            "timezone_isdst"
+            | "timezone_bias"
+            | "timezone_standard_bias"
+            | "timezone_standard_name"
+            | "timezone_daylight_bias"
+            | "timezone_daylight_name" => Self::Zone(kind),
+            _ => bail!("unsupported SysInfoType {kind}"),
+        })
+    }
+
+    pub fn read(&self, displays: &Displays, text: &mut Option<String>) -> Result<f64> {
+        let mut label = |s: String| {
+            *text = Some(s);
+            0.
+        };
+        Ok(match self {
+            Self::Text(value) => label(value.clone()),
+            Self::Constant(value) => *value,
+            Self::Idle => native::idle()?,
+            Self::Display(key, number) => {
+                if key == "num_monitors" {
+                    return Ok(displays.count() as f64);
+                }
+                let Some(screen) = displays.get(*number) else {
+                    return Ok(0.);
+                };
+                let bounds = screen.bounds.logical(screen.factor);
+                let work = screen.work.logical(screen.factor);
+                let desktop = displays.virtual_screen(false);
+                match key.as_str() {
+                    "screen_size" => label(format!("{} x {}", screen.bounds.w, screen.bounds.h)),
+                    "screen_width" => bounds.w.into(),
+                    "screen_height" => bounds.h.into(),
+                    "work_area" => label(format!("{} x {}", screen.work.w, screen.work.h)),
+                    "work_area_top" => work.y.into(),
+                    "work_area_left" => work.x.into(),
+                    "work_area_width" => work.w.into(),
+                    "work_area_height" => work.h.into(),
+                    "virtual_screen_left" => if number.is_some() {
+                        bounds.x
+                    } else {
+                        desktop.x
+                    }
+                    .into(),
+                    "virtual_screen_top" => if number.is_some() {
+                        bounds.y
+                    } else {
+                        desktop.y
+                    }
+                    .into(),
+                    "virtual_screen_width" => desktop.w.into(),
+                    "virtual_screen_height" => desktop.h.into(),
+                    _ => bail!("invalid display value"),
+                }
+            }
+            Self::Zone(key) => {
+                let (status, zone) = native::timezone()?;
+                match key.as_str() {
+                    "timezone_isdst" => f64::from(status) - 1.,
+                    "timezone_bias" => zone.Bias.into(),
+                    "timezone_standard_name" => label(native::string(&zone.StandardName)),
+                    "timezone_standard_bias" => zone.StandardBias.into(),
+                    "timezone_daylight_name" => label(native::string(&zone.DaylightName)),
+                    "timezone_daylight_bias" => zone.DaylightBias.into(),
+                    _ => bail!("invalid time zone"),
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ini::Ini,
+        measure::{Clock, Measures},
+    };
+    use chrono::{Local, Locale};
+
+    #[test]
+    fn native_and_plugin_aliases_share_display_metrics_and_typed_results() -> Result<()> {
+        let mut ini = Ini::parse(
+            br"[Screen]
+Measure=SysInfo
+SysInfoType=SCREEN_WIDTH
+[Work]
+Measure=Plugin
+Plugin=Plugins\SysInfo.dll
+SysInfoType=WORK_AREA_HEIGHT
+[Bits]
+Measure=SysInfo
+SysInfoType=OS_BITS
+[Pages]
+Measure=SysInfo
+SysInfoType=PAGESIZE
+[Product]
+Measure=SysInfo
+SysInfoType=OS_PRODUCT_NAME
+[Idle]
+Measure=SysInfo
+SysInfoType=IDLE_TIME
+[Zone]
+Measure=SysInfo
+SysInfoType=TIMEZONE_BIAS",
+        )?;
+        ini.displays = Displays::load()?;
+        let primary = ini.displays.get(None).unwrap();
+        let mut measures = Measures::parse(&ini)?;
+        measures.update(
+            &ini,
+            Clock {
+                now: Local::now(),
+                locale: Locale::en_US,
+            },
+            None,
+        )?;
+        let values = measures.values;
+        assert_eq!(
+            values["screen"].value,
+            f64::from(primary.bounds.logical(primary.factor).w)
+        );
+        assert_eq!(
+            values["work"].value,
+            f64::from(primary.work.logical(primary.factor).h)
+        );
+        assert!(matches!(values["bits"].value, 32. | 64.));
+        assert!(values["pages"].value >= 1024.);
+        assert!(
+            values["product"]
+                .text
+                .as_ref()
+                .is_some_and(|s| !s.is_empty())
+        );
+        assert!(values["idle"].value >= 0.);
+        assert!(values["zone"].value.abs() <= 1440.);
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_plugin_is_never_loaded() -> Result<()> {
+        let ini = Ini::parse(b"[M]\nMeasure=Plugin\nPlugin=Missing.dll")?;
+        let error = Measures::parse(&ini).err().unwrap();
+        assert!(format!("{error:#}").contains("unsupported plugin Missing.dll"));
+        Ok(())
+    }
+}
