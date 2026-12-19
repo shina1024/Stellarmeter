@@ -223,4 +223,11 @@ impl Measures {
             .iter()
             .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
     }
+
+    pub fn action_timer(&self, name: &str) -> Option<&Section> {
+        self.entries.iter().find_map(|(section, measure)| {
+            (section.name == name && matches!(measure.source, Source::ActionTimer))
+                .then_some(section)
+        })
+    }
 }

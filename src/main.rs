@@ -21,6 +21,7 @@ mod raster;
 mod runtime;
 mod section;
 mod skin;
+mod timer;
 mod vector;
 mod view;
 
@@ -37,6 +38,7 @@ struct Widget {
     background: Option<Arc<RenderImage>>,
     textures: view::Textures,
     timer: Option<Task<()>>,
+    timers: timer::Timers,
     flags: cli::Flags,
     editor: Option<editor::Editor>,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
@@ -81,6 +83,7 @@ impl Widget {
         self.editor = None;
         self.skin = skin;
         self.jobs.clear();
+        self.timers.clear();
         self.start_timer(window, cx);
         self.apply_effects(effects, window, cx);
         cx.notify();

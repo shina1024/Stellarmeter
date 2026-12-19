@@ -9,6 +9,7 @@ pub struct Effects {
     pub refresh: bool,
     pub close: bool,
     pub host: Vec<crate::bang::HostAction>,
+    pub timers: Vec<crate::timer::Request>,
     pub open: Vec<Vec<String>>,
     pub editor: Option<(String, String)>,
 }
@@ -92,11 +93,16 @@ impl Skin {
                 work.effects.redraw = true;
             }
             Bang::Redraw => work.effects.redraw = true,
+            Bang::Delay(delay) => work.delay(delay),
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
                 if self.measures.is_input(&name) {
                     work.effects.editor = Some((name, action));
+                } else if let Some(section) = self.measures.action_timer(&name) {
+                    work.effects
+                        .timers
+                        .push(crate::timer::command(section, &action)?);
                 } else if crate::measure::measure_type(self.ini.section(&name)?)?
                     == "recyclemanager"
                     && action.eq_ignore_ascii_case("openbin")

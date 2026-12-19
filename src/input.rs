@@ -134,6 +134,9 @@ impl Widget {
             window.remove_window();
             return;
         }
+        for request in effects.timers {
+            self.schedule(request, window, cx);
+        }
         for args in effects.open {
             if !self.flags.allow_launch {
                 eprintln!("External action blocked. Enable --allow-launch for trusted skins.");

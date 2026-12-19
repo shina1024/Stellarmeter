@@ -19,6 +19,7 @@ pub enum Bang {
     UpdateMeter(Target),
     UpdateMeasure(Target),
     Update,
+    Delay(std::time::Duration),
     Redraw,
     Refresh,
     Close,
@@ -199,6 +200,11 @@ impl Bang {
             ("updatemeter", [] | [_]) => Self::UpdateMeter(subject()),
             ("updatemeasure", [] | [_]) => Self::UpdateMeasure(subject()),
             ("update", []) => Self::Update,
+            ("delay", [value]) => {
+                let millis = crate::formula::number(value)?;
+                ensure!((0.0..=u32::MAX as f64).contains(&millis), "invalid Delay");
+                Self::Delay(std::time::Duration::from_millis((millis as u64).max(16)))
+            }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
             ("deactivateconfig", []) => Self::Close,
