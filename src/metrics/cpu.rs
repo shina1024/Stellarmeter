@@ -18,11 +18,15 @@ pub struct Times {
     cores: Option<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>>,
 }
 
-fn all_cores() -> Result<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>> {
+pub(super) fn count() -> Result<usize> {
     // SAFETY: ALL_PROCESSOR_GROUPS is a valid group selector with no output pointers.
     let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
     ensure!(count > 0, "no active processors");
-    let mut cores = vec![SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); count as usize];
+    Ok(count as usize)
+}
+
+fn all_cores() -> Result<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>> {
+    let mut cores = vec![SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); count()?];
     let bytes = u32::try_from(size_of_val(cores.as_slice()))?;
     let mut returned = 0;
     // SAFETY: the information class matches the initialized output array. Both outputs are

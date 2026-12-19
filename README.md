@@ -77,6 +77,7 @@ cargo run -- --check examples/Agenda.ini
 - Image の単色塗り、ImageName、ImagePath、PreserveAspectRatio、ImageAlpha、Greyscale
 - メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
 - `#SCREENAREAWIDTH#`、`#WORKAREAHEIGHT#` などの画面・作業領域の変数と `@N` での画面指定、プライマリー・仮想デスクトップ、`#CURRENTCONFIGWIDTH#`・`#CURRENTCONFIGHEIGHT#`、`[$DisplayW]`・`[$SkinW]` など。モニター構成はスキン読み込み時に取得します。
+- Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
 - SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale

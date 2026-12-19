@@ -14,7 +14,7 @@ pub struct Time {
     fixed: Option<DateTime<FixedOffset>>,
 }
 
-fn translate(mask: &str) -> String {
+pub(super) fn translate(mask: &str) -> String {
     let mut chars = mask.chars().peekable();
     let mut result = String::new();
     while let Some(c) = chars.next() {
