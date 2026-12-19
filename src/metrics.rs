@@ -1,12 +1,14 @@
 use anyhow::Result;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 mod cpu;
+mod power;
 pub use cpu::Cpu;
 
 #[derive(Default)]
 pub struct Sample {
     pub traffic: Option<crate::measure::Traffic>,
     pub cpu: cpu::Times,
+    pub power: power::PowerSample,
     pub memory: Option<MEMORYSTATUSEX>,
     pub bin: Option<windows::Win32::UI::Shell::SHQUERYRBINFO>,
 }

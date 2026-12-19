@@ -1,6 +1,7 @@
 mod average;
 mod events;
 mod network;
+mod power;
 mod string;
 mod substitute;
 mod sysinfo;
@@ -29,6 +30,7 @@ enum Source {
     Text(string::Text),
     Uptime(uptime::Uptime),
     SysInfo(sysinfo::SysInfo),
+    Power(power::Power),
     Ram,
     Swap,
     Network(Network),
@@ -88,6 +90,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         .to_ascii_lowercase();
     let name = file.strip_suffix(".dll").unwrap_or(&file);
     match name {
+        "powerplugin" | "power" => Ok("power".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" => Ok(name.to_owned()),
         _ => bail!("unsupported plugin {path}"),
     }
@@ -105,6 +108,7 @@ impl Measure {
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
+            "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
@@ -153,6 +157,7 @@ impl Measure {
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
             Source::SysInfo(info) => (info.read(frame.displays, &mut text)?, 1.),
+            Source::Power(power) => power.read(&mut frame.sample, &mut text)?,
             Source::Text(value) => {
                 text = Some(value.value.clone());
                 (value.number, 1.)
