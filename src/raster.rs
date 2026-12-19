@@ -11,7 +11,7 @@ use std::{path::Path, sync::Arc};
 const MAX_SIDE: u32 = 16384;
 const MAX_PIXELS: u64 = 32 * 1024 * 1024;
 
-fn check_size(w: u32, h: u32) -> Result<()> {
+pub fn check_size(w: u32, h: u32) -> Result<()> {
     ensure!(
         (1..=MAX_SIDE).contains(&w)
             && (1..=MAX_SIDE).contains(&h)

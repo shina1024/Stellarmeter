@@ -1,7 +1,9 @@
+mod bitmap;
 mod picture;
 mod rotation;
 mod roundline;
 mod shape;
+mod strip;
 pub use picture::{Fit, Picture};
 mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
@@ -39,6 +41,7 @@ pub enum Kind {
     String(Label),
     Roundline(roundline::Roundline),
     Rotator(Box<rotation::Rotator>),
+    Bitmap(Box<bitmap::Bitmap>),
     Graph(Box<graph::Graph>),
     Bar {
         color: u32,
@@ -85,6 +88,9 @@ impl Meter {
                 kind == "histogram",
             )?)),
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
+            "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse(
+                opts, values, &mut w, &mut h,
+            )?)),
             "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(
                 opts, values, &mut w, &mut h,
             )?)),

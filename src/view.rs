@@ -78,6 +78,22 @@ fn measure(
 }
 
 impl Widget {
+    pub fn animate(&mut self, window: &Window) {
+        let now = std::time::Instant::now();
+        let mut animating = false;
+        for layer in &mut self.skin.layers {
+            if let Kind::Bitmap(bitmap) = &mut layer.meter.kind {
+                match bitmap.animate(now, self.skin.transition_update) {
+                    Ok(active) => animating |= active,
+                    Err(error) => eprintln!("Bitmap: {error:#}"),
+                }
+            }
+        }
+        if animating {
+            window.request_animation_frame();
+        }
+    }
+
     pub fn images(&self) -> Vec<Arc<RenderImage>> {
         self.background
             .iter()
@@ -88,6 +104,7 @@ impl Widget {
                     .filter_map(|layer| match &layer.meter.kind {
                         Kind::Image(pic) => pic.image.as_ref(),
                         Kind::Rotator(hand) => hand.image.as_ref(),
+                        Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
                         _ => None,
                     }),
             )
@@ -147,7 +164,7 @@ impl Widget {
                 continue;
             }
             let meter = &state.meter;
-            let clip = !matches!(meter.kind, Kind::Rotator(_));
+            let clip = !matches!(meter.kind, Kind::Rotator(_) | Kind::Bitmap(_));
             let outer = div()
                 .absolute()
                 .left(px(meter.x))
@@ -171,6 +188,16 @@ impl Widget {
                 }
                 Kind::Roundline(line) => {
                     layer = layer.child(vector(line.drawing.clone()));
+                }
+                Kind::Bitmap(bitmap) => {
+                    if let Some(image) = &bitmap.image {
+                        layer = layer.child(
+                            img(image.clone())
+                                .absolute()
+                                .left(px(bitmap.offset))
+                                .top_0(),
+                        );
+                    }
                 }
                 Kind::Rotator(hand) => {
                     if let Some(image) = &hand.image {
@@ -268,6 +295,7 @@ impl Widget {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.animate(window);
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);
