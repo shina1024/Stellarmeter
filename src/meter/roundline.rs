@@ -1,4 +1,4 @@
-use super::{Fill, color};
+use super::{Fill, color, rotation::Rotation};
 use crate::{formula::number, ini::Options, measure::Readings, vector::Drawing};
 use anyhow::{Result, ensure};
 use lyon::{
@@ -12,10 +12,7 @@ use std::{
 };
 
 pub struct Roundline {
-    key: Option<String>,
-    remainder: u32,
-    start: f32,
-    rotation: f32,
+    rotation: Rotation,
     control_angle: bool,
     shifted_start: (f32, f32),
     shifted_length: (f32, f32),
@@ -28,13 +25,6 @@ pub struct Roundline {
 
 impl Roundline {
     pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
-        let key = opts
-            .get("measurename")
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_ascii_lowercase());
-        if let Some(key) = &key {
-            ensure!(values.contains_key(key), "unknown measure {key}");
-        }
         let read = |key: &str, default: f32| -> Result<f32> {
             let n = opts
                 .get(key)
@@ -50,19 +40,8 @@ impl Roundline {
                 Ok(0.)
             }
         };
-        let remainder = opts
-            .get("valueremainder")
-            .or_else(|| opts.get("valuereminder"))
-            .map_or(Ok(0.), |raw| number(raw))?;
-        ensure!(
-            (0.0..=u32::MAX as f64).contains(&remainder),
-            "invalid ValueRemainder"
-        );
         Ok(Self {
-            key,
-            remainder: remainder as u32,
-            start: read("startangle", 0.)?,
-            rotation: read("rotationangle", TAU)?,
+            rotation: Rotation::parse(opts, values)?,
             control_angle: opts.get("controlangle").is_none_or(|v| v != "0"),
             shifted_start: (
                 read("linestart", -1.)?,
@@ -80,19 +59,8 @@ impl Roundline {
         })
     }
 
-    fn fraction(&self, readings: &Readings) -> f32 {
-        let Some(key) = &self.key else { return 1. };
-        let reading = &readings[key];
-        if self.remainder != 0 {
-            let period = f64::from(self.remainder);
-            ((reading.value.trunc() % period) / period) as f32
-        } else {
-            reading.fraction as f32
-        }
-    }
-
     pub fn update(&mut self, values: &Readings, (w, h): (f32, f32)) -> Result<bool> {
-        let fraction = self.fraction(values);
+        let fraction = self.rotation.fraction(values) as f32;
         if self.last == Some(fraction) {
             return Ok(false);
         }
@@ -100,13 +68,13 @@ impl Roundline {
         let a = radius(self.shifted_start);
         let b = radius(self.shifted_length);
         let origin = point(w / 2., h / 2.);
-        let sweep = self.rotation * if self.control_angle { fraction } else { 1. };
+        let sweep = self.rotation.sweep as f32 * if self.control_angle { fraction } else { 1. };
         let mut drawing = Drawing::default();
         if self.solid {
-            let ring = sector(origin, self.start, sweep, a, b);
+            let ring = sector(origin, self.rotation.start as f32, sweep, a, b);
             drawing.fill(&ring, self.color, FillRule::EvenOdd)?;
         } else {
-            let (sin, cos) = (self.start + sweep).sin_cos();
+            let (sin, cos) = (self.rotation.start as f32 + sweep).sin_cos();
             let dir = vector(cos, sin);
             let mut builder = Path::builder();
             builder.begin(origin + dir * a);

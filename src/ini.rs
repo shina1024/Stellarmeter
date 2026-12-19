@@ -111,10 +111,12 @@ impl Ini {
                 *value = self.expand(value, name)?;
             }
         }
-        if merged
-            .get("meter")
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-            && let Some(dir) = self.builtins.get("currentpath")
+        if merged.get("meter").is_some_and(|kind| {
+            matches!(
+                kind.to_ascii_lowercase().as_str(),
+                "image" | "rotator" | "button" | "bitmap"
+            )
+        }) && let Some(dir) = self.builtins.get("currentpath")
         {
             for key in ["imagepath", "maskimagepath"] {
                 let directory = Path::new(dir).join(merged.get(key).map_or("", String::as_str));

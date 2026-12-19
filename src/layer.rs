@@ -75,6 +75,7 @@ impl Layer {
                 changed = true;
             }
             Kind::Roundline(line) => changed |= line.update(values, bounds)?,
+            Kind::Rotator(hand) => changed |= hand.update(values, bounds)?,
             Kind::String(label) => {
                 let text = label.text(values)?;
                 if text != self.text {

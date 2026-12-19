@@ -1,4 +1,5 @@
 mod picture;
+mod rotation;
 mod roundline;
 mod shape;
 pub use picture::{Fit, Picture};
@@ -37,6 +38,7 @@ pub struct Meter {
 pub enum Kind {
     String(Label),
     Roundline(roundline::Roundline),
+    Rotator(Box<rotation::Rotator>),
     Graph(Box<graph::Graph>),
     Bar {
         color: u32,
@@ -83,6 +85,9 @@ impl Meter {
                 kind == "histogram",
             )?)),
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
+            "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(
+                opts, values, &mut w, &mut h,
+            )?)),
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(opts, &mut w, &mut h)?)),
             "bar" => {
                 let key = get("measurename").to_ascii_lowercase();

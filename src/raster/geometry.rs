@@ -75,7 +75,32 @@ pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaIma
     }
 }
 
-pub fn rotate(
+pub fn rotated(
+    pixels: &RgbaImage,
+    pivot: (f64, f64),
+    target: (f64, f64),
+    radians: f64,
+) -> Result<(RgbaImage, (f32, f32))> {
+    let (sin, cos) = radians.sin_cos();
+    let (w, h) = (
+        f64::from(pixels.width()) * 0.5,
+        f64::from(pixels.height()) * 0.5,
+    );
+    let cx = target.0 + (w - pivot.0) * cos - (h - pivot.1) * sin;
+    let cy = target.1 + (w - pivot.0) * sin + (h - pivot.1) * cos;
+    let half_w = w * cos.abs() + h * sin.abs();
+    let half_h = w * sin.abs() + h * cos.abs();
+    let left = (cx - half_w + 1e-7).floor();
+    let top = (cy - half_h + 1e-7).floor();
+    let width = ((cx + half_w - 1e-7).ceil() - left) as u32;
+    let height = ((cy + half_h - 1e-7).ceil() - top) as u32;
+    check_size(width, height)?;
+    let center = (target.0 - left, target.1 - top);
+    let image = rotate(pixels, (width, height), pivot, center, radians);
+    Ok((image, (left as f32, top as f32)))
+}
+
+fn rotate(
     pixels: &RgbaImage,
     size: (u32, u32),
     pivot: (f64, f64),
