@@ -137,13 +137,21 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let offset = lyon::math::vector(bounds.origin.x.into(), bounds.origin.y.into());
             for mesh in &drawing.meshes {
-                let mut geometry = mesh.geometry.clone();
-                for vertex in &mut geometry.vertices {
-                    *vertex += offset;
+                let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                    fill_rule: FillRule::NonZero,
+                }));
+                for triangle in mesh.geometry.indices.as_chunks::<3>().0 {
+                    let points = triangle.map(|index| {
+                        let vertex = mesh.geometry.vertices[index as usize];
+                        bounds.origin + point(px(vertex.x), px(vertex.y))
+                    });
+                    path.add_polygon(&points, true);
                 }
-                window.paint_path(PathBuilder::build_path(geometry), paint(mesh.color));
+                match path.build() {
+                    Ok(path) => window.paint_path(path, paint(mesh.color)),
+                    Err(error) => eprintln!("Path: {error:#}"),
+                }
             }
         },
     )

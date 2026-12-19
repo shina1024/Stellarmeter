@@ -35,6 +35,12 @@ pub(super) fn idle(cx: &App) -> bool {
     cx.global::<Dispatcher>().count == 0
 }
 
+pub(super) fn resume(cx: &mut App) {
+    if !super::pending(cx) && !idle(cx) {
+        cx.defer(dispatch);
+    }
+}
+
 impl Widget {
     pub fn post(&self, actions: Vec<HostAction>, bounds: Bounds<Pixels>, cx: &mut App) {
         let Some(library) = self.skin.ini.library() else {
@@ -56,20 +62,21 @@ impl Widget {
             bus.queue.push_back((source.clone(), action));
         }
         if idle {
-            cx.defer(dispatch);
+            resume(cx);
         }
     }
 }
 
 fn dispatch(cx: &mut App) {
+    if super::pending(cx) {
+        return;
+    }
     let bus = cx.global_mut::<Dispatcher>();
     let Some((source, action)) = bus.queue.pop_front() else {
         let rescan = bus.rescan;
         *bus = Dispatcher::default();
         manager::synchronize(rescan, cx);
-        if cx.windows().is_empty() {
-            cx.quit();
-        }
+        super::quit_if_idle(cx);
         return;
     };
     let result = match action {
@@ -87,7 +94,7 @@ fn dispatch(cx: &mut App) {
     if let Err(error) = result {
         eprintln!("Skin command: {error:#}");
     }
-    cx.defer(dispatch);
+    resume(cx);
 }
 
 fn matches(widget: &Widget, target: &Target) -> bool {
@@ -195,8 +202,12 @@ fn activate(
         }
         (origin, None)
     });
-    widget.open_at(origin, position, cx)?;
-    close(active, cx)
+    widget.open_at(origin, position, cx, move |result, cx| {
+        if let Err(error) = result.and_then(|_| close(active, cx)) {
+            eprintln!("Skin activation: {error:#}");
+        }
+    });
+    Ok(())
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {

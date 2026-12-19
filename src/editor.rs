@@ -120,7 +120,7 @@ impl Widget {
             .context("unknown InputText measure")?;
         let editor = Editor::new(name, batch, &section.options, cx.focus_handle())?;
         window.activate_window();
-        window.focus(&editor.focus);
+        window.focus(&editor.focus, cx);
         self.editor = Some(editor);
         cx.notify();
         Ok(())
@@ -136,7 +136,7 @@ impl Widget {
         let Some(editor) = self.editor.take() else {
             return;
         };
-        window.blur();
+        window.blur(cx);
         cx.notify();
         if submit {
             if let Err(error) = self

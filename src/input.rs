@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Point, ScrollWheelEvent, Window, prelude::*, px,
+    NavigationDirection, Pixels, Point, ScrollEvent, Window, prelude::*, px,
 };
 pub use mouse::cursor;
 
@@ -228,7 +228,7 @@ pub fn bind(
                 );
             }
         }))
-        .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, window, cx| {
+        .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
             let delta = e.delta.pixel_delta(px(1.));
             let direction = if delta.y > px(0.) {
                 "up"

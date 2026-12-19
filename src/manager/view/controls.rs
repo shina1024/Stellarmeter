@@ -53,7 +53,7 @@ impl Manager {
                     .active(|s| s.bg(rgb(if primary { 0x57C5AB } else { PRESSED })))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.keyboard = None;
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.action(control, window, cx);
                     }))
             })
@@ -91,7 +91,7 @@ impl Manager {
                 .active(|s| s.bg(rgb(PRESSED)))
                 .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
                     this.keyboard = None;
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.select(index, window, cx);
                     if click.click_count() == 2 {
                         this.action(Control::Toggle, window, cx);

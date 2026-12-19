@@ -9,8 +9,8 @@ use std::{
 use windows::Win32::{
     Foundation::{COLORREF, HWND, RECT},
     Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-        DwmSetWindowAttribute,
+        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     },
     Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
     UI::WindowsAndMessaging::*,
@@ -70,6 +70,7 @@ pub fn setup(
     // four-byte attribute during the call. Older Windows versions may reject it.
     unsafe {
         for (attribute, value) in [
+            (DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32),
             (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
             (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
         ] {

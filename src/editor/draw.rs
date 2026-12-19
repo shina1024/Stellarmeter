@@ -64,7 +64,7 @@ impl Editor {
                     if let Some(editor) = &mut this.editor
                         && let Some(layout) = &editor.layout
                     {
-                        window.focus(&editor.focus);
+                        window.focus(&editor.focus, cx);
                         let offset = layout.closest_index_for_x(
                             event.position.x - editor.x - px(2.) + editor.scroll,
                         );
@@ -89,7 +89,14 @@ impl Editor {
                                 rgba(0x3388ffb0),
                             ));
                         }
-                        if let Err(error) = line.paint(point(x, bounds.top()), height, window, cx) {
+                        if let Err(error) = line.paint(
+                            point(x, bounds.top()),
+                            height,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        ) {
                             eprintln!("InputText: {error}");
                         }
                         if let Some((left, right)) = mark {
