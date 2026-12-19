@@ -51,6 +51,23 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
 
+## スキン管理
+
+```powershell
+cargo run -- --manage
+cargo run -- --manage examples
+cargo run -- --manage "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro"
+```
+
+フォルダーを指定すると、その中の INI をサブフォルダーまで検索します。省略すると Documents 内の Rainmeter のスキン（見つからない場合は Program Files 内の既定スキン）と、作業フォルダーにある examples を一覧にします。
+
+左の一覧から選ぶと右に実寸のプレビューが表示されます。大きいスキンはプレビュー内をスクロールできます。プレビューではクリック操作、WebParser の取得、外部起動は行いません。`--desktop`、`--click-through`、`--allow-web`、`--allow-launch` は管理画面から開くスキンに適用されます。
+
+- 「デスクトップに表示」または一覧のダブルクリックでスキンを開きます。「表示中」で絞り込み、個別に閉じられます。
+- ↑・↓・Home・End で選択し、Enter で表示と終了を切り替えます。Tab と Shift+Tab で操作を選べます。
+- F5 は選択中のスキンの再読み込み、Shift+F5 は一覧の再検索です。読み込みに失敗した場合は原因をプレビューに表示し、すでに表示中のスキンは維持します。
+- 管理画面を閉じても、表示中のスキンは動き続けます。
+
 ## スキンの一括検査
 
 ```powershell

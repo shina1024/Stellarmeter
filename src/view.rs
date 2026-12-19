@@ -101,17 +101,13 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
     .size_full()
 }
 
-impl Render for Widget {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Widget {
+    pub fn surface(&self, window: &Window, mut cx: Option<&mut Context<Self>>) -> Div {
         let mut root = div()
             .bg(paint(self.skin.fill))
             .size_full()
             .relative()
             .overflow_hidden();
-        let interactive = input::interactive(&self.skin.config);
-        if !interactive {
-            root = root.window_control_area(WindowControlArea::Drag);
-        }
         if let Some(path) = &self.background {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
@@ -215,7 +211,9 @@ impl Render for Widget {
                 }
             }
             let layer = outer.child(layer);
-            root = if input::interactive(&state.section.options) {
+            root = if input::interactive(&state.section.options)
+                && let Some(cx) = cx.as_deref_mut()
+            {
                 root.child(input::bind(
                     layer.occlude(),
                     Some(index),
@@ -225,6 +223,17 @@ impl Render for Widget {
             } else {
                 root.child(layer)
             };
+        }
+        root
+    }
+}
+
+impl Render for Widget {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = self.surface(window, Some(cx));
+        let interactive = input::interactive(&self.skin.config);
+        if !interactive {
+            root = root.window_control_area(WindowControlArea::Drag);
         }
         if let Some(editor) = &mut self.editor {
             root = root.child(editor.draw(window, cx));
