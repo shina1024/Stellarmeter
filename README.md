@@ -120,6 +120,7 @@ cargo run -- --check examples/Agenda.ini
 - `#SCREENAREAWIDTH#`、`#WORKAREAHEIGHT#` などの画面・作業領域の変数と `@N` での画面指定、プライマリー・仮想デスクトップ、`#CURRENTCONFIGWIDTH#`・`#CURRENTCONFIGHEIGHT#`、`[$DisplayW]`・`[$SkinW]` など。モニター構成はスキン読み込み時に取得します。
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
 - SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
+- Registry は Windows レジストリを読み取り専用で開きます。`RegHKey` は HKCU（既定）、HKLM、HKCR、HKCC、HKU と各正式名に対応します。`RegKey` と `RegValue` で文字列・複数文字列・DWORD・QWORD・バイナリを取得でき、`RegValue` を省くと既定値を読みます。`OutputType=SubKeyList` / `ValueList`、`OutputDelimiter`、`NumberConversionFormat=Locale` にも対応します。HKEY_PERFORMANCE_DATA と HKEY_DYN_DATA は未対応です。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
