@@ -46,6 +46,9 @@ fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Opt
     if let Some(literal) = name.strip_prefix('*').and_then(|n| n.strip_suffix('*')) {
         return Some(format!("[{literal}]"));
     }
+    if name.starts_with('$') {
+        return ini.variable(&name.to_ascii_lowercase()).map(str::to_owned);
+    }
     if let Some(key) = name.strip_prefix('#') {
         return ini.variable(&key.to_ascii_lowercase()).map(str::to_owned);
     }

@@ -2,6 +2,7 @@ mod background;
 mod bang;
 mod check;
 mod desktop;
+mod displays;
 mod editor;
 mod fetch;
 mod formula;
@@ -86,6 +87,7 @@ impl Widget {
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let mut skin = Skin::load(&self.path)?;
+        skin.ini.window_position(desktop::bounds(window)?);
         skin.measures.counter = self.skin.measures.counter;
         let effects = skin.tick(self.clock())?;
         skin.layout(window)?;
@@ -181,8 +183,12 @@ fn main() -> Result<()> {
             cx.new(|cx| {
                 match desktop::setup(window, &path, desktop_mode, through) {
                     Ok(file) => {
-                        cx.observe_window_bounds(window, move |_, window, _| {
-                            if let Err(error) = desktop::save(window, &file) {
+                        cx.observe_window_bounds(window, move |this: &mut Widget, window, _| {
+                            let position = desktop::bounds(window).and_then(|area| {
+                                this.skin.ini.window_position(area);
+                                desktop::save(area, &file)
+                            });
+                            if let Err(error) = position {
                                 eprintln!("Position: {error}")
                             }
                         })
@@ -200,6 +206,9 @@ fn main() -> Result<()> {
                 })
                 .detach();
                 let mut widget = Widget::new(skin, path, allow_web, allow_launch, background);
+                if let Ok(area) = desktop::bounds(window) {
+                    widget.skin.ini.window_position(area);
+                }
                 widget.start_timer(window, cx);
                 cx.defer_in(window, Widget::refresh);
                 widget

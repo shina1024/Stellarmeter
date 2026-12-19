@@ -15,6 +15,13 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    pub(super) fn prime(&self, ini: &mut crate::ini::Ini) {
+        ini.extent(
+            self.fixed.0.unwrap_or(self.background.0),
+            self.fixed.1.unwrap_or(self.background.1),
+        );
+    }
+
     pub(super) fn new(opts: &Options, width: f32, height: f32) -> Result<Self> {
         let fixed = |name: &str| -> Result<Option<f32>> {
             opts.get(name)
@@ -60,6 +67,9 @@ impl Skin {
             width <= 16384. && height <= 16384.,
             "skin exceeds 16384 pixels"
         );
+        if self.frame.initial || (self.width, self.height) != (width, height) {
+            self.ini.extent(width, height);
+        }
         self.width = width;
         self.height = height;
         Ok(())

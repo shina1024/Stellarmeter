@@ -35,7 +35,12 @@ impl Skin {
         Self::from_ini(ini, root)
     }
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
-        let config = ini.resolve("rainmeter")?;
+        let mut config = ini.resolve("rainmeter")?;
+        for (key, value) in &mut config {
+            if !key.ends_with("action") && value.contains("[$") {
+                *value = crate::section::expand(value, &Default::default(), &ini);
+            }
+        }
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
         let mode = config.get("backgroundmode").map(String::as_str);
@@ -58,6 +63,8 @@ impl Skin {
         let margins = matches!(mode, Some("2" | "3"))
             .then(|| edges(&config, "backgroundmargins"))
             .transpose()?;
+        let frame = layout::Frame::new(&config, width, height)?;
+        frame.prime(&mut ini);
         for (name, opts) in &ini.sections {
             if opts.contains_key("meter") {
                 ini.meters.insert(name.clone(), [0; 4]);
@@ -76,7 +83,6 @@ impl Skin {
             layers.push(layer);
         }
         ensure!(!layers.is_empty(), "empty skin");
-        let frame = layout::Frame::new(&config, width, height)?;
         let mut skin = Self {
             frame,
             initialized: false,

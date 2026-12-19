@@ -88,6 +88,7 @@ impl Measures {
 
     pub fn resume(&mut self, ini: &Ini, mut pass: Pass) -> Result<Option<Interrupted>> {
         let mut frame = Frame {
+            displays: &ini.displays,
             now: pass.clock.now,
             locale: pass.clock.locale,
             counter: self.counter,

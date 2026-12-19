@@ -171,3 +171,13 @@ DynamicVariables=1
     assert_eq!(skin.layers[1].text, "0 by 0");
     Ok(())
 }
+
+#[test]
+fn fixed_size_can_be_referenced_by_initial_meter_options() -> Result<()> {
+    let mut skin = skin(
+        "SkinWidth=300\nSkinHeight=75\n[A]\nMeter=String\nDynamicVariables=1\nX=(#CURRENTCONFIGWIDTH#/2)\nY=([$SkinH]-10)\nW=[$SkinW]\nStringAlign=CenterBottom\nText=Title",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["a"], [0, 50, 300, 15]);
+    Ok(())
+}
