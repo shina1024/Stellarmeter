@@ -15,6 +15,7 @@ use std::{
 pub struct Skin {
     pub initialized: bool,
     pub update: Option<Duration>,
+    pub transition_update: u32,
     pub background: Option<PathBuf>,
     pub fill: Fill,
     frame: layout::Frame,
@@ -47,6 +48,10 @@ impl Skin {
         }
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
+        let transition_update = config
+            .get("transitionupdate")
+            .map_or(Ok(100.), |value| crate::formula::number(value))?
+            .clamp(1., u32::MAX as f64) as u32;
         let mode = config.get("backgroundmode").map(String::as_str);
         let fill = if mode == Some("2") {
             Fill::parse(&config, 0x808080ff)?
@@ -91,6 +96,7 @@ impl Skin {
             frame,
             initialized: false,
             update,
+            transition_update,
             background,
             fill,
             width,

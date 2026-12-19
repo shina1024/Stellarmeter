@@ -1,0 +1,103 @@
+use super::*;
+use crate::measure::Reading;
+use image::Rgba;
+use std::time::Duration;
+
+fn sample(opts: &[(&str, &str)], vertical: bool) -> Result<(Bitmap, Readings, f32, f32)> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("digits.png");
+    let (width, height) = if vertical { (8, 120) } else { (80, 12) };
+    RgbaImage::from_fn(width, height, |x, y| {
+        let index = if vertical { y / 12 } else { x / 8 };
+        Rgba([41, 50, index as u8, 255])
+    })
+    .save(&path)?;
+    let mut options = Options::from([
+        ("measurename".into(), "Test".into()),
+        ("bitmapimage".into(), path.to_string_lossy().into_owned()),
+        ("bitmapframes".into(), "10".into()),
+    ]);
+    options.extend(opts.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    let readings = Readings::from([("test".into(), Reading::default())]);
+    let (mut w, mut h) = (100., 100.);
+    let meter = Bitmap::parse(&options, &readings, &mut w, &mut h)?;
+    Ok((meter, readings, w, h))
+}
+
+fn index(meter: &Bitmap, x: usize) -> u8 {
+    meter.image.as_ref().unwrap().as_bytes(0).unwrap()[4 * x]
+}
+
+#[test]
+fn normal_and_zero_based_percentages_match_both_orientations() -> Result<()> {
+    for vertical in [false, true] {
+        let (mut bitmap, mut values, w, h) = sample(&[], vertical)?;
+        assert_eq!((w, h), (8., 12.));
+        values.get_mut("test").unwrap().fraction = 0.73;
+        bitmap.update(&values)?;
+        assert_eq!(index(&bitmap, 0), 7);
+        assert!(!bitmap.update(&values)?);
+        values.get_mut("test").unwrap().fraction = 1.;
+        bitmap.update(&values)?;
+        assert_eq!(bitmap.image.as_ref().unwrap().as_bytes(0).unwrap()[3], 0);
+        bitmap.zero = true;
+        bitmap.update(&values)?;
+        assert_eq!(index(&bitmap, 0), 9);
+    }
+    Ok(())
+}
+
+#[test]
+fn extended_digits_pad_truncate_and_align() -> Result<()> {
+    let (mut bitmap, mut values, w, h) = sample(
+        &[
+            ("bitmapextend", "1"),
+            ("bitmapdigits", "4"),
+            ("bitmapalign", "Right"),
+            ("bitmapseparation", "2"),
+        ],
+        false,
+    )?;
+    assert_eq!((w, h), (38., 12.));
+    values.get_mut("test").unwrap().value = 731.84;
+    bitmap.update(&values)?;
+    assert_eq!(bitmap.offset, -40.);
+    assert_eq!([0, 10, 20, 30].map(|x| index(&bitmap, x)), [0, 7, 3, 1]);
+    assert_eq!(bitmap.frames(13007.), [7, 0, 0, 3]);
+    assert_eq!(bitmap.frames(-1.), [0; 4]);
+    bitmap.digits = 0;
+    assert_eq!(bitmap.frames(800.), [0, 0, 8]);
+    Ok(())
+}
+
+#[test]
+fn transitions_stop_on_the_final_frame_without_a_measure_tick() -> Result<()> {
+    let (mut bitmap, mut values, _, _) = sample(&[("bitmaptransitionframes", "1")], false)?;
+    values.get_mut("test").unwrap().fraction = 0.731;
+    bitmap.update(&values)?;
+    assert_eq!(index(&bitmap, 0), 6);
+    values.get_mut("test").unwrap().fraction = 0.105;
+    bitmap.update(&values)?;
+    let start = bitmap.transition.as_ref().unwrap().start;
+    assert!(bitmap.animate(start + Duration::from_millis(99), 100)?);
+    assert_eq!(index(&bitmap, 0), 6);
+    assert!(bitmap.animate(start + Duration::from_millis(100), 100)?);
+    assert_eq!(index(&bitmap, 0), 3);
+    assert!(!bitmap.animate(start + Duration::from_millis(200), 100)?);
+    assert_eq!(index(&bitmap, 0), 0);
+    assert!(bitmap.transition.is_none());
+    Ok(())
+}
+
+#[test]
+fn invalid_frame_counts_are_errors() {
+    for (key, value) in [
+        ("bitmapframes", "0"),
+        ("bitmapframes", "500"),
+        ("bitmaptransitionframes", "-1"),
+        ("bitmaptransitionframes", "2"),
+        ("bitmapdigits", "999999"),
+    ] {
+        assert!(sample(&[(key, value)], false).is_err());
+    }
+}
