@@ -87,6 +87,7 @@ impl Widget {
                     .iter()
                     .filter_map(|layer| match &layer.meter.kind {
                         Kind::Image(pic) => pic.image.as_ref(),
+                        Kind::Rotator(hand) => hand.image.as_ref(),
                         _ => None,
                     }),
             )
@@ -146,6 +147,7 @@ impl Widget {
                 continue;
             }
             let meter = &state.meter;
+            let clip = !matches!(meter.kind, Kind::Rotator(_));
             let outer = div()
                 .absolute()
                 .left(px(meter.x))
@@ -153,7 +155,7 @@ impl Widget {
                 .w(px(meter.w))
                 .h(px(meter.h))
                 .bg(paint(meter.fill))
-                .overflow_hidden();
+                .when(clip, |d| d.overflow_hidden());
             let (w, h) = meter.content_size();
             let mut layer = div()
                 .absolute()
@@ -161,7 +163,7 @@ impl Widget {
                 .top(px(meter.padding[1]))
                 .w(px(w))
                 .h(px(h))
-                .overflow_hidden();
+                .when(clip, |d| d.overflow_hidden());
             match &meter.kind {
                 Kind::Solid => {}
                 Kind::Graph(graph) => {
@@ -169,6 +171,16 @@ impl Widget {
                 }
                 Kind::Roundline(line) => {
                     layer = layer.child(vector(line.drawing.clone()));
+                }
+                Kind::Rotator(hand) => {
+                    if let Some(image) = &hand.image {
+                        layer = layer.child(
+                            img(image.clone())
+                                .absolute()
+                                .left(px(hand.offset.0))
+                                .top(px(hand.offset.1)),
+                        );
+                    }
                 }
                 Kind::Shape(drawing) => {
                     layer = layer.child(vector(drawing.clone()));

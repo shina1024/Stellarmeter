@@ -1,6 +1,6 @@
 mod color;
 mod geometry;
-pub use geometry::mask;
+pub use geometry::{mask, rotated};
 
 use crate::ini::Options;
 use anyhow::{Context, Result, ensure};
