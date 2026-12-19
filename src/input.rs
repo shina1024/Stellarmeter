@@ -83,7 +83,7 @@ impl Widget {
             return;
         }
         for args in effects.open {
-            if !self.allow_launch {
+            if !self.flags.allow_launch {
                 eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
             } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
                 eprintln!("Launch: {error:#}");

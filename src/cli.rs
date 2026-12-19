@@ -1,0 +1,101 @@
+use anyhow::{Context, Result, bail, ensure};
+use std::{env, ffi::OsString, path::PathBuf};
+
+pub const USAGE: &str =
+    "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [skin.ini ...]
+Stellarmeter --check [skin.ini | folder]";
+
+#[derive(Clone, Copy, Default)]
+pub struct Flags {
+    pub desktop: bool,
+    pub through: bool,
+    pub allow_web: bool,
+    pub allow_launch: bool,
+}
+
+pub enum Command {
+    Help,
+    Check(PathBuf),
+    Show(Vec<PathBuf>, Flags),
+}
+
+impl Command {
+    pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self> {
+        let mut check = false;
+        let mut flags = Flags::default();
+        let mut inputs = Vec::new();
+        for arg in args {
+            match arg.to_str() {
+                Some("--help" | "-h") => return Ok(Self::Help),
+                Some("--desktop") => flags.desktop = true,
+                Some("--click-through") => flags.through = true,
+                Some("--allow-web") => flags.allow_web = true,
+                Some("--allow-launch") => flags.allow_launch = true,
+                Some("--check") => check = true,
+                Some(value) if value.starts_with("--") => bail!("unexpected argument {arg:?}"),
+                _ => inputs.push(PathBuf::from(arg)),
+            }
+        }
+        if inputs.is_empty() {
+            inputs.push(skin_path()?);
+        }
+        if check {
+            ensure!(inputs.len() == 1, "--check expects one file or folder");
+            return Ok(Self::Check(inputs.remove(0)));
+        }
+        let mut unique = std::collections::HashSet::new();
+        inputs.retain(|p| unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
+        Ok(Self::Show(inputs, flags))
+    }
+}
+
+fn skin_path() -> Result<PathBuf> {
+    [
+        ("USERPROFILE", "Documents/Rainmeter/Skins"),
+        ("ProgramFiles", "Rainmeter/Defaults/Skins"),
+    ]
+    .into_iter()
+    .filter_map(|(var, dir)| {
+        env::var_os(var).map(|base| {
+            PathBuf::from(base)
+                .join(dir)
+                .join("illustro/Clock/Clock.ini")
+        })
+    })
+    .chain([PathBuf::from("examples/Clock.ini")])
+    .find(|p| p.is_file())
+    .context("Clock.ini not found. Run Stellarmeter.exe <path-to-skin.ini>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_several_widgets_and_ignores_duplicate_paths() -> Result<()> {
+        let args = [
+            "examples/Clock.ini",
+            "--desktop",
+            "./examples/Clock.ini",
+            "examples/Day.ini",
+        ];
+        let Command::Show(paths, flags) = Command::parse(args.map(OsString::from))? else {
+            bail!("expected widgets")
+        };
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("examples/Clock.ini"),
+                PathBuf::from("examples/Day.ini")
+            ]
+        );
+        assert!(flags.desktop);
+        assert!(!flags.allow_web && !flags.allow_launch);
+        Ok(())
+    }
+
+    #[test]
+    fn check_does_not_silently_drop_extra_paths() {
+        assert!(Command::parse(["--check", "one", "two"].map(OsString::from)).is_err());
+    }
+}
