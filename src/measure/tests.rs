@@ -122,7 +122,7 @@ StringIndex=2
     live.update(&ini, clock, None)?;
     let (_, stale) = old.requests(true).pop().unwrap();
     let (_, current) = live.requests(true).pop().unwrap();
-    let parts = ["City:15".into(), "City".into(), "15".into()];
+    let parts = web::Response::Captures(vec!["City:15".into(), "City".into(), "15".into()]);
     assert!(live.receive("source", &stale, Some(&parts))?.is_empty());
     assert_eq!(live.values["source"].text.as_deref(), Some("N/A"));
     live.receive("source", &current, Some(&parts))?;

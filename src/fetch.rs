@@ -24,10 +24,7 @@ impl Widget {
                         eprintln!("[{name}] WebParser: {error:#}");
                     }
                     let response = result.ok();
-                    let updated = widget
-                        .skin
-                        .measures
-                        .receive(&name, &job, response.as_deref());
+                    let updated = widget.skin.measures.receive(&name, &job, response.as_ref());
                     let clock = widget.clock();
                     match updated.and_then(|changes| {
                         if changes.is_empty() {

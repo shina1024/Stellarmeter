@@ -16,6 +16,7 @@ dependencies = [
  "mlua",
  "raw-window-handle",
  "regex",
+ "serde_json",
  "sys-locale",
  "tempfile",
  "unicode-linebreak",

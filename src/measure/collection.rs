@@ -194,40 +194,81 @@ impl Measures {
         &mut self,
         name: &str,
         job: &Arc<Request>,
-        response: Option<&[String]>,
+        response: Option<&super::Response>,
     ) -> Result<Vec<WebUpdate>> {
-        let mut updated = Vec::new();
-        if !self
-            .entries
-            .iter()
-            .any(|(s, m)| s.name == name && matches!(&m.source,Source::Web(web) if web.owns(job)))
-        {
-            return Ok(updated);
-        }
-        for (section, measure) in &mut self.entries {
-            let Source::Web(web) = &mut measure.source else {
-                continue;
+        use super::Response;
+        let Some(root) = self.entries.iter().position(|(s, m)| {
+            s.name == name
+                && !s.enabled("disabled")
+                && !s.enabled("paused")
+                && matches!(&m.source, Source::Web(web) if web.owns(job))
+        }) else {
+            return Ok(Vec::new());
+        };
+
+        let mut changed_sections = Vec::new();
+        if job.json {
+            let data = match response {
+                Some(Response::Json(data)) => Some(data),
+                _ => None,
             };
-            if section.enabled("disabled") || section.enabled("paused") {
-                continue;
-            }
-            if web.accepts(name, job) && web.apply(name, response) {
-                let next = measure.web_reading()?;
-                let prev = &self.values[&section.name];
-                let changed = prev.value != next.value || prev.text != next.text;
-                self.values.insert(section.name.clone(), next);
-                let mut actions = measure.events.received(section, &self.values, changed)?;
-                if name == section.name
-                    && response.is_some()
-                    && let Some(finish) = section.options.get("finishaction")
+            let mut children = std::collections::HashMap::<String, Vec<usize>>::new();
+            for (i, (section, measure)) in self.entries.iter().enumerate() {
+                if let Source::Web(web) = &measure.source
+                    && let Some(parent) = web.parent()
+                    && !section.enabled("disabled")
+                    && !section.enabled("paused")
                 {
-                    actions.push(finish.clone());
+                    children.entry(parent.into()).or_default().push(i);
                 }
-                updated.push(WebUpdate {
-                    name: section.name.clone(),
-                    actions,
-                });
             }
+            let mut pending = vec![(root, data)];
+            while let Some((index, parent)) = pending.pop() {
+                let (section, measure) = &mut self.entries[index];
+                let Source::Web(web) = &mut measure.source else {
+                    continue;
+                };
+                changed_sections.push(index);
+                if let Some(node) = web.apply_json(parent)
+                    && let Some(list) = children.remove(&section.name)
+                {
+                    pending.extend(list.into_iter().rev().map(|child| (child, Some(node))));
+                }
+            }
+        } else {
+            let data = match response {
+                Some(Response::Captures(data)) => Some(data.as_slice()),
+                _ => None,
+            };
+            for (index, (section, measure)) in self.entries.iter_mut().enumerate() {
+                if let Source::Web(web) = &mut measure.source
+                    && !section.enabled("disabled")
+                    && !section.enabled("paused")
+                    && web.accepts(name, job)
+                    && web.apply(name, data)
+                {
+                    changed_sections.push(index);
+                }
+            }
+        }
+        let mut updated = Vec::new();
+        for index in changed_sections {
+            let (section, measure) = &mut self.entries[index];
+            let next = measure.web_reading()?;
+            let prev = &self.values[&section.name];
+            let changed = prev.value != next.value || prev.text != next.text;
+            self.values.insert(section.name.clone(), next);
+            let mut actions = measure.events.received(section, &self.values, changed)?;
+            if root == index
+                && response.is_some()
+                && let Some(finish) = section.options.get("finishaction")
+            {
+                actions.push(finish.clone());
+            }
+            updated.push(WebUpdate {
+                name: section.name.clone(),
+                actions,
+            });
         }
         Ok(updated)
     }

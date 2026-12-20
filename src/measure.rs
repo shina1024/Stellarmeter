@@ -15,8 +15,8 @@ mod web;
 pub use network::Traffic;
 use network::{Direction, Network};
 use substitute::Substitutions;
-pub use web::Request;
 use web::Web;
+pub use web::{Request, Response};
 mod calc;
 mod storage;
 use crate::{

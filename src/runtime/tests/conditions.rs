@@ -170,7 +170,8 @@ H=20
     skin.tick(morning())?;
     assert_eq!(layer(&skin, "result").text, "Pending");
     let (_, job) = skin.measures.requests(true).pop().unwrap();
-    let received = skin.measures.receive("feed", &job, Some(&["42".into()]))?;
+    let response = crate::measure::Response::Captures(vec!["42".into()]);
+    let received = skin.measures.receive("feed", &job, Some(&response))?;
     skin.after_fetch(received, morning())?;
     assert_eq!(layer(&skin, "result").text, "Received 42");
     assert_eq!(skin.measures.counter, 1);

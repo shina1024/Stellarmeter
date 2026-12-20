@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod json_tests;
 use crate::ini::Options;
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
@@ -20,10 +22,16 @@ static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
 pub struct Request {
     url: Url,
     pattern: Option<Regex>,
+    pub json: bool,
+}
+
+pub enum Response {
+    Captures(Vec<String>),
+    Json(serde_json::Value),
 }
 
 impl Request {
-    pub fn fetch(&self) -> Result<Vec<String>> {
+    pub fn fetch(&self) -> Result<Response> {
         let text = match self.url.scheme() {
             "file" => {
                 ensure!(
@@ -50,7 +58,16 @@ impl Request {
                 .read_to_string()?,
             _ => bail!("unsupported URL scheme"),
         };
-        captures(self.pattern.as_ref(), &text)
+        self.parse(&text)
+    }
+
+    fn parse(&self, text: &str) -> Result<Response> {
+        if self.json {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            Ok(Response::Json(serde_json::from_str(text)?))
+        } else {
+            Ok(Response::Captures(captures(self.pattern.as_ref(), text)?))
+        }
     }
 }
 
@@ -80,6 +97,7 @@ enum Input {
 
 pub struct Web {
     input: Input,
+    pointer: Option<String>,
     index: usize,
     second: usize,
     pub value: String,
@@ -97,6 +115,10 @@ impl Web {
             .filter(|p| !p.is_empty())
             .map(|s| Regex::new(s))
             .transpose()?;
+        let pointer = opts
+            .get("jsonpointer")
+            .filter(|p| !p.is_empty() && pattern.is_none())
+            .cloned();
         let input = if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             Input::Parent {
                 name: name.to_ascii_lowercase(),
@@ -108,14 +130,19 @@ impl Web {
                 matches!(url.scheme(), "file" | "http" | "https"),
                 "unsupported WebParser protocol"
             );
-            Input::Fetch(Arc::new(Request { url, pattern }))
+            Input::Fetch(Arc::new(Request {
+                url,
+                pattern,
+                json: pointer.is_some(),
+            }))
         };
-        let index = opts
-            .get("stringindex")
-            .map_or(Ok(0), |s| s.parse::<usize>())?;
-        let second = opts
-            .get("stringindex2")
-            .map_or(Ok(0), |s| s.parse::<usize>())?;
+        let index = |key| {
+            opts.get(key)
+                .filter(|_| pointer.is_none())
+                .map_or(Ok(0), |s| s.parse::<usize>())
+        };
+        let second = index("stringindex2")?;
+        let index = index("stringindex")?;
         ensure!(
             index < 100 && second < 100,
             "StringIndex must be between 0 and 99"
@@ -126,6 +153,7 @@ impl Web {
             .max(1);
         Ok(Self {
             input,
+            pointer,
             index,
             second,
             value: String::new(),
@@ -160,6 +188,31 @@ impl Web {
 
     pub fn owns(&self, request: &Arc<Request>) -> bool {
         matches!(&self.input,Input::Fetch(current) if Arc::ptr_eq(request,current))
+    }
+
+    pub fn parent(&self) -> Option<&str> {
+        match &self.input {
+            Input::Parent { name, .. } => Some(name),
+            Input::Fetch(_) => None,
+        }
+    }
+
+    pub fn apply_json<'a>(
+        &mut self,
+        data: Option<&'a serde_json::Value>,
+    ) -> Option<&'a serde_json::Value> {
+        let selected = match self.pointer.as_deref() {
+            Some("1") => data,
+            Some(pointer) => data.and_then(|value| value.pointer(pointer)),
+            None => None,
+        };
+        self.value = match selected {
+            None => self.error.clone(),
+            Some(_) if self.pointer.as_deref() == Some("1") => String::new(),
+            Some(serde_json::Value::String(text)) => text.clone(),
+            Some(value) => value.to_string(),
+        };
+        selected
     }
 
     pub fn accepts(&self, name: &str, job: &Arc<Request>) -> bool {
