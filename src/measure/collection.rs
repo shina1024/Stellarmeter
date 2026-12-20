@@ -109,6 +109,11 @@ impl Measures {
                 match (&mut new.source, &mut measure.source) {
                     (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
                     (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
+                    (Source::Loop(next), Source::Loop(previous))
+                        if new.invert == measure.invert =>
+                    {
+                        next.inherit(previous)
+                    }
                     (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
                     _ => {}
                 }
@@ -250,6 +255,23 @@ impl Measures {
         self.entries
             .iter()
             .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
+    }
+
+    pub fn reset_loop(&mut self, name: &str) -> Result<bool> {
+        let Some((_, measure)) = self
+            .entries
+            .iter_mut()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(false);
+        };
+        let Source::Loop(counter) = &mut measure.source else {
+            return Ok(false);
+        };
+        let value = counter.reset();
+        self.values
+            .insert(name.into(), measure.reading(value, 1., None)?);
+        Ok(true)
     }
 
     pub fn action_timer(&self, name: &str) -> Option<&Section> {

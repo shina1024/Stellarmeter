@@ -99,6 +99,9 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
+                if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(&name)? {
+                    return Ok(());
+                }
                 if self.measures.is_input(&name) {
                     work.effects.editor = Some((name, action));
                 } else if let Some(section) = self.measures.action_timer(&name) {

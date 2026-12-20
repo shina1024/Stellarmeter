@@ -132,6 +132,85 @@ fn forced_measure_update_respects_paused_and_disabled_states() -> Result<()> {
 }
 
 #[test]
+fn loop_measure_resets_on_counter_option_changes_but_not_on_unrelated_updates() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Count]
+Measure=Loop
+StartValue=-2
+EndValue=8
+Increment=3
+MinValue=0
+MaxValue=1
+AverageSize=4
+[Text]
+Meter=String
+MeasureName=Count
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let count = &skin.measures.values["count"];
+    assert_eq!((count.value, count.min, count.max), (-2., -2., 8.));
+    skin.execute("[!SetOption Count Group Demo][!Update]", "text", morning())?;
+    assert_eq!(skin.measures.values["count"].value, 1.);
+    for reset in ["!Loop:Reset Count", "!CommandMeasure Count Reset"] {
+        skin.execute(&format!("[{reset}][!UpdateMeter Text]"), "text", morning())?;
+        assert_eq!(layer(&skin, "text").text, "-2");
+        skin.tick(morning())?;
+        assert_eq!(skin.measures.values["count"].value, -2.);
+        skin.tick(morning())?;
+        assert_eq!(skin.measures.values["count"].value, 1.);
+    }
+    skin.execute("[!SetOption Count Increment 4][!Update]", "text", morning())?;
+    assert_eq!(skin.measures.values["count"].value, -2.);
+    skin.execute(
+        "[!SetOption Count InvertMeasure 1][!Update]",
+        "text",
+        morning(),
+    )?;
+    assert_eq!(skin.measures.values["count"].value, 8.);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["count"].fraction, 0.6);
+    Ok(())
+}
+
+#[test]
+fn process_measure_matches_the_running_application_and_legacy_plugin_name() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let name = exe.file_name().unwrap().to_string_lossy().to_uppercase();
+    let ini = crate::ini::Ini::parse(
+        format!(
+            r#"
+[Rainmeter]
+Update=-1
+[Running]
+Measure=Process
+ProcessName={name}
+[Missing]
+Measure=Plugin
+Plugin=Plugins\Process.dll
+ProcessName=Stellarmeter-Nonexistent-Test-Process.exe
+Substitute="-1":"absent"
+[Text]
+Meter=String
+MeasureName=Running
+MeasureName2=Missing
+Text=%1 %2
+"#
+        )
+        .as_bytes(),
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "text").text, "1 absent");
+    Ok(())
+}
+
+#[test]
 fn window_actions_are_ordered_without_deactivating_or_hiding_meters() -> Result<()> {
     use crate::bang::{Switch, WindowAction::*};
     let mut skin = example()?;

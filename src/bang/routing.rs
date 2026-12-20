@@ -33,7 +33,7 @@ fn local_arity(name: &str) -> Option<usize> {
         "update" | "redraw" | "refresh" | "deactivateconfig" => 0,
         "showmeter" | "hidemeter" | "togglemeter" | "enablemeasure" | "disablemeasure"
         | "togglemeasure" | "pausemeasure" | "unpausemeasure" | "togglepausemeasure"
-        | "updatemeter" | "updatemeasure" => 1,
+        | "updatemeter" | "updatemeasure" | "loop:reset" => 1,
         "commandmeasure" | "setvariable" => 2,
         "setoption" | "movemeter" => 3,
         _ => return super::window::arity(name),

@@ -2,6 +2,7 @@ use anyhow::Result;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 mod cpu;
 mod power;
+mod process;
 pub use cpu::Cpu;
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub struct Sample {
     pub cpu: cpu::Times,
     pub power: power::PowerSample,
     pub memory: Option<MEMORYSTATUSEX>,
+    pub(crate) processes: Option<std::collections::HashSet<String>>,
     pub bin: Option<windows::Win32::UI::Shell::SHQUERYRBINFO>,
 }
 

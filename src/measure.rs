@@ -1,5 +1,6 @@
 mod average;
 mod events;
+mod looping;
 mod network;
 mod power;
 mod registry;
@@ -30,6 +31,8 @@ use storage::Storage;
 
 enum Source {
     ActionTimer,
+    Loop(looping::Loop),
+    Process(String),
     Cpu(Cpu),
     Input(String),
     Text(string::Text),
@@ -98,7 +101,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     let name = file.strip_suffix(".dll").unwrap_or(&file);
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
-        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" => {
+        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
             Ok(name.to_owned())
         }
         _ => bail!("unsupported plugin {path}"),
@@ -117,6 +120,12 @@ impl Measure {
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
+            "loop" => Source::Loop(looping::Loop::parse(opts)?),
+            "process" => Source::Process(
+                opts.get("processname")
+                    .map_or("", String::as_str)
+                    .to_lowercase(),
+            ),
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "registry" => Source::Registry(registry::Registry::parse(opts)?),
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
@@ -139,20 +148,29 @@ impl Measure {
         };
         let invert = !matches!(source, Source::Text(_))
             && opts.get("invertmeasure").is_some_and(|v| v == "1");
+        let (min, max, average) = if let Source::Loop(counter) = &source {
+            let (min, max) = counter.range();
+            (min, Some(max), average::Average::default())
+        } else {
+            (
+                opts.get("minvalue").map_or(Ok(0.), |v| number(v))? / divisor,
+                opts.get("maxvalue")
+                    .map(|v| number(v))
+                    .transpose()?
+                    .map(|v| v / divisor),
+                average::Average::parse(opts)?,
+            )
+        };
         Ok(Self {
             source,
             events: events::Events::parse(opts)?,
-            average: average::Average::parse(opts)?,
+            average,
             substitutions: Substitutions::parse(
                 opts.get("substitute").map_or("", String::as_str),
                 opts.get("regexpsubstitute").is_some_and(|v| v == "1"),
             )?,
-            min: opts.get("minvalue").map_or(Ok(0.), |v| number(v))? / divisor,
-            max: opts
-                .get("maxvalue")
-                .map(|v| number(v))
-                .transpose()?
-                .map(|v| v / divisor),
+            min,
+            max,
             invert,
         })
     }
@@ -161,6 +179,15 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer => (0., 1.),
+            Source::Loop(counter) => (counter.read(), 1.),
+            Source::Process(name) => (
+                if frame.sample.process_running(name)? {
+                    1.
+                } else {
+                    -1.
+                },
+                1.,
+            ),
             Source::Script(script) => {
                 text = script.value.1.take();
                 (script.value.0, 1.)
