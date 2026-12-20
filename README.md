@@ -108,6 +108,7 @@ cargo run -- --check examples/Agenda.ini
 - Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]`
 - Measure の文字列 `[Name]`、数値 `[Name:]`、桁数・倍率・割合（`[Name:/1024,2]`、`[Name:%,1]`）、MinValue、MaxValue、EncodeURL、EscapeRegExp
 - Meter の X・Y・W・H・XW・YH 参照。たとえば `DynamicVariables=1` と `X=([Title:XW]+8)` を指定すると、Title の右端から 8 ピクセル空けて配置します。
+- `[\9733]` と `[\x2605]` のような文字参照で記号を表示できます。`[\[#Glyph]]` や `[\[&Code]]` のように変数や Measure から文字コードを取得することもできます。
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、空白区切りの単語の均等割り付け（Justify）、相対座標 r / R に対応します。ClipString=1 / 2 は文字幅に応じて改行し、収まらない部分に省略記号を付けます。ClipString=2 では ClipStringW・ClipStringH で上限を指定できます。
 - String の Prefix、Postfix、TrailingSpaces、FontWeight と、StringEffect の Shadow・Border、FontEffectColor を扱います。フォントによって字形や改行位置が Rainmeter と異なる場合があります。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
@@ -129,11 +130,12 @@ cargo run -- --check examples/Agenda.ini
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
-- WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。Rust の regex 構文を使い、先読み・後方参照など PCRE 固有の式は対象外です。取得上限は 4 MiB、タイムアウトは 12 秒です。
+- WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。取得上限は 4 MiB、タイムアウトは 12 秒です。
 - JSON の取得には `JSONPointer` が使えます。`JSONPointer=1` で取得結果を子に渡し、`URL=[親Measure名]` と `JSONPointer=/items/0/name` で配列の先頭要素の名前を選択できます。子のポインターは親が選択した値を起点とし、キー名の大文字・小文字を区別します。`RegExp` を併記した場合は正規表現が優先されます。
 - String Measure のテキストと先頭の数値の読み取り、NumberConversionFormat=Locale。表示用の Substitute を適用する前の数値を Calc で参照できます。
 - Uptime の稼働秒数と SecondsValue、Format の日・時・分・秒、ゼロ埋めと AddDaysToHours
-- Substitute の通常置換と RegExpSubstitute=1。正規表現の置換には `\0`（一致全体）と `\1` 以降（キャプチャ）を使用できます。正規表現の対応範囲は WebParser と同じです。
+- WebParser の RegExp、IfMatch、RegExpSubstitute に PCRE2 を使います。先読み・後読み、後方参照、名前付きキャプチャ、`\K` などに対応します。`\w` などに Unicode 文字属性を適用するにはパターン先頭に `(*UCP)` を付けます。1 回の照合にマッチ処理 100 万回、深さ 1,000、ヒープ 8 MiB の上限があります。
+- Substitute の通常置換と RegExpSubstitute=1。正規表現の置換には `\0`（一致全体）と `\1` 以降（キャプチャ）を使用できます。
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - Loop の StartValue・EndValue・Increment・LoopCount。終点を超える場合は終点で止まり、指定回数に達するまで繰り返します。`[!Loop:Reset Count]` または `[!CommandMeasure Count Reset]` で開始値に戻せます。
 - Process は `ProcessName=example.exe` のように実行ファイル名を指定します。実行中は 1、停止中は -1 を返します。従来の `Measure=Plugin` と `Plugin=Process.dll` の組み合わせも使えます。

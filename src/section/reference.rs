@@ -46,6 +46,18 @@ fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Opt
     if let Some(literal) = name.strip_prefix('*').and_then(|n| n.strip_suffix('*')) {
         return Some(format!("[{literal}]"));
     }
+    if let Some(code) = name.strip_prefix('\\') {
+        let code = code.trim_start();
+        let value = if let Some(hex) = code.strip_prefix(['x', 'X']) {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            code.parse::<u32>().ok()?
+        };
+        if (1..=0xfffe).contains(&value) {
+            return char::from_u32(value).map(|c| c.to_string());
+        }
+        return None;
+    }
     if name.starts_with('$') {
         return ini.variable(&name.to_ascii_lowercase()).map(str::to_owned);
     }
@@ -182,6 +194,29 @@ mod tests {
             ),
         ] {
             assert_eq!(expand(input, &values, &ini), expected, "{input}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn character_references_support_nested_codes_and_leave_invalid_input_intact()
+    -> anyhow::Result<()> {
+        let ini = Ini::parse(b"[Variables]\nGlyph=x2605")?;
+        let values = Readings::from([(
+            "n".into(),
+            Reading {
+                value: 9733.,
+                ..Reading::default()
+            },
+        )]);
+        for (input, expected) in [
+            (r"[\x2605] [\9733] [\x00b0] [\x65E5]", "★ ★ ° 日"),
+            (r"[\[#Glyph]] [\[&n]] [*\65*]", r"★ ★ [\65]"),
+            (r"[\X41][\065][\+65][\ 65]", "AAAA"),
+            (r"[\0] [\x10000] [\65535]", r"[\0] [\x10000] [\65535]"),
+            (r"[\xD800] [\d] [\x41Z]", r"[\xD800] [\d] [\x41Z]"),
+        ] {
+            assert_eq!(expand(input, &values, &ini), expected);
         }
         Ok(())
     }

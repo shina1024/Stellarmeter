@@ -1,3 +1,4 @@
+use crate::pattern::Pattern;
 use crate::{
     formula::{Formula, number},
     ini::Options,
@@ -5,14 +6,13 @@ use crate::{
     section::Section,
 };
 use anyhow::{Context, Result};
-use regex::Regex;
 
 enum Test {
     Equal(i64),
     Above(f64),
     Below(f64),
     Formula(Formula),
-    Match(Regex),
+    Match(Pattern),
 }
 
 struct Rule {
@@ -69,7 +69,7 @@ impl Events {
                 let test = if prefix == "ifcondition" {
                     Test::Formula(Formula::parse(expression).with_context(|| key.clone())?)
                 } else {
-                    Test::Match(Regex::new(expression).with_context(|| key.clone())?)
+                    Test::Match(Pattern::new(expression).with_context(|| key.clone())?)
                 };
                 rules.push(Rule {
                     test,
@@ -125,8 +125,8 @@ impl Events {
                     value == 1.
                 }
                 Test::Match(regex) => match &reading.text {
-                    Some(text) => regex.is_match(text),
-                    None => regex.is_match(&reading.value.to_string()),
+                    Some(text) => regex.is_match(text)?,
+                    None => regex.is_match(&reading.value.to_string())?,
                 },
             };
             let transition = rule.previous.replace(result) != Some(result);

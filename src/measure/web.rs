@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod json_tests;
 use crate::ini::Options;
+use crate::pattern::Pattern;
 use anyhow::{Context, Result, bail, ensure};
-use regex::Regex;
 use std::{
     fs::File,
     io::Read,
@@ -22,7 +22,7 @@ static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
 #[derive(Clone)]
 pub struct Request {
     url: Url,
-    pattern: Option<Regex>,
+    pattern: Option<Pattern>,
     pub json: bool,
 }
 
@@ -73,26 +73,29 @@ impl Request {
     }
 }
 
-fn captures(pattern: Option<&Regex>, input: &str) -> Result<Vec<String>> {
+fn captures(pattern: Option<&Pattern>, input: &str) -> Result<Vec<String>> {
     let Some(pattern) = pattern else {
         return Ok(vec![input.to_string()]);
     };
-    let captures = pattern.captures(input).context("RegExp did not match")?;
-    let mut bytes = 0;
     let mut output = Vec::new();
-    for matched in captures.iter().take(100) {
-        let text = matched.map_or("", |m| m.as_str());
-        bytes += text.len();
-        ensure!(bytes <= LIMIT as usize * 3, "captured text too large");
-        output.push(text.to_owned());
-    }
+    pattern.for_matches(input, |_, groups| {
+        let mut bytes = 0;
+        for index in 0..groups.len().min(100) {
+            let text = groups.get(index)?.unwrap_or_default();
+            bytes += text.len();
+            ensure!(bytes <= LIMIT as usize * 3, "captured text too large");
+            output.push(text.to_owned());
+        }
+        Ok(false)
+    })?;
+    ensure!(!output.is_empty(), "RegExp did not match");
     Ok(output)
 }
 
 enum Input {
     Parent {
         name: String,
-        pattern: Option<Regex>,
+        pattern: Option<Pattern>,
     },
     Fetch(Arc<Request>),
 }
@@ -115,7 +118,7 @@ impl Web {
         let pattern = opts
             .get("regexp")
             .filter(|p| !p.is_empty())
-            .map(|s| Regex::new(s))
+            .map(|s| Pattern::new(s))
             .transpose()?;
         let pointer = opts
             .get("jsonpointer")
@@ -180,7 +183,8 @@ impl Web {
         if let (Input::Fetch(next), Input::Fetch(old)) = (&mut self.input, &previous.input)
             && next.url == old.url
             && next.json == old.json
-            && next.pattern.as_ref().map(Regex::as_str) == old.pattern.as_ref().map(Regex::as_str)
+            && next.pattern.as_ref().map(Pattern::as_str)
+                == old.pattern.as_ref().map(Pattern::as_str)
         {
             *next = old.clone();
         }
@@ -280,8 +284,20 @@ mod tests {
     }
 
     #[test]
+    fn web_captures_accept_lookaround_backreferences_and_unmatched_groups() -> Result<()> {
+        let pattern = Pattern::new(r"(?siU)(?<=<p>)(\w+)\s+\1(?:\s+(\d+))?(?=</p>)")?;
+        assert_eq!(
+            captures(Some(&pattern), "<p>Hello hello</p>")?,
+            ["Hello hello", "Hello", ""],
+        );
+        let pattern = Pattern::new(r"(?<=\btemp=)(\d+)(?=\s*C)")?;
+        assert_eq!(captures(Some(&pattern), "temp=24 C")?, ["24", "24"]);
+        Ok(())
+    }
+
+    #[test]
     fn child_can_extract_nested_capture() -> Result<()> {
-        let parent = captures(Some(&Regex::new("name=(.*)")?), "name=temp:42")?;
+        let parent = captures(Some(&Pattern::new("name=(.*)")?), "name=temp:42")?;
         let mut child = Web::parse(&Options::from([
             ("url".into(), "[Weather]".into()),
             ("stringindex".into(), "1".into()),

@@ -1,5 +1,5 @@
+use crate::pattern::Pattern;
 use anyhow::{Context, Result, ensure};
-use regex::Regex;
 use std::sync::Arc;
 
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -7,7 +7,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 struct Rule {
     from: String,
     to: String,
-    regex: Option<Regex>,
+    regex: Option<Pattern>,
 }
 
 #[derive(Clone, Default)]
@@ -25,7 +25,7 @@ impl Substitutions {
             let (to, tail) = quoted(tail)?;
             let pattern = if from.is_empty() { "^$" } else { from };
             let regex = regex
-                .then(|| Regex::new(pattern))
+                .then(|| Pattern::new(pattern))
                 .transpose()
                 .context("RegExpSubstitute pattern")?;
             pairs.push(Rule {
@@ -77,27 +77,23 @@ fn append(out: &mut String, piece: &str) -> Result<()> {
     Ok(())
 }
 
-fn replace(regex: &Regex, value: &str, replacement: &str) -> Result<String> {
+fn replace(regex: &Pattern, value: &str, replacement: &str) -> Result<String> {
     let mut out = String::new();
     let mut cursor = 0;
-    for captures in regex.captures_iter(value) {
-        let Some(whole) = captures.get(0) else {
-            continue;
-        };
+    regex.for_matches(value, |whole, captures| {
         if whole.is_empty() && !value.is_empty() {
-            continue;
+            return Ok(true);
         }
-        append(&mut out, &value[cursor..whole.start()])?;
+        append(&mut out, &value[cursor..whole.start])?;
         let mut tail = replacement;
         while let Some((before, after)) = tail.split_once('\\') {
             append(&mut out, before)?;
             let digits = after.bytes().take_while(u8::is_ascii_digit).count();
             let index = after[..digits].parse::<usize>().ok();
-            if let Some(capture) = index
-                .and_then(|n| captures.get(n))
-                .filter(|v| !v.is_empty())
+            if let Some(index) = index
+                && let Some(capture) = captures.get(index)?.filter(|v| !v.is_empty())
             {
-                append(&mut out, capture.as_str())?;
+                append(&mut out, capture)?;
                 tail = &after[digits..];
             } else {
                 append(&mut out, "\\")?;
@@ -105,8 +101,9 @@ fn replace(regex: &Regex, value: &str, replacement: &str) -> Result<String> {
             }
         }
         append(&mut out, tail)?;
-        cursor = whole.end();
-    }
+        cursor = whole.end;
+        Ok(true)
+    })?;
     append(&mut out, &value[cursor..])?;
     Ok(out)
 }
@@ -137,6 +134,15 @@ mod tests {
         assert_eq!(fallback.apply(String::new())?, "empty");
         assert_eq!(fallback.apply("value".into())?, "value");
         assert!(Substitutions::parse(r#""(":"x""#, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn lookbehind_and_match_reset_work_with_multibyte_captures() -> Result<()> {
+        let rules = Substitutions::parse(r#""(?<=気温:)(\d+)(?= C)":"\1度"," C\K!":"。""#, true)?;
+        assert_eq!(rules.apply("気温:21 C!".into())?, "気温:21度 C。");
+        let repeats = Substitutions::parse(r#""(\w+) \1":"\1""#, true)?;
+        assert_eq!(repeats.apply("go go on".into())?, "go on");
         Ok(())
     }
 

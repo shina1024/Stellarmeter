@@ -33,7 +33,7 @@ windows = { version = "0.101.0", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-registry = "0.101.0"
-regex = "1"
+pcre2 = "0.2.11"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1"
