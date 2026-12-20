@@ -22,7 +22,8 @@ impl Textures {
 
 impl Skin {
     pub fn layout(&mut self, window: &Window) -> anyhow::Result<bool> {
-        self.reflow(|label, text, wrap| Ok(label::measure(window, label, text, wrap)))
+        let accurate = self.accurate_text();
+        self.reflow(|label, text, wrap| Ok(label::measure(window, label, text, wrap, accurate)))
     }
 }
 

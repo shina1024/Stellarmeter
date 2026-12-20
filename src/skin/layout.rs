@@ -109,9 +109,15 @@ impl Skin {
                 let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
                 let (w, h) = measure(label, &layer.text, wrap)
                     .with_context(|| format!("measuring [{}]", layer.section.name))?;
+                let extent = |value: f32| {
+                    if accurate {
+                        value.ceil()
+                    } else {
+                        value.floor()
+                    }
+                };
                 if label.auto_width {
-                    meter.w = (w + inset)
-                        .ceil()
+                    meter.w = extent(w + inset)
                         .max(1.)
                         .min(label.max_width.unwrap_or(f32::MAX))
                         + left
@@ -119,7 +125,7 @@ impl Skin {
                 }
                 if label.auto_height {
                     meter.h =
-                        h.ceil().max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
+                        extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
                 }
             }
             meter.place(

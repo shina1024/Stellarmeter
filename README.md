@@ -110,6 +110,7 @@ cargo run -- --check examples/Agenda.ini
 - Meter の X・Y・W・H・XW・YH 参照。たとえば `DynamicVariables=1` と `X=([Title:XW]+8)` を指定すると、Title の右端から 8 ピクセル空けて配置します。
 - `[\9733]` と `[\x2605]` のような文字参照で記号を表示できます。`[\[#Glyph]]` や `[\[&Code]]` のように変数や Measure から文字コードを取得することもできます。
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、空白区切りの単語の均等割り付け（Justify）、相対座標 r / R に対応します。ClipString=1 / 2 は文字幅に応じて改行し、収まらない部分に省略記号を付けます。ClipString=2 では ClipStringW・ClipStringH で上限を指定できます。
+- 既定の文字組みでは文字間と左右・下部の余白を加味し、`AccurateText=1` でその余白を外します。文字幅の実測値は折り返しと相対配置にも使用します。
 - String の Prefix、Postfix、TrailingSpaces、FontWeight と、StringEffect の Shadow・Border、FontEffectColor を扱います。フォントによって字形や改行位置が Rainmeter と異なる場合があります。
 - `@Resources\Fonts` 直下の TTF / OTF と、旧式の `LocalFont`・`LocalFont2` などで指定したフォントは、`FontFace` にファミリー名を指定して使えます。Windows にはインストールせず、プレビューを含む同じプロセスの全スキンで共有します。ファイルはローカルの 64 MiB 以下のものが対象です。読み込み済みのファイルを差し替えた場合はアプリを再起動してください。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。

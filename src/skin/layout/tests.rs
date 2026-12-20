@@ -181,3 +181,13 @@ fn fixed_size_can_be_referenced_by_initial_meter_options() -> Result<()> {
     assert_eq!(skin.ini.meters["a"], [0, 50, 300, 15]);
     Ok(())
 }
+#[test]
+fn legacy_text_truncates_auto_dimensions_after_adding_horizontal_margins() -> Result<()> {
+    let ini = Ini::parse(b"[Rainmeter]\n[A]\nMeter=String\nFontSize=12\nText=A\n[B]\nMeter=Image\nX=1R\nY=1R\nW=2\nH=2")?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(clock())?;
+    skin.reflow(|_, _, _| Ok((24.5, 18.7)))?;
+    assert_eq!(skin.ini.meters["a"], [0, 0, 29, 18]);
+    assert_eq!(skin.ini.meters["b"], [30, 19, 2, 2]);
+    Ok(())
+}

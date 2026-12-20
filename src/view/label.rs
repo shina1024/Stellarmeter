@@ -1,3 +1,4 @@
+mod spacing;
 mod wrapping;
 use crate::meter::{Align, Label, TextEffect, Vertical};
 use gpui::{prelude::*, *};
@@ -12,27 +13,44 @@ fn label_font(label: &Label) -> Font {
     face
 }
 
-fn spacing(window: &Window, label: &Label) -> f32 {
+fn line_height(window: &Window, label: &Label) -> f32 {
     let system = window.text_system();
     let face = system.resolve_font(&label_font(label));
     let size = px(label.size);
     f32::from(system.ascent(face, size) - system.descent(face, size)).max(1.)
 }
 
-fn lines(window: &Window, label: &Label, text: &str, width: Option<f32>, rows: usize) -> Vec<Line> {
-    let shape = |raw: &str| {
-        let run = TextRun {
-            font: label_font(label),
-            len: raw.len(),
-            color: rgba(label.color).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window
-            .text_system()
-            .shape_line(raw.to_owned().into(), px(label.size), &[run], None)
+fn shape(
+    window: &Window,
+    label: &Label,
+    raw: &str,
+    color: u32,
+    tracking: f32,
+    justify: Option<f32>,
+) -> ShapedLine {
+    let run = TextRun {
+        font: label_font(label),
+        len: raw.len(),
+        color: rgba(color).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
     };
+    let line = window
+        .text_system()
+        .shape_line(raw.to_owned().into(), px(label.size), &[run], None);
+    spacing::apply(line, tracking, justify)
+}
+
+fn lines(
+    window: &Window,
+    label: &Label,
+    text: &str,
+    width: Option<f32>,
+    rows: usize,
+    tracking: f32,
+) -> Vec<Line> {
+    let shape = |raw: &str| shape(window, label, raw, label.color, tracking, None);
     let mut out = Vec::new();
     let mut ellipsis = None;
     for raw in text.split('\n') {
@@ -48,7 +66,7 @@ fn lines(window: &Window, label: &Label, text: &str, width: Option<f32>, rows: u
                 .runs
                 .iter()
                 .flat_map(|run| run.glyphs.iter())
-                .map(|g| (g.index, f32::from(g.position.x)))
+                .map(|g| (g.index, f32::from(g.position.x) - tracking / 2.))
                 .collect();
             if !positions.is_sorted_by_key(|p| p.0) {
                 let mut right = advance;
@@ -83,10 +101,26 @@ fn lines(window: &Window, label: &Label, text: &str, width: Option<f32>, rows: u
     out
 }
 
-pub(super) fn measure(window: &Window, label: &Label, text: &str, wrap: Option<f32>) -> (f32, f32) {
-    let layout = lines(window, label, text, wrap, usize::MAX);
+pub(super) fn measure(
+    window: &Window,
+    label: &Label,
+    text: &str,
+    wrap: Option<f32>,
+    accurate: bool,
+) -> (f32, f32) {
+    let layout = lines(
+        window,
+        label,
+        text,
+        wrap,
+        usize::MAX,
+        label.inset(accurate) / 12.,
+    );
     let width = layout.iter().map(|line| line.width).fold(0., f32::max);
-    let mut height = spacing(window, label) * layout.len().max(1) as f32;
+    let mut height = line_height(window, label) * layout.len().max(1) as f32;
+    if !accurate {
+        height += label.size / 8.;
+    }
     if wrap.is_some() && layout.len() > 1 {
         height += 1.;
     }
@@ -103,13 +137,21 @@ pub(super) fn draw(
 ) -> Div {
     let inset = label.inset(accurate);
     let width = (w - 2. * inset).max(0.);
-    let line_height = spacing(window, label);
+    let line_height = line_height(window, label);
     let rows = if label.wrap {
         ((h + 0.5) / line_height).floor().max(1.) as usize
     } else {
         usize::MAX
     };
-    let layout = lines(window, label, text, label.wrap.then_some(width), rows);
+    let tracking = inset / 12.;
+    let layout = lines(
+        window,
+        label,
+        text,
+        label.wrap.then_some(width),
+        rows,
+        tracking,
+    );
     let align = match label.align {
         Align::Left => TextAlign::Left,
         Align::Center => TextAlign::Center,
@@ -122,37 +164,29 @@ pub(super) fn draw(
         Vertical::Bottom => remaining.floor(),
     };
     let paint = |x: f32, y: f32, color: u32| {
-        let mut area = div()
-            .absolute()
-            .top(px(top + y))
-            .left(px(x + inset))
-            .w(px(width))
-            .font_family(label.face.clone())
-            .text_size(px(label.size))
-            .line_height(px(line_height))
-            .font_weight(FontWeight(label.weight.into()))
-            .text_align(align)
-            .when(label.italic, |text| text.italic())
-            .whitespace_nowrap()
-            .text_color(rgba(color));
-        for (i, line) in layout.iter().enumerate() {
-            let row = div()
-                .absolute()
-                .top(px(i as f32 * line_height))
-                .left_0()
-                .w_full();
-            let row = if line.justify && label.justify && line.text.contains(' ') {
-                row.flex().justify_between().children(
-                    line.text
-                        .split_whitespace()
-                        .map(|word| div().flex_none().child(word.to_owned())),
-                )
-            } else {
-                row.child(line.text.clone())
-            };
-            area = area.child(row);
-        }
-        area
+        let lines: Vec<_> = layout
+            .iter()
+            .map(|line| {
+                let justify = (line.justify && label.justify).then_some(width);
+                shape(window, label, &line.text, color, tracking, justify)
+            })
+            .collect();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                for (i, line) in lines.iter().enumerate() {
+                    let origin =
+                        bounds.origin + point(px(x + inset), px(top + y + i as f32 * line_height));
+                    if let Err(error) =
+                        line.paint(origin, px(line_height), align, Some(px(width)), window, cx)
+                    {
+                        eprintln!("String: {error:#}");
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_full()
     };
     match label.effect {
         TextEffect::None => (),
