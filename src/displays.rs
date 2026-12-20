@@ -121,6 +121,26 @@ impl Displays {
             .iter()
             .max_by_key(|m| (m.bounds.overlap(window), m.primary))
     }
+
+    pub fn constrain(&self, mut area: Area) -> Area {
+        let covered: i64 = self
+            .0
+            .iter()
+            .map(|monitor| monitor.bounds.overlap(area))
+            .sum();
+        if covered >= i64::from(area.w) * i64::from(area.h) {
+            return area;
+        }
+        if let Some(monitor) = self.current(area) {
+            let bounds = monitor.bounds;
+            let clamp = |value: i32, origin: i32, extent: i32, size: i32| {
+                value.clamp(origin, origin.saturating_add((extent - size).max(0)))
+            };
+            area.x = clamp(area.x, bounds.x, bounds.w, area.w);
+            area.y = clamp(area.y, bounds.y, bounds.h, area.h);
+        }
+        area
+    }
 }
 
 unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {

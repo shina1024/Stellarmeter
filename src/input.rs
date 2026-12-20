@@ -134,6 +134,11 @@ impl Widget {
             window.remove_window();
             return;
         }
+        for action in effects.window {
+            if let Err(error) = self.apply_window(action, window, cx) {
+                eprintln!("Window: {error:#}");
+            }
+        }
         for request in effects.timers {
             self.schedule(request, window, cx);
         }

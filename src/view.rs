@@ -235,7 +235,7 @@ impl Render for Widget {
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);
-        if !interactive {
+        if !interactive && self.presentation.draggable {
             root = root.window_control_area(WindowControlArea::Drag);
         }
         if let Some(editor) = &mut self.editor {

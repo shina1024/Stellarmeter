@@ -178,7 +178,7 @@ fn activate(
     let widget = Widget::load_in(selected.to_owned(), source.flags, Some(&source.library))?;
     let previous = active.first().and_then(|h| {
         h.update(cx, |_, window, _| {
-            let bounds = crate::desktop::bounds(window).ok();
+            let bounds = crate::desktop::frame_bounds(window).ok();
             (window.bounds().origin, bounds.map(|b| (b.x, b.y)))
         })
         .ok()

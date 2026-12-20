@@ -132,6 +132,36 @@ fn forced_measure_update_respects_paused_and_disabled_states() -> Result<()> {
 }
 
 #[test]
+fn window_actions_are_ordered_without_deactivating_or_hiding_meters() -> Result<()> {
+    use crate::bang::{Switch, WindowAction::*};
+    let mut skin = example()?;
+    let effects = skin.execute(
+        "[!Hide][!Move (100+17) 72][!SetTransparency 128][!ShowFade][!Draggable -1]",
+        "progress",
+        morning(),
+    )?;
+    assert!(!effects.close && !effects.refresh);
+    assert!(!layer(&skin, "progress").hidden);
+    assert_eq!(
+        effects.window,
+        [
+            Visibility {
+                show: Switch::Off,
+                fade: false
+            },
+            Move(117, 72),
+            Transparency(128),
+            Visibility {
+                show: Switch::On,
+                fade: true
+            },
+            Draggable(Switch::Toggle),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn explicit_refresh_and_close_are_distinct_window_effects() -> Result<()> {
     let mut skin = example()?;
     let action = layer(&skin, "progress").section.options["rightmouseupaction"].clone();

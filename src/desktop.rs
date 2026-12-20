@@ -1,5 +1,7 @@
+mod presentation;
 use anyhow::{Context, Result, bail};
 use gpui::Window;
+pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     env, fs,
@@ -7,12 +9,12 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::Win32::{
-    Foundation::{COLORREF, HWND, RECT},
+    Foundation::{HWND, POINT, RECT},
     Graphics::Dwm::{
         DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     },
-    Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
+    Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromRect},
     UI::WindowsAndMessaging::*,
 };
 
@@ -51,8 +53,7 @@ fn restore(file: &Path) -> Option<(i32, i32)> {
 pub fn setup(
     window: &Window,
     path: &Path,
-    desktop: bool,
-    through: bool,
+    state: &mut Presentation,
     position: Option<(i32, i32)>,
 ) -> Result<PathBuf> {
     let hwnd = handle(window)?;
@@ -63,9 +64,12 @@ pub fn setup(
     if position.is_none() {
         flags |= SWP_NOMOVE;
     }
-    if !desktop {
-        flags |= SWP_NOZORDER;
-    }
+    let z = if state.z < 0 {
+        HWND_BOTTOM
+    } else {
+        HWND_NOTOPMOST
+    };
+    state.attach(hwnd)?;
     // SAFETY: the window is live on this UI thread and DWM copies each
     // four-byte attribute during the call. Older Windows versions may reject it.
     unsafe {
@@ -81,28 +85,50 @@ pub fn setup(
                 size_of::<u32>() as u32,
             );
         }
-        if through || desktop {
-            let original = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            let mut bits = original | WS_EX_NOACTIVATE.0;
-            if through {
-                bits |= WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
-            }
-            SetWindowLongW(hwnd, GWL_EXSTYLE, bits as i32);
-            anyhow::ensure!(
-                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & bits == bits,
-                "failed to apply window styles"
-            );
-            if through {
-                SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
-            }
-            flags |= SWP_FRAMECHANGED;
-        }
-        SetWindowPos(hwnd, Some(HWND_BOTTOM), x, y, 0, 0, flags)?;
+        SetWindowPos(hwnd, Some(z), x, y, 0, 0, flags)?;
     }
     Ok(file)
 }
 
+pub fn move_to(window: &Window, x: i32, y: i32) -> Result<()> {
+    let hwnd = handle(window)?;
+    let client = bounds(window)?;
+    let frame = frame_bounds(window)?;
+    let x = x.saturating_sub(client.x - frame.x);
+    let y = y.saturating_sub(client.y - frame.y);
+    // SAFETY: this live HWND is borrowed from the current UI thread and the other arguments are values.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+        )?
+    };
+    Ok(())
+}
+
 pub fn bounds(window: &Window) -> Result<crate::displays::Area> {
+    let hwnd = handle(window)?;
+    let mut origin = POINT::default();
+    let mut rect = RECT::default();
+    // SAFETY: both output buffers are writable during the calls on the window's UI thread.
+    unsafe {
+        GetClientRect(hwnd, &mut rect)?;
+        ClientToScreen(hwnd, &mut origin).ok()?;
+    }
+    Ok(crate::displays::Area {
+        x: origin.x,
+        y: origin.y,
+        w: rect.right,
+        h: rect.bottom,
+    })
+}
+
+pub fn frame_bounds(window: &Window) -> Result<crate::displays::Area> {
     let hwnd = handle(window)?;
     let mut bounds = RECT::default();
     // SAFETY: the handle is borrowed from this live window and bounds is writable.
@@ -110,7 +136,8 @@ pub fn bounds(window: &Window) -> Result<crate::displays::Area> {
     Ok(bounds.into())
 }
 
-pub fn save(bounds: crate::displays::Area, file: &Path) -> Result<()> {
+pub fn save(window: &Window, file: &Path) -> Result<()> {
+    let bounds = frame_bounds(window)?;
     let data = format!("{},{}", bounds.x, bounds.y);
     if fs::read_to_string(file).ok().as_ref() != Some(&data) {
         fs::create_dir_all(file.parent().context("missing settings directory")?)?;

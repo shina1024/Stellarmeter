@@ -97,6 +97,7 @@ impl Widget {
             skin,
             path,
             flags,
+            presentation: desktop::Presentation::new(flags),
             background,
             textures: Default::default(),
             locale: system_locale(),
@@ -133,18 +134,19 @@ impl Widget {
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Stellarmeter");
             cx.new(|cx| {
-                match desktop::setup(
-                    window,
-                    &self.path,
-                    self.flags.desktop,
-                    self.flags.through,
-                    position,
-                ) {
+                match desktop::setup(window, &self.path, &mut self.presentation, position) {
                     Ok(file) => {
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, _| {
-                            let position = desktop::bounds(window).and_then(|area| {
+                            let position = desktop::bounds(window).and_then(|mut area| {
+                                if this.presentation.keep_on_screen {
+                                    let adjusted = this.skin.ini.displays.constrain(area);
+                                    if adjusted != area {
+                                        desktop::move_to(window, adjusted.x, adjusted.y)?;
+                                        area = adjusted;
+                                    }
+                                }
                                 this.skin.ini.window_position(area);
-                                desktop::save(area, &file)
+                                desktop::save(window, &file)
                             });
                             if let Err(error) = position {
                                 eprintln!("Position: {error}")

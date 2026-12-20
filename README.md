@@ -48,7 +48,7 @@ Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーを�
 
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
-Studio の Controls.ini は操作パネルと時計を一緒に開きます。Toggle clock で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。色見本を押すと表示中の時計の色が変わります。
+Studio の Controls.ini は操作パネルと時計を一緒に開きます。Load / unload で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。Fade は表示・非表示の切り替え、Dim は半透明化、Restore は通常表示への復帰です。色見本を押すと時計の色が変わります。
 
 Stopwatch.ini は Rotator の秒針、Bitmap の数字、Button の操作を組み合わせたストップウォッチです。左のボタンで計測を開始・一時停止・再開し、右のボタンでリセットします。数字は分と秒で、100 分経つと 00 分に戻ります。画像は `examples/@Resources/Stopwatch` にあります。
 
@@ -159,6 +159,14 @@ cargo run -- --check examples/Agenda.ini
 `DynamicVariables=1` のセクションは更新時に変数を読み直します。
 連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
 `Update=-1` では初回の更新後、定期タイマーを起動しません。
+
+### ウィンドウの操作
+
+- `!Show`、`!Hide`、`!Toggle` でスキンの表示を切り替えます。非表示でも更新やタイマーは続きます。`!ShowFade`、`!HideFade`、`!ToggleFade` は徐々に表示を変えます。`!FadeDuration` で所要時間をミリ秒で指定できます（既定は 250）。
+- `!Move X Y` で描画領域の左上を移動します。`!KeepOnScreen`、`!Draggable`、`!ClickThrough` は 1 で有効、0 で無効、-1 で切り替えます。`--click-through` で起動した場合は常にクリックを背後に通します。
+- `!SetTransparency` は 0（透明）から 255（不透明）まで指定できます。`!ZPos` は -2 と -1 を最背面、0 を通常、1 を最前面、2 を継続的に最前面へ戻す設定として扱います。`--desktop` で起動した場合は最背面を優先します。壁紙層への埋め込みは未対応です。
+
+たとえば `[!FadeDuration 400 "Studio\Clock"][!HideFade "Studio\Clock"]` は時計を 400 ミリ秒かけて隠します。`[!ShowGroup Clocks]` のようにグループ単位でも操作できます。
 
 ### 待機と繰り返し
 

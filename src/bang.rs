@@ -1,5 +1,7 @@
 mod routing;
+mod window;
 pub use routing::HostAction;
+pub use window::WindowAction;
 
 use crate::{
     ini::Ini,
@@ -11,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 #[derive(Clone)]
 pub enum Bang {
     Host(HostAction),
+    Window(WindowAction),
     Variable(String, String),
     Option(Target, String, String),
     Visibility(Target, Switch),
@@ -27,7 +30,7 @@ pub enum Bang {
     Command(String, String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     On,
     Off,
@@ -155,6 +158,9 @@ impl Bang {
     }
 
     fn local(command: &str, args: &[&str], current: &str) -> Result<Self> {
+        if window::arity(command).is_some() {
+            return Ok(Self::Window(window::parse(command, args)?));
+        }
         let group = command.ends_with("group");
         let name = command.strip_suffix("group").unwrap_or(command);
         let target = |s: &str| {

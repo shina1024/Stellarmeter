@@ -119,6 +119,40 @@ mod tests {
     }
 
     #[test]
+    fn keep_on_screen_allows_monitor_seams_and_clamps_only_overflow() {
+        let displays = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let mut area = Area {
+            x: -40,
+            y: 40,
+            w: 240,
+            h: 80,
+        };
+        assert_eq!(displays.constrain(area), area);
+        area.x = -1630;
+        area.y = 840;
+        assert_eq!(
+            displays.constrain(area),
+            Area {
+                x: -1600,
+                y: 820,
+                ..area
+            }
+        );
+        area.x = i32::MAX;
+        area.y = i32::MIN;
+        assert_eq!(
+            displays.constrain(area),
+            Area {
+                x: 1360,
+                y: 0,
+                ..area
+            }
+        );
+        area.w = 5000;
+        assert_eq!(displays.constrain(area).x, 0);
+    }
+
+    #[test]
     fn choosing_the_mostly_covered_screen_keeps_primary_and_virtual_sizes() {
         let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut vars = Options::new();

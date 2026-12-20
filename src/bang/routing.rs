@@ -36,11 +36,21 @@ fn local_arity(name: &str) -> Option<usize> {
         | "updatemeter" | "updatemeasure" => 1,
         "commandmeasure" | "setvariable" => 2,
         "setoption" | "movemeter" => 3,
-        _ => return None,
+        _ => return super::window::arity(name),
     })
 }
 
 pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang> {
+    if let Some(verb) = command.strip_suffix("group")
+        && super::window::arity(verb).is_some()
+        && let Some((group, local)) = args.split_last()
+    {
+        ensure!(!group.is_empty(), "missing skin group");
+        return Ok(deliver(
+            Target::Group((*group).into()),
+            Bang::local(verb, local, current)?,
+        ));
+    }
     match (command, args) {
         ("activateconfig" | "toggleconfig" | "skin:load" | "skin:toggle", [name] | [name, _]) => {
             ensure!(!name.is_empty(), "missing config name");

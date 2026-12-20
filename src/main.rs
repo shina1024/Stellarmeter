@@ -40,6 +40,7 @@ struct Widget {
     timer: Option<Task<()>>,
     timers: timer::Timers,
     flags: cli::Flags,
+    presentation: desktop::Presentation,
     editor: Option<editor::Editor>,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
 }
