@@ -58,6 +58,10 @@ impl Ini {
             ]),
             ..Self::default()
         };
+        if let Some(settings) = crate::config::settings() {
+            ini.builtins
+                .insert("settingspath".into(), folder(&settings));
+        }
         ini.displays = crate::displays::Displays::load().unwrap_or_default();
         ini.displays.populate(&mut ini.builtins);
         ini.read_file(path, &mut Vec::new())?;

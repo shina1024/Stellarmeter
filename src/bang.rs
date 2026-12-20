@@ -15,6 +15,7 @@ pub enum Bang {
     Host(HostAction),
     Window(WindowAction),
     Variable(String, String),
+    Write(crate::persist::Change),
     Option(Target, String, String),
     Visibility(Target, Switch),
     Move(Target, String, String),
@@ -186,6 +187,14 @@ impl Bang {
             }
             ("setvariable", [k, v]) if !group => {
                 Self::Variable(k.to_ascii_lowercase(), (*v).into())
+            }
+            ("writekeyvalue", [section, key, value, file @ ..]) if !group && file.len() <= 1 => {
+                Self::Write(crate::persist::Change::new(
+                    section,
+                    key,
+                    value,
+                    file.first().copied(),
+                )?)
             }
             ("setoption", [s, k, v]) => {
                 Self::Option(target(s), k.to_ascii_lowercase(), (*v).into())

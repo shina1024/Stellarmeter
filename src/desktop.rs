@@ -4,7 +4,7 @@ use gpui::Window;
 pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
-    env, fs,
+    fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
 };
@@ -28,11 +28,9 @@ fn handle(window: &Window) -> Result<HWND> {
 fn position_file(path: &Path) -> Result<PathBuf> {
     let mut hash = DefaultHasher::new();
     path.canonicalize()?.hash(&mut hash);
-    Ok(
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA missing")?)
-            .join("Stellarmeter")
-            .join(format!("{:016x}.pos", hash.finish())),
-    )
+    Ok(crate::config::settings()
+        .context("LOCALAPPDATA missing")?
+        .join(format!("{:016x}.pos", hash.finish())))
 }
 
 fn restore(file: &Path) -> Option<(i32, i32)> {

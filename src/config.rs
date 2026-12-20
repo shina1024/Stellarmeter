@@ -12,6 +12,10 @@ pub fn local_path(path: &Path) -> bool {
         if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
+pub fn settings() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Stellarmeter"))
+}
+
 pub fn library(directory: &Path) -> &Path {
     directory
         .ancestors()

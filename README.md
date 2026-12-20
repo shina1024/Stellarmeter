@@ -111,7 +111,7 @@ cargo run -- --check examples/Agenda.ini
 - UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、MeterStyle
 - Windows の環境変数を `[%SystemDrive]` 形式で参照できます。既定の `SyntaxVersion=1` は従来の `%SystemDrive%` と Image の `Path` も扱います。
 - `SyntaxVersion=2` は常に正確な文字計測を使用し、従来のパス指定には `ImagePath` を使います。通常のオプションにある `%変数名%` はそのまま残ります。先に処理する `[Variables]` 内と `@Include` は例外です。3 以上を指定したスキンは読み込み時にエラーを返します。
-- `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
+- `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数。`#SETTINGSPATH#` は `%LOCALAPPDATA%\Stellarmeter\` を指します。
 - Time の Format、FormatLocale、固定オフセットの TimeZone、数値と日時文字列の TimeStamp、TimeStampFormat。`FormatLocale` 未指定時は英語、`Local` は OS のロケールを参照します。夏時間コードや Windows 固有の書式すべてには対応していません。
 - Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]`
 - Measure の文字列 `[Name]`、数値 `[Name:]`、桁数・倍率・割合（`[Name:/1024,2]`、`[Name:%,1]`）、MinValue、MaxValue、EncodeURL、EscapeRegExp
@@ -176,6 +176,8 @@ cargo run -- --check examples/Agenda.ini
 メーターまたは [Rainmeter] セクションなどから次の命令を利用できます。
 
 - `!SetVariable`、`!SetOption`、`!MoveMeter`、`!ShowMeter`、`!HideMeter`、`!ToggleMeter`
+- `!WriteKeyValue` で既存の設定ファイルの値を変更できます。起動時に `--allow-write` を付けた信頼できるスキンだけが対象です。プレビューと `--check` は書き込みません。
+- 例として `[!WriteKeyValue Variables Accent 80E6CA "#@#Settings.inc"][!Refresh]` は色を保存してスキンを読み直します。ファイル名を省くと現在のスキンの INI に書き込みます。対象は `#SKINSPATH#` または `#SETTINGSPATH#` 内の 16 MiB 以下のローカルファイルです。元の文字コードに変換できない場合は書き込みを中止します。
 - `!EnableMeasure`、`!DisableMeasure`、`!ToggleMeasure`、`!PauseMeasure`、`!UnpauseMeasure`、`!TogglePauseMeasure`
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`

@@ -12,6 +12,7 @@ pub struct Effects {
     pub window: Vec<crate::bang::WindowAction>,
     pub timers: Vec<crate::timer::Request>,
     pub open: Vec<Vec<String>>,
+    pub writes: Vec<crate::persist::Change>,
     pub editor: Option<(String, String)>,
 }
 
@@ -20,6 +21,7 @@ impl Skin {
         match bang {
             Bang::Host(command) => work.effects.host.push(command),
             Bang::Window(action) => work.effects.window.push(action),
+            Bang::Write(change) => work.effects.writes.push(change),
             Bang::Variable(key, value) => {
                 let value = if value.starts_with('(') && value.ends_with(')') {
                     number(&value)?.to_string()

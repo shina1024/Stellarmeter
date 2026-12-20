@@ -127,6 +127,13 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !effects.writes.is_empty() {
+            if self.flags.allow_write {
+                crate::persist::save(&self.skin.ini, effects.writes);
+            } else {
+                eprintln!("File write blocked. Enable --allow-write for trusted skins.");
+            }
+        }
         if !effects.host.is_empty() {
             self.post(effects.host, window.bounds(), cx);
         }
