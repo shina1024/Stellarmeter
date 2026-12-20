@@ -45,6 +45,7 @@ pub struct Label {
     pub weight: u16,
     pub color: u32,
     pub effect: TextEffect,
+    pub inline: super::inline::Inline,
 }
 
 impl Label {
@@ -148,6 +149,7 @@ impl Label {
             weight,
             color: color(opts, "fontcolor", 0xff)?,
             effect,
+            inline: super::inline::Inline::parse(opts)?,
         })
     }
 }

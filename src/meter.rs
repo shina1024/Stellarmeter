@@ -12,6 +12,7 @@ use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;
 mod graph;
+pub mod inline;
 pub use fill::{Fill, color, components, edges};
 mod label;
 pub use label::{Align, Label, TextEffect, Vertical};

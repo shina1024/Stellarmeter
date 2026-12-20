@@ -84,7 +84,8 @@ impl Layer {
             Kind::Bitmap(bitmap) => changed |= bitmap.update(values)?,
             Kind::String(label) => {
                 let text = label.text(values)?;
-                if text != self.text {
+                let (text, restyled) = label.inline.format(text)?;
+                if restyled || text != self.text {
                     self.text = text;
                     changed = true;
                 }

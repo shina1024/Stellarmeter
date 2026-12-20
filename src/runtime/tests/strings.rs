@@ -1,6 +1,42 @@
 use super::*;
 use crate::ini::Ini;
 
+#[test]
+fn world_clock_restyles_the_active_mode_and_the_seconds_after_clicks() -> Result<()> {
+    let mut skin = Skin::load(Path::new("examples/WorldClock.ini"))?;
+    skin.tick(morning())?;
+    for (button, expected, mode, tail) in [
+        ("select12", "06:00:00 AM", "12h", ":00 AM"),
+        ("select24", "06:00:00", "24h", ":00"),
+    ] {
+        let command = layer(&skin, button).section.options["leftmouseupaction"].clone();
+        assert!(skin.execute(&command, button, morning())?.redraw);
+        for (name, text, highlighted) in [
+            ("timedisplay", expected, tail),
+            ("displaymode", "24h   /   12h", mode),
+        ] {
+            let layer = layer(&skin, name);
+            assert_eq!(layer.text, text);
+            let crate::meter::Kind::String(label) = &layer.meter.kind else {
+                panic!("expected a string meter");
+            };
+            let span = label
+                .inline
+                .spans
+                .iter()
+                .find(|span| span.style.color == Some(0x80e6caff))
+                .unwrap();
+            assert_eq!(&text[span.range.clone()], highlighted);
+            if name == "timedisplay" {
+                assert_eq!(span.style.size, Some(28.));
+            } else {
+                assert_eq!(span.style.weight, Some(700));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn init(raw: &str) -> Result<Skin> {
     let mut skin = Skin::from_ini(Ini::parse(raw.as_bytes())?, Path::new("."))?;
     skin.tick(morning())?;

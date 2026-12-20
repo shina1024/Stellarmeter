@@ -1,37 +1,37 @@
 use gpui::{LineLayout, ShapedGlyphs, ShapedLine, px};
 
-pub(super) fn apply(line: ShapedLine, tracking: f32, justify: Option<f32>) -> ShapedLine {
-    if (tracking == 0. && justify.is_none()) || line.text.is_empty() {
+pub(super) fn apply(
+    line: ShapedLine,
+    [leading, trailing, minimum]: [f32; 3],
+    space: f32,
+) -> ShapedLine {
+    if [leading, trailing, minimum, space] == [0.; 4] || line.text.is_empty() {
         return line;
     }
-    let mut clusters = 0;
-    let mut spaces = 0;
-    let mut previous = None;
-    for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
-        if previous != Some(glyph.index) {
-            clusters += 1;
-            spaces += usize::from(line.text.as_bytes().get(glyph.index) == Some(&b' '));
-            previous = Some(glyph.index);
-        }
-    }
-    let width = f32::from(line.width()) + clusters as f32 * tracking;
-    let extra = match justify {
-        Some(limit) if spaces > 0 => (limit - width).max(0.) / spaces as f32,
-        _ => 0.,
-    };
+    let mut clusters = line
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|g| (g.index, f32::from(g.position.x)))
+        .collect::<Vec<_>>();
+    clusters.dedup_by_key(|g| g.0);
+    clusters.push((usize::MAX, f32::from(line.width())));
     let mut runs = line.runs.clone();
-    let mut step = 0;
-    let mut gaps = 0;
+    let mut cluster = 0;
     let mut offset = 0.;
-    previous = None;
+    let mut adjustment = 0.;
     for run in &mut runs {
         let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
         for glyph in &mut glyphs {
-            if previous != Some(glyph.index) {
-                offset = (step as f32 + 0.5) * tracking + gaps as f32 * extra;
-                step += 1;
-                gaps += usize::from(line.text.as_bytes().get(glyph.index) == Some(&b' '));
-                previous = Some(glyph.index);
+            if clusters[cluster].0 == glyph.index {
+                let advance = clusters[cluster + 1].1 - clusters[cluster].1;
+                let padding = (minimum - advance).max(0.);
+                offset = adjustment + leading + padding / 2.;
+                adjustment += leading + trailing + padding;
+                if line.text.as_bytes().get(glyph.index) == Some(&b' ') {
+                    adjustment += space;
+                }
+                cluster += 1;
             }
             glyph.position.x += px(offset);
         }
@@ -40,7 +40,7 @@ pub(super) fn apply(line: ShapedLine, tracking: f32, justify: Option<f32>) -> Sh
     let mut line = line;
     *line = std::sync::Arc::new(LineLayout {
         font_size: line.font_size,
-        width: px(width + spaces as f32 * extra),
+        width: line.width() + px(adjustment),
         ascent: line.ascent,
         descent: line.descent,
         len: line.len(),
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn padding_is_per_cluster_and_preserves_cached_glyphs() {
         let cached = line();
-        let spaced = apply(cached.clone(), 2., None);
+        let spaced = apply(cached.clone(), [1., 1., 0.], 0.);
         assert_eq!(offsets(&spaced), [1., 5., 13., 20.]);
         assert_eq!(spaced.width(), px(31.));
         assert_eq!(offsets(&cached), [0., 4., 10., 15.]);
@@ -97,11 +97,18 @@ mod tests {
     }
 
     #[test]
+    fn leading_and_trailing_spacing_extend_the_minimum_advance() {
+        let spaced = apply(line(), [1., 2., 12.], 0.);
+        assert_eq!(offsets(&spaced), [2., 6., 19.5, 32.]);
+        assert_eq!(spaced.width(), px(45.));
+    }
+
+    #[test]
     fn justification_distributes_room_after_tracking_without_shrinking() {
-        let expanded = apply(line(), 2., Some(36.));
+        let expanded = apply(line(), [1., 1., 0.], 5.);
         assert_eq!(offsets(&expanded), [1., 5., 13., 25.]);
         assert_eq!(expanded.width(), px(36.));
-        assert_eq!(apply(line(), 2., Some(20.)).width(), px(31.));
-        assert_eq!(offsets(&apply(line(), 0., None)), [0., 4., 10., 15.]);
+        assert_eq!(apply(line(), [1., 1., 0.], 0.).width(), px(31.));
+        assert_eq!(offsets(&apply(line(), [0.; 3], 0.)), [0., 4., 10., 15.]);
     }
 }

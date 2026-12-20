@@ -17,15 +17,20 @@ impl<'s> Groups<'_, 's> {
         self.locations.len()
     }
 
-    pub fn get(&self, index: usize) -> Result<Option<&'s str>> {
+    pub fn range(&self, index: usize) -> Result<Option<Range<usize>>> {
         self.locations
             .get(index)
             .map(|(start, end)| {
                 self.text
                     .get(start..end)
-                    .context("capture splits a UTF-8 character")
+                    .context("capture splits a UTF-8 character")?;
+                Ok(start..end)
             })
             .transpose()
+    }
+
+    pub fn get(&self, index: usize) -> Result<Option<&'s str>> {
+        Ok(self.range(index)?.map(|range| &self.text[range]))
     }
 }
 

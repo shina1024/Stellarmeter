@@ -3,7 +3,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) struct Line {
     pub text: String,
-    pub width: f32,
+    pub start: usize,
+    pub elided: bool,
     pub justify: bool,
 }
 
@@ -50,13 +51,15 @@ pub(super) fn paragraph(
             let prefix = text[..cut].trim_end_matches([' ', '\t']);
             out.push(Line {
                 text: format!("{prefix}…"),
-                width: (x(start + prefix.len()) - left + ellipsis).min(limit),
+                start,
+                elided: true,
                 justify: false,
             });
         } else {
             out.push(Line {
                 text: text.to_owned(),
-                width,
+                start,
+                elided: false,
                 justify: next < raw.len(),
             });
         }
