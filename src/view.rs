@@ -1,6 +1,7 @@
+mod label;
 use crate::{
     Widget, input,
-    meter::{Align, Fit, Kind, Label},
+    meter::{Fit, Kind},
     skin::Skin,
 };
 use gpui::{Context, prelude::*, *};
@@ -21,60 +22,8 @@ impl Textures {
 
 impl Skin {
     pub fn layout(&mut self, window: &Window) -> anyhow::Result<bool> {
-        self.reflow(|label, text, wrap| measure(window, label, text, wrap))
+        self.reflow(|label, text, wrap| Ok(label::measure(window, label, text, wrap)))
     }
-}
-
-fn label_font(label: &Label) -> Font {
-    let mut face = font(label.face.clone());
-    if label.bold {
-        face.weight = FontWeight::BOLD;
-    }
-    if label.italic {
-        face.style = FontStyle::Italic;
-    }
-    face
-}
-
-fn natural_height(window: &Window, label: &Label) -> f32 {
-    let system = window.text_system();
-    let face = system.resolve_font(&label_font(label));
-    let size = px(label.size);
-    f32::from(system.ascent(face, size) - system.descent(face, size)).max(1.)
-}
-
-fn measure(
-    window: &Window,
-    label: &Label,
-    text: &str,
-    wrap: Option<f32>,
-) -> anyhow::Result<(f32, f32)> {
-    let font = label_font(label);
-    let text = text.replace("\r\n", "\n");
-    let run = TextRun {
-        font,
-        len: text.len(),
-        color: rgba(label.color).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let lines =
-        window
-            .text_system()
-            .shape_text(text.into(), px(label.size), &[run], wrap.map(px), None)?;
-    let mut width = 0_f32;
-    let mut height = 0_f32;
-    let spacing = natural_height(window, label);
-    for line in lines {
-        let size = line.size(px(spacing));
-        width = width.max(size.width.into());
-        height += f32::from(size.height);
-    }
-    if wrap.is_some() && height > spacing {
-        height += 1.;
-    }
-    Ok((width, height.max(spacing)))
 }
 
 impl Widget {
@@ -173,7 +122,11 @@ impl Widget {
                 continue;
             }
             let meter = &state.meter;
-            let clip = !matches!(meter.kind, Kind::Rotator(_) | Kind::Bitmap(_));
+            let clip = match &meter.kind {
+                Kind::String(label) => label.wrap,
+                Kind::Rotator(_) | Kind::Bitmap(_) => false,
+                _ => true,
+            };
             let outer = div()
                 .absolute()
                 .left(px(meter.x))
@@ -246,45 +199,14 @@ impl Widget {
                     });
                 }
                 Kind::String(label) => {
-                    let inset = label.inset(self.skin.accurate_text());
-                    let value = state.text.replace("\r\n", "\n");
-                    let wrap = label.wrap && h >= label.size * 1.8;
-                    let line_height = if label.auto_height {
-                        natural_height(window, label)
-                    } else if wrap || value.contains('\n') {
-                        label.line_height()
-                    } else {
-                        h
-                    };
-                    let text = |offset: f32, color: u32| {
-                        div()
-                            .absolute()
-                            .top(px(offset))
-                            .left(px(offset + inset))
-                            .w(px((w - 2. * inset).max(0.)))
-                            .font_family(label.face.clone())
-                            .text_size(px(label.size))
-                            .line_height(px(line_height))
-                            .font_weight(if label.bold {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_align(match label.align {
-                                Align::Left => TextAlign::Left,
-                                Align::Center => TextAlign::Center,
-                                Align::Right => TextAlign::Right,
-                            })
-                            .when(label.italic, |text| text.italic())
-                            .when(!wrap, |text| text.whitespace_nowrap())
-                            .when(wrap, |text| text.whitespace_normal())
-                            .text_color(rgba(color))
-                            .child(value.clone())
-                    };
-                    if let Some(color) = label.shadow {
-                        layer = layer.child(text(1., color));
-                    }
-                    layer = layer.child(text(0., label.color));
+                    layer = label::draw(
+                        layer,
+                        window,
+                        label,
+                        &state.text,
+                        (w, h),
+                        self.skin.accurate_text(),
+                    );
                 }
             }
             let layer = outer.child(layer);

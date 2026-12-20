@@ -18,6 +18,7 @@ dependencies = [
  "regex",
  "sys-locale",
  "tempfile",
+ "unicode-linebreak",
  "unicode-segmentation",
  "ureq",
  "url",

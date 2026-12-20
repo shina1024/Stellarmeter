@@ -16,14 +16,25 @@ pub enum Align {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEffect {
+    None,
+    Shadow(u32),
+    Border(u32),
+}
+
 pub struct Label {
     template: String,
+    prefix: String,
+    postfix: String,
+    trailing_spaces: bool,
     bindings: Vec<String>,
     numeric: NumericFormat,
     case: String,
     pub italic: bool,
     pub wrap: bool,
     pub align: Align,
+    pub justify: bool,
     pub vertical: Vertical,
     pub auto_width: bool,
     pub auto_height: bool,
@@ -31,9 +42,9 @@ pub struct Label {
     pub max_height: Option<f32>,
     pub face: String,
     pub size: f32,
-    pub bold: bool,
+    pub weight: u16,
     pub color: u32,
-    pub shadow: Option<u32>,
+    pub effect: TextEffect,
 }
 
 impl Label {
@@ -41,6 +52,12 @@ impl Label {
         let mut text = self.template.clone();
         for (i, key) in self.bindings.iter().enumerate().rev() {
             text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key])?);
+        }
+        text.insert_str(0, &self.prefix);
+        text.push_str(&self.postfix);
+        text.retain(|c| c != '\r');
+        if !self.trailing_spaces && text.ends_with([' ', '\t']) {
+            text.truncate(text.trim_end_matches([' ', '\t']).len());
         }
         Ok(match self.case.as_str() {
             "upper" => text.to_uppercase(),
@@ -86,20 +103,38 @@ impl Label {
                 })
                 .transpose()
         };
+        let style = get("stringstyle").to_ascii_lowercase();
+        let weight = match opts.get("fontweight") {
+            Some(raw) => {
+                let n = number(raw)?;
+                ensure!((1.0..=999.0).contains(&n), "invalid FontWeight");
+                n as u16
+            }
+            None if style.contains("bold") => 700,
+            None => 400,
+        };
+        let effect_color = || color(opts, "fonteffectcolor", 0xff);
+        let effect = match get("stringeffect").to_ascii_lowercase().as_str() {
+            "shadow" => TextEffect::Shadow(effect_color()?),
+            "border" => TextEffect::Border(effect_color()?),
+            _ => TextEffect::None,
+        };
+        let template = match get("text") {
+            "" if !bindings.is_empty() => "%1",
+            text => text,
+        };
         Ok(Self {
-            template: opts.get("text").cloned().unwrap_or_else(|| {
-                if bindings.is_empty() {
-                    String::new()
-                } else {
-                    "%1".into()
-                }
-            }),
+            template: template.into(),
+            prefix: get("prefix").into(),
+            postfix: get("postfix").into(),
+            trailing_spaces: get("trailingspaces") == "1",
             bindings,
             numeric: NumericFormat::parse(opts)?,
             case: get("stringcase").to_ascii_lowercase(),
-            italic: get("stringstyle").to_ascii_lowercase().contains("italic"),
+            italic: style.contains("italic"),
             wrap: matches!(get("clipstring"), "1" | "2"),
             align,
+            justify: get("stringalign").eq_ignore_ascii_case("justify"),
             vertical,
             auto_width: !opts.contains_key("w"),
             auto_height: !opts.contains_key("h"),
@@ -110,13 +145,9 @@ impl Label {
                 .cloned()
                 .unwrap_or_else(|| "Arial".into()),
             size: size * 96. / 72.,
-            bold: get("stringstyle").to_ascii_lowercase().contains("bold"),
-            color: color(opts, "fontcolor", 0xffffffff)?,
-            shadow: if get("stringeffect").eq_ignore_ascii_case("shadow") {
-                Some(color(opts, "fonteffectcolor", 0xff)?)
-            } else {
-                None
-            },
+            weight,
+            color: color(opts, "fontcolor", 0xff)?,
+            effect,
         })
     }
 }
@@ -127,7 +158,7 @@ fn alignment(value: &str) -> Result<(Align, Vertical)> {
         Vertical::{Bottom, Top},
     };
     Ok(match value.to_ascii_lowercase().as_str() {
-        "" | "left" | "lefttop" => (Left, Top),
+        "" | "left" | "lefttop" | "justify" => (Left, Top),
         "center" | "centertop" => (Align::Center, Top),
         "right" | "righttop" => (Right, Top),
         "leftcenter" => (Left, Vertical::Center),
@@ -138,4 +169,56 @@ fn alignment(value: &str) -> Result<(Align, Vertical)> {
         "rightbottom" => (Right, Bottom),
         _ => bail!("unsupported alignment {value}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure::Reading;
+
+    #[test]
+    fn text_uses_bound_value_between_literal_affixes_before_changing_case() -> Result<()> {
+        let values = Readings::from([(
+            "reading".into(),
+            Reading {
+                text: Some("Ready".into()),
+                ..Default::default()
+            },
+        )]);
+        let opts = Options::from([
+            ("measurename".into(), "Reading".into()),
+            ("text".into(), String::new()),
+            ("prefix".into(), "%1 status: ".into()),
+            ("postfix".into(), "!\r\nOK".into()),
+            ("stringcase".into(), "Upper".into()),
+        ]);
+        assert_eq!(
+            Label::parse(&opts, &values)?.text(&values)?,
+            "%1 STATUS: READY!\nOK"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_weight_preserves_italic_and_border_color() -> Result<()> {
+        let values = Readings::new();
+        let mut opts = Options::from([
+            ("stringstyle".into(), "BoldItalic".into()),
+            ("stringeffect".into(), "Border".into()),
+            ("fonteffectcolor".into(), "12345678".into()),
+            ("text".into(), "  12  ".into()),
+        ]);
+        let label = Label::parse(&opts, &values)?;
+        assert_eq!(label.weight, 700);
+        assert_eq!(label.color, 0xff);
+        assert_eq!(label.text(&values)?, "  12");
+        opts.insert("fontweight".into(), "(300+50)".into());
+        opts.insert("trailingspaces".into(), "1".into());
+        let label = Label::parse(&opts, &values)?;
+        assert!(label.italic);
+        assert_eq!(label.weight, 350);
+        assert_eq!(label.effect, TextEffect::Border(0x12345678));
+        assert_eq!(label.text(&values)?, "  12  ");
+        Ok(())
+    }
 }

@@ -14,7 +14,7 @@ mod fill;
 mod graph;
 pub use fill::{Fill, color, components, edges};
 mod label;
-pub use label::{Align, Label, Vertical};
+pub use label::{Align, Label, TextEffect, Vertical};
 
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
     let mut names = Vec::new();
