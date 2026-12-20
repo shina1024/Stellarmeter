@@ -22,7 +22,7 @@ impl Frame {
         );
     }
 
-    pub(super) fn new(opts: &Options, width: f32, height: f32) -> Result<Self> {
+    pub(super) fn new(opts: &Options, width: f32, height: f32, syntax_v2: bool) -> Result<Self> {
         let fixed = |name: &str| -> Result<Option<f32>> {
             opts.get(name)
                 .map(|raw| {
@@ -37,7 +37,7 @@ impl Frame {
             fixed: (fixed("skinwidth")?, fixed("skinheight")?),
             dynamic: opts.get("dynamicwindowsize").is_some_and(|v| v == "1"),
             initial: true,
-            accurate: opts.get("accuratetext").is_some_and(|v| v == "1"),
+            accurate: syntax_v2 || opts.get("accuratetext").is_some_and(|v| v == "1"),
         })
     }
 }

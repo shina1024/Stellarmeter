@@ -64,13 +64,28 @@ impl Script {
             return Ok(());
         }
         self.failed = true;
-        let engine = Engine::new()?;
+        let mut engine = Engine::new()?;
         let chunk = engine.compile(view.ini, &self.file)?;
         engine.run(view, commands, |lua| {
             lua.load(include_str!("script/api.lua"))
                 .set_name("Stellarmeter")
                 .call::<()>((engine.api.clone(), view.ini.spelling(&view.section.name)))?;
             chunk.call::<()>(())?;
+            if engine.legacy
+                && let Value::Table(properties) = lua.globals().raw_get("PROPERTIES")?
+            {
+                for pair in properties.pairs::<Value, Value>() {
+                    if let (Value::String(key), _) = pair?
+                        && let Some(value) = view
+                            .section
+                            .options
+                            .get(&key.to_str()?.to_ascii_lowercase())
+                        && !value.is_empty()
+                    {
+                        properties.raw_set(key, value.as_str())?;
+                    }
+                }
+            }
             if let Some(init) = lua.globals().raw_get::<Option<Function>>("Initialize")? {
                 init.call::<()>(())?;
             }
@@ -104,7 +119,8 @@ impl Script {
                 return Ok(MultiValue::new());
             };
             let result = update.call::<MultiValue>(())?;
-            if matches!(result.front(), None | Some(Value::Nil))
+            if engine.legacy
+                && matches!(result.front(), None | Some(Value::Nil))
                 && let Some(legacy) = globals.raw_get::<Option<Function>>("GetStringValue")?
             {
                 return legacy.call::<MultiValue>(());

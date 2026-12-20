@@ -263,3 +263,41 @@ fn scripts_bound_memory_and_recursive_commands() -> Result<()> {
     assert!(format!("{error:#}").contains("command limit"));
     Ok(())
 }
+#[test]
+fn syntax_version_two_disables_the_legacy_string_callback() -> Result<()> {
+    let source = b"function Update() return nil end\nfunction GetStringValue() return 'legacy' end";
+    let (dir, mut old) = files(source, "")?;
+    old.measures.allow_scripts(true);
+    old.tick(morning())?;
+    assert_eq!(
+        old.measures.values["enginename"].text.as_deref(),
+        Some("legacy")
+    );
+    let path = dir.path().join("Demo.ini");
+    let raw = fs::read_to_string(&path)?.replace("[Rainmeter]", "[Rainmeter]\nSyntaxVersion=2");
+    fs::write(&path, raw)?;
+    let mut modern = Skin::load(&path)?;
+    modern.measures.allow_scripts(true);
+    modern.tick(morning())?;
+    assert_eq!(modern.measures.values["enginename"].text, None);
+    Ok(())
+}
+#[test]
+fn legacy_properties_are_loaded_before_initialize_only_for_bomless_v1_scripts() -> Result<()> {
+    let source = b"PROPERTIES = { Caption = 'default', Fallback = 'kept' }\n\
+        function Initialize() value = PROPERTIES.Caption .. ':' .. PROPERTIES.Fallback end\n\
+        function Update() return value end";
+    for (prefix, expected) in [
+        (&[][..], "selected:kept"),
+        (&[0xef, 0xbb, 0xbf][..], "default:kept"),
+    ] {
+        let (_dir, mut skin) = files(&[prefix, source].concat(), "CAPTION=selected\nFallback=")?;
+        skin.measures.allow_scripts(true);
+        skin.tick(morning())?;
+        assert_eq!(
+            skin.measures.values["enginename"].text.as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}

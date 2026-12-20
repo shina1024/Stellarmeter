@@ -106,6 +106,8 @@ cargo run -- --check examples/Agenda.ini
 ## 現在の対応範囲
 
 - UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、MeterStyle
+- Windows の環境変数を `[%SystemDrive]` 形式で参照できます。既定の `SyntaxVersion=1` は従来の `%SystemDrive%` と Image の `Path` も扱います。
+- `SyntaxVersion=2` は常に正確な文字計測を使用し、従来のパス指定には `ImagePath` を使います。通常のオプションにある `%変数名%` はそのまま残ります。先に処理する `[Variables]` 内と `@Include` は例外です。3 以上を指定したスキンは読み込み時にエラーを返します。
 - `#@#`、`#CURRENTPATH#`、`#CURRENTFILE#`、`#CURRENTCONFIG#`、`#ROOTCONFIGPATH#` などのパス変数
 - Time の Format、FormatLocale、固定オフセットの TimeZone、数値と日時文字列の TimeStamp、TimeStampFormat。`FormatLocale` 未指定時は英語、`Local` は OS のロケールを参照します。夏時間コードや Windows 固有の書式すべてには対応していません。
 - Update、複数の Measure を参照する %1・%2、時刻の `[MeasureName:TimeStamp]`
@@ -202,9 +204,11 @@ InputText、SysInfo、WebParser、RecycleManager は `Measure=名前` と `Measu
 
 `Measure=Script` と `ScriptFile=#@#Calendar.lua` のような指定で、組み込みの Lua 5.1 を使えます。`--check` は指定ファイルの存在と構文を検査します。スクリプト本体と `dofile` は実行しません。
 
-- `Initialize()` は読み込み時に一度、`Update()` は Measure の更新時に呼び出されます。数値と文字列を別々に返すスクリプト、旧式の `GetStringValue()`、`!CommandMeasure` からの関数呼び出しにも対応します。
+- `Initialize()` は読み込み時に一度、`Update()` は Measure の更新時に呼び出されます。数値と文字列を別々に返すスクリプト、`!CommandMeasure` からの関数呼び出しにも対応します。
 - `SKIN` から変数、Measure、Meter の取得、オプション変更、数式評価、変数展開、Bang の実行ができます。`SELF` と取得したオブジェクトからは名前・オプション、Measure の値、Meter の位置やサイズなどを取得できます。Lua からの命令も通常のスキンと同じ外部起動・通信の設定に従います。
 - LuaJIT 固有の機能、`io`、`os`、`package`、`debug`、ファイル書き込みには対応していません。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下の `.lua` ファイルに限ります。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
+- BOM なしのスクリプトを `SyntaxVersion=1` で使う場合は、旧式の `PROPERTIES` テーブルとスクリプトの `GetStringValue()` も処理します。
+
 未対応のオプションは無視されることがあります。
 
 ## 検証

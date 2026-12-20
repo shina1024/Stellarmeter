@@ -72,7 +72,7 @@ impl Skin {
         let margins = matches!(mode, Some("2" | "3"))
             .then(|| edges(&config, "backgroundmargins"))
             .transpose()?;
-        let frame = layout::Frame::new(&config, width, height)?;
+        let frame = layout::Frame::new(&config, width, height, ini.syntax_v2)?;
         frame.prime(&mut ini);
         for (name, opts) in &ini.sections {
             if opts.contains_key("meter") {

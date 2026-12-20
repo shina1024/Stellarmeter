@@ -13,11 +13,16 @@ use std::{
 pub(super) struct Engine {
     lua: Lua,
     pub api: Table,
+    pub legacy: bool,
 }
 
 const MAX_SOURCE: u64 = 1024 * 1024;
 
 pub(super) fn source(ini: &Ini, name: &str) -> Result<String> {
+    ini::decode(&read_file(ini, name)?)
+}
+
+fn read_file(ini: &Ini, name: &str) -> Result<Vec<u8>> {
     let dir = Path::new(
         ini.variable("currentpath")
             .context("missing #CURRENTPATH#")?,
@@ -48,7 +53,7 @@ pub(super) fn source(ini: &Ini, name: &str) -> Result<String> {
         .take(MAX_SOURCE + 1)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_SOURCE, "Lua script exceeds 1 MiB");
-    ini::decode(&bytes)
+    Ok(bytes)
 }
 
 impl Engine {
@@ -76,13 +81,21 @@ impl Engine {
             globals.raw_set(key, mlua::Nil)?;
         }
         let api = lua.create_table()?;
-        Ok(Self { lua, api })
+        Ok(Self {
+            lua,
+            api,
+            legacy: false,
+        })
     }
 
-    pub fn compile(&self, ini: &Ini, name: &str) -> Result<Function> {
+    pub fn compile(&mut self, ini: &Ini, name: &str) -> Result<Function> {
+        let bytes = read_file(ini, name)?;
+        self.legacy = !ini.syntax_v2
+            && !bytes.starts_with(&[0xef, 0xbb, 0xbf])
+            && !bytes.starts_with(&[0xff, 0xfe]);
         Ok(self
             .lua
-            .load(source(ini, name)?)
+            .load(ini::decode(&bytes)?)
             .set_name(name)
             .set_mode(ChunkMode::Text)
             .into_function()?)

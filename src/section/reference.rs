@@ -46,6 +46,9 @@ fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Opt
     if let Some(literal) = name.strip_prefix('*').and_then(|n| n.strip_suffix('*')) {
         return Some(format!("[{literal}]"));
     }
+    if let Some(variable) = name.strip_prefix('%') {
+        return crate::ini::environment_value(variable);
+    }
     if let Some(code) = name.strip_prefix('\\') {
         let code = code.trim_start();
         let value = if let Some(hex) = code.strip_prefix(['x', 'X']) {

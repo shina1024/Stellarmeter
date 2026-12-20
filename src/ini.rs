@@ -1,4 +1,6 @@
+mod environment;
 mod file;
+pub(crate) use environment::lookup as environment_value;
 pub(crate) use file::decode;
 
 use anyhow::{Context, Result, ensure};
@@ -11,6 +13,7 @@ pub struct Ini {
     pub sections: Vec<(String, Options)>,
     spellings: Options,
     builtins: Options,
+    pub syntax_v2: bool,
     pub displays: crate::displays::Displays,
     pub meters: HashMap<String, [i32; 4]>,
 }
@@ -58,7 +61,30 @@ impl Ini {
         ini.displays = crate::displays::Displays::load().unwrap_or_default();
         ini.displays.populate(&mut ini.builtins);
         ini.read_file(path, &mut Vec::new())?;
+        ini.select_syntax()?;
         Ok(ini)
+    }
+
+    fn select_syntax(&mut self) -> Result<()> {
+        if let Some((_, variables)) = self
+            .sections
+            .iter_mut()
+            .find(|(name, _)| name == "variables")
+        {
+            for value in variables.values_mut().filter(|s| s.contains('%')) {
+                *value = environment::expand(value, true)?;
+            }
+        }
+        if let Some(raw) = self
+            .section("rainmeter")
+            .ok()
+            .and_then(|s| s.get("syntaxversion"))
+        {
+            let version = self.expand(raw, "rainmeter")?.parse::<i32>().unwrap_or(1);
+            ensure!(version <= 2, "unsupported SyntaxVersion={version}");
+            self.syntax_v2 = version == 2;
+        }
+        Ok(())
     }
 
     pub fn library(&self) -> Option<&Path> {
@@ -72,6 +98,7 @@ impl Ini {
             ini.spellings.insert(section.name.clone(), section.spelling);
             ini.sections.push((section.name, section.values));
         }
+        ini.select_syntax()?;
         Ok(ini)
     }
 
@@ -110,7 +137,7 @@ impl Ini {
         }
         merged.extend(options.clone());
         for value in merged.values_mut() {
-            if value.contains('#') {
+            if value.contains(['#', '%']) {
                 *value = self.expand(value, name)?;
             }
         }
@@ -121,6 +148,13 @@ impl Ini {
             )
         }) && let Some(dir) = self.builtins.get("currentpath")
         {
+            if !self.syntax_v2
+                && merged["meter"].eq_ignore_ascii_case("image")
+                && !merged.contains_key("imagepath")
+                && let Some(legacy) = merged.get("path").cloned()
+            {
+                merged.insert("imagepath".into(), legacy);
+            }
             for key in ["imagepath", "maskimagepath"] {
                 let directory = Path::new(dir).join(merged.get(key).map_or("", String::as_str));
                 merged.insert(key.into(), directory.to_string_lossy().into_owned());
@@ -191,6 +225,9 @@ impl Ini {
                 stack.pop();
                 stack.push(&tail[name.len()..]);
             }
+        }
+        if output.contains('%') {
+            return environment::expand(&output, !self.syntax_v2);
         }
         Ok(output)
     }
