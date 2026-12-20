@@ -107,10 +107,12 @@ fn stale_response_and_unresolved_parents_do_not_overwrite_child_values() -> Resu
     assert_eq!(updated.len(), 3);
     assert_eq!(measures.values["item"].text.as_deref(), Some("missing"));
     assert_eq!(measures.values["first"].text.as_deref(), Some("North"));
-    assert!(job.parse("{not-json").is_err());
-    let failed = measures.receive("root", &job, None)?;
+    assert!(measures.receive("root", &job, None)?.is_empty());
+    assert_eq!(measures.values["item"].text.as_deref(), Some("missing"));
+    fs::write(&path, "{not-json")?;
+    let failed = measures.receive("root", &job, Some(&job.fetch()?))?;
     assert_eq!(failed.len(), 1);
-    assert!(failed[0].actions.is_empty());
+    assert_eq!(failed[0].actions, ["[!Redraw]"]);
     assert_eq!(measures.values["root"].text.as_deref(), Some("error"));
     Ok(())
 }

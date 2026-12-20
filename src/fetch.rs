@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 impl Widget {
     pub fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.jobs
+            .retain(|name, (job, _)| self.skin.measures.request_owner(name, job).is_some());
         for (name, job) in self.skin.measures.requests(self.flags.allow_web) {
             if self
                 .jobs
@@ -19,8 +21,15 @@ impl Widget {
             let task = cx.spawn_in(window, async move |this, cx| {
                 let result = worker.await;
                 let _ = this.update_in(cx, |widget, window, cx| {
+                    if !widget
+                        .jobs
+                        .get(&name)
+                        .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
+                    {
+                        return;
+                    }
                     widget.jobs.remove(&name);
-                    if let Err(error) = &result {
+                    if let Err(error) | Ok(crate::measure::Response::ParseError(error)) = &result {
                         eprintln!("[{name}] WebParser: {error:#}");
                     }
                     let response = result.ok();

@@ -19,6 +19,7 @@ static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .into()
 });
 
+#[derive(Clone)]
 pub struct Request {
     url: Url,
     pattern: Option<Regex>,
@@ -28,6 +29,7 @@ pub struct Request {
 pub enum Response {
     Captures(Vec<String>),
     Json(serde_json::Value),
+    ParseError(anyhow::Error),
 }
 
 impl Request {
@@ -58,7 +60,7 @@ impl Request {
                 .read_to_string()?,
             _ => bail!("unsupported URL scheme"),
         };
-        self.parse(&text)
+        Ok(self.parse(&text).unwrap_or_else(Response::ParseError))
     }
 
     fn parse(&self, text: &str) -> Result<Response> {
@@ -172,6 +174,28 @@ impl Web {
         self.remaining -= 1;
     }
 
+    pub fn inherit(&mut self, previous: &mut Self) {
+        self.value = std::mem::take(&mut previous.value);
+        self.remaining = previous.remaining.min(self.interval);
+        if let (Input::Fetch(next), Input::Fetch(old)) = (&mut self.input, &previous.input)
+            && next.url == old.url
+            && next.json == old.json
+            && next.pattern.as_ref().map(Regex::as_str) == old.pattern.as_ref().map(Regex::as_str)
+        {
+            *next = old.clone();
+        }
+    }
+
+    pub fn refetch(&mut self) -> Result<()> {
+        let Input::Fetch(request) = &mut self.input else {
+            bail!("WebParser refetch requires a parent measure")
+        };
+        *request = Arc::new(request.as_ref().clone());
+        self.remaining = 0;
+        self.ready = false;
+        Ok(())
+    }
+
     pub fn take_request(&mut self, allow_web: bool) -> Option<Arc<Request>> {
         let Input::Fetch(request) = &self.input else {
             return None;
@@ -215,18 +239,9 @@ impl Web {
         selected
     }
 
-    pub fn accepts(&self, name: &str, job: &Arc<Request>) -> bool {
-        match &self.input {
-            Input::Parent { name: parent, .. } => name == parent,
-            Input::Fetch(_) => self.owns(job),
-        }
-    }
-    pub fn apply(&mut self, parent: &str, data: Option<&[String]>) -> bool {
+    pub fn apply(&mut self, data: Option<&[String]>) -> bool {
         let value = match &self.input {
-            Input::Parent { name, pattern } => {
-                if parent != name {
-                    return false;
-                }
+            Input::Parent { pattern, .. } => {
                 let value = data.and_then(|d| d.get(self.index));
                 if let (Some(pattern), Some(value)) = (pattern, value) {
                     captures(Some(pattern), value)
@@ -238,8 +253,9 @@ impl Web {
             }
             Input::Fetch(_) => data.and_then(|d| d.get(self.index)).cloned(),
         };
+        let success = value.is_some();
         self.value = value.unwrap_or_else(|| self.error.clone());
-        true
+        success
     }
 }
 
@@ -272,8 +288,8 @@ mod tests {
             ("regexp".into(), r"temp:(\d+)".into()),
             ("stringindex2".into(), "1".into()),
         ]))?;
-        assert!(!child.apply("other", Some(&parent)));
-        assert!(child.apply("weather", Some(&parent)));
+        assert_eq!(child.parent(), Some("weather"));
+        assert!(child.apply(Some(&parent)));
         assert_eq!(child.value, "42");
         Ok(())
     }

@@ -1,6 +1,7 @@
 mod conditions;
 mod scripts;
 mod strings;
+mod web;
 use super::*;
 use crate::{measure::Clock, section::Target};
 use chrono::{Local, Locale, TimeZone};

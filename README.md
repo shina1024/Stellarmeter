@@ -146,7 +146,9 @@ cargo run -- --check examples/Agenda.ini
 - `IfCondition`、`IfTrueAction`、`IfFalseAction` と、文字列を対象にする `IfMatch`、`IfMatchAction`、`IfNotMatchAction` を処理します。2 以降の番号付き条件も使用できます。
 - 既定では真偽が切り替わるときに実行します。`IfConditionMode=1`、`IfMatchMode=1` は毎回実行します。`IfEqualValue`、`IfAboveValue`、`IfBelowValue` と対応する Action も使用できます。
 - Measure の `OnChangeAction` は初回以降の値の変化で実行します。`OnUpdateAction` は Measure、Meter、スキンに指定できます。`OnRefreshAction` は読み込み直後の更新の最後に実行します。
-- WebParser の成功時には `FinishAction` を処理します。1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
+- WebParser は取得後に `FinishAction` を実行します。接続に失敗すると前回の値を維持し、`OnConnectErrorAction` を実行します。解析失敗時には `ErrorString` と `OnRegExpErrorAction` を使い、後者が未指定の場合は `FinishAction` を実行します。
+- `[!WebParser:Refetch Feed][!UpdateMeasure Feed]` は次の定期取得を待たずに再取得します。`!WebParser:ClearResults Feed` は Feed と直属の子の結果をクリアします。従来の `!CommandMeasure` の `Update`、`Reset` も使えます。
+- 1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
 
 ## 操作
 

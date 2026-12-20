@@ -99,6 +99,9 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
+                if self.measures.web_command(&name, &action)? {
+                    return Ok(());
+                }
                 if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(&name)? {
                     return Ok(());
                 }

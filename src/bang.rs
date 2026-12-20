@@ -178,6 +178,12 @@ impl Bang {
                 Self::Command(name.to_ascii_lowercase(), (*action).into())
             }
             ("loop:reset", [name]) => Self::Command(name.to_ascii_lowercase(), "Reset".into()),
+            ("webparser:refetch", [name]) => {
+                Self::Command(name.to_ascii_lowercase(), "Update".into())
+            }
+            ("webparser:clearresults", [name]) => {
+                Self::Command(name.to_ascii_lowercase(), "Reset".into())
+            }
             ("setvariable", [k, v]) if !group => {
                 Self::Variable(k.to_ascii_lowercase(), (*v).into())
             }
