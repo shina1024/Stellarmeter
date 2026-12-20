@@ -203,7 +203,7 @@ impl Manager {
         };
         let result = Widget::load(entry.path.clone(), self.flags).and_then(|mut widget| {
             crate::fonts::load(&widget.skin, cx);
-            render_preview(&mut widget, window)?;
+            render_preview(&mut widget, window, cx)?;
             Ok(widget)
         });
         match result {
@@ -219,7 +219,7 @@ impl Manager {
                                     let Some(widget) = &mut this.preview else {
                                         return false;
                                     };
-                                    match render_preview(widget, window) {
+                                    match render_preview(widget, window, cx) {
                                         Ok(true) => cx.notify(),
                                         Ok(false) => {}
                                         Err(error) => {
@@ -245,8 +245,45 @@ impl Manager {
     }
 }
 
-fn render_preview(widget: &mut Widget, window: &Window) -> Result<bool> {
+fn render_preview(widget: &mut Widget, window: &Window, cx: &mut Context<Manager>) -> Result<bool> {
     let effects = widget.skin.tick(widget.clock())?;
+    widget.scan_files(window, cx, preview_scanned);
+    layout_preview(widget, effects, window)
+}
+
+fn preview_scanned(
+    manager: &mut Manager,
+    scan: crate::fetch::Scanned,
+    window: &mut Window,
+    cx: &mut Context<Manager>,
+) {
+    let Some(widget) = &mut manager.preview else {
+        return;
+    };
+    let result = widget.finish_scan(scan).and_then(|effects| {
+        let Some(effects) = effects else {
+            return Ok(false);
+        };
+        widget.scan_files(window, cx, preview_scanned);
+        layout_preview(widget, effects, window)
+    });
+    match result {
+        Ok(true) => cx.notify(),
+        Ok(false) => {}
+        Err(error) => {
+            manager.error = Some(format!("{error:#}"));
+            manager.preview = None;
+            manager.timer = None;
+            cx.notify();
+        }
+    }
+}
+
+fn layout_preview(
+    widget: &mut Widget,
+    effects: crate::runtime::Effects,
+    window: &Window,
+) -> Result<bool> {
     if (effects.redraw || widget.skin.first_layout()) && widget.skin.layout(window)? {
         widget.background = background::load(&widget.skin)?;
     }

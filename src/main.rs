@@ -79,6 +79,7 @@ impl Widget {
         let mut skin = Skin::load_in(&self.path, self.skin.ini.library())?;
         skin.ini.window_position(desktop::bounds(window)?);
         skin.measures.counter = self.skin.measures.counter;
+        skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);
         let effects = skin.tick(self.clock())?;
         fonts::load(&skin, cx);

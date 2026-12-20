@@ -1,4 +1,4 @@
-use super::{Measures, Source, WebUpdate};
+use super::{MeasureUpdate, Measures, Source};
 use crate::{
     measure::{Request, Response},
     section::Section,
@@ -68,13 +68,13 @@ impl Measures {
         name: &str,
         job: &Arc<Request>,
         response: Option<&Response>,
-    ) -> Result<Vec<WebUpdate>> {
+    ) -> Result<Vec<MeasureUpdate>> {
         let Some(root) = self.request_owner(name, job) else {
             return Ok(Vec::new());
         };
         let Some(response) = response else {
             return Ok(action(&self.entries[root].0, "onconnecterroraction")
-                .map(|command| WebUpdate {
+                .map(|command| MeasureUpdate {
                     name: name.into(),
                     actions: vec![command.clone()],
                 })
@@ -109,7 +109,7 @@ impl Measures {
             {
                 actions.push(finish.clone());
             }
-            updated.push(WebUpdate {
+            updated.push(MeasureUpdate {
                 name: section.name.clone(),
                 actions,
             });

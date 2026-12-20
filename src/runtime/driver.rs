@@ -217,7 +217,7 @@ impl Skin {
 
     pub fn after_fetch(
         &mut self,
-        updates: Vec<crate::measure::WebUpdate>,
+        updates: Vec<crate::measure::MeasureUpdate>,
         clock: Clock,
     ) -> Result<Effects> {
         let mut work = Work::default();

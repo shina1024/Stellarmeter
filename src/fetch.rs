@@ -1,9 +1,57 @@
-use crate::Widget;
+use crate::{
+    Widget,
+    measure::files::{Scan, Snapshot},
+    runtime::Effects,
+};
 use gpui::{AppContext, Context, Window};
 use std::sync::Arc;
 
+pub struct Scanned {
+    name: String,
+    job: Arc<Scan>,
+    result: anyhow::Result<Snapshot>,
+}
+
 impl Widget {
+    pub fn scan_files<T: 'static>(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<T>,
+        ready: fn(&mut T, Scanned, &mut Window, &mut Context<T>),
+    ) {
+        for (name, job) in self.skin.measures.scans() {
+            let request = job.clone();
+            let worker = cx.background_spawn(async move { request.run() });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = worker.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    ready(this, Scanned { name, job, result }, window, cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub fn finish_scan(&mut self, scan: Scanned) -> anyhow::Result<Option<Effects>> {
+        let result = scan.result.unwrap_or_else(|error| {
+            eprintln!("[{}] File scan: {error:#}", scan.name);
+            Snapshot::Missing
+        });
+        let updates = self.skin.measures.scanned(&scan.name, &scan.job, result)?;
+        if updates.is_empty() {
+            return Ok(None);
+        }
+        self.skin.after_fetch(updates, self.clock()).map(Some)
+    }
+
     pub fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.scan_files(window, cx, |this, scan, window, cx| {
+            match this.finish_scan(scan) {
+                Ok(Some(effects)) => this.apply_effects(effects, window, cx),
+                Ok(None) => {}
+                Err(error) => eprintln!("File measure: {error:#}"),
+            }
+        });
         self.jobs
             .retain(|name, (job, _)| self.skin.measures.request_owner(name, job).is_some());
         for (name, job) in self.skin.measures.requests(self.flags.allow_web) {

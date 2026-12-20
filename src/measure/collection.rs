@@ -1,3 +1,4 @@
+mod files;
 mod scripts;
 mod web;
 use super::Source;
@@ -16,13 +17,14 @@ pub struct Clock {
     pub locale: Locale,
 }
 
-pub struct WebUpdate {
+pub struct MeasureUpdate {
     pub name: String,
     pub actions: Vec<String>,
 }
 pub struct Measures {
     entries: Vec<(Section, Measure)>,
     scripts: bool,
+    pub background_files: bool,
     pub values: Readings,
     pub counter: u64,
 }
@@ -47,6 +49,7 @@ impl Measures {
         Ok(Self {
             entries,
             scripts: false,
+            background_files: false,
             values,
             counter: 0,
         })
@@ -150,6 +153,22 @@ impl Measures {
                     }));
                 }
                 continue;
+            }
+            if let Source::File(file) = &mut measure.source {
+                file.update(ini, self.background_files)
+                    .with_context(|| format!("[{}]", section.name))?;
+                if file.pending()
+                    || file.parent().is_some_and(|name| {
+                        self.values.get(name).is_some_and(|r| r.files.is_none())
+                    })
+                {
+                    if file.textual()
+                        && let Some(value) = self.values.get_mut(&section.name)
+                    {
+                        value.text.get_or_insert_default();
+                    }
+                    continue;
+                }
             }
             let next = measure
                 .read(&mut frame, &self.values)

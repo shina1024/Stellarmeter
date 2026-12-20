@@ -91,7 +91,8 @@ impl Widget {
 
     fn load_in(path: PathBuf, flags: Flags, library: Option<&Path>) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
+        let mut skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
+        skin.measures.background_files = true;
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
         Ok(Self {
             skin,

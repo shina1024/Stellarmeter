@@ -1,4 +1,4 @@
-use crate::skin::Skin;
+use crate::{config::local_path, skin::Skin};
 use anyhow::{Result, ensure};
 use gpui::{App, Global};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     io::Read,
     os::windows::fs::MetadataExt,
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
@@ -30,16 +30,11 @@ pub fn load(skin: &Skin, cx: &mut App) {
     }
 }
 
-fn local(path: &Path) -> bool {
-    matches!(path.components().next(), Some(Component::Prefix(p))
-        if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-}
-
 fn files(skin: &Skin) -> BTreeSet<PathBuf> {
     let mut files = BTreeSet::new();
     if let Some(resources) = skin.ini.variable("@") {
         let folder = Path::new(resources).join("Fonts");
-        if local(&folder)
+        if local_path(&folder)
             && folder.symlink_metadata().is_ok_and(|m| {
                 m.is_dir() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
             })
@@ -60,14 +55,14 @@ fn files(skin: &Skin) -> BTreeSet<PathBuf> {
             let path = program
                 .as_ref()
                 .map(|dir| dir.join(name))
-                .filter(|path| local(path) && path.is_file())
+                .filter(|path| local_path(path) && path.is_file())
                 .unwrap_or_else(|| Path::new(dir).join(name));
             files.insert(path);
             key = format!("localfont{next}");
         }
     }
     files.retain(|path| {
-        local(path)
+        local_path(path)
             && path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("ttf") || s.eq_ignore_ascii_case("otf"))
@@ -83,7 +78,7 @@ impl Loaded {
             "expected a regular font file"
         );
         let path = path.canonicalize()?;
-        ensure!(local(&path), "expected a local font file");
+        ensure!(local_path(&path), "expected a local font file");
         if self.0.contains(&path) {
             return Ok(());
         }

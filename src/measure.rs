@@ -1,5 +1,6 @@
 mod average;
 mod events;
+pub(crate) mod files;
 mod looping;
 mod network;
 mod power;
@@ -34,6 +35,7 @@ enum Source {
     Loop(looping::Loop),
     Process(String),
     Cpu(Cpu),
+    File(Box<files::FileMeasure>),
     Input(String),
     Text(string::Text),
     Uptime(uptime::Uptime),
@@ -59,12 +61,13 @@ pub struct Reading {
     pub text: Option<String>,
     pub timestamp: Option<i64>,
     pub substitutions: Substitutions,
+    pub(crate) files: Option<std::sync::Arc<files::Snapshot>>,
 }
 
 pub type Readings = HashMap<String, Reading>;
 
 mod collection;
-pub use collection::{Clock, Interrupted, Measures, Pass, WebUpdate};
+pub use collection::{Clock, Interrupted, MeasureUpdate, Measures, Pass};
 
 struct Frame<'a> {
     displays: &'a crate::displays::Displays,
@@ -101,6 +104,8 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     let name = file.strip_suffix(".dll").unwrap_or(&file);
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
+        "quoteplugin" | "quote" => Ok("quote".to_owned()),
+        "folderinfo" => Ok(name.to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
             Ok(name.to_owned())
         }
@@ -117,6 +122,9 @@ impl Measure {
                 Source::Cpu(Cpu::new(n as usize))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
+            kind @ ("quote" | "folderinfo") => {
+                Source::File(Box::new(files::FileMeasure::parse(kind, opts)?))
+            }
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
@@ -199,6 +207,7 @@ impl Measure {
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
             Source::SysInfo(info) => (info.read(frame.displays, &mut text)?, 1.),
+            Source::File(_) => return self.file_reading(values),
             Source::Registry(registry) => {
                 let (number, value) = registry.read();
                 text = value;
@@ -260,6 +269,17 @@ impl Measure {
         self.reading(value, 1., Some(web.value.clone()))
     }
 
+    fn file_reading(&mut self, values: &Readings) -> Result<Reading> {
+        let Source::File(file) = &self.source else {
+            bail!("not a file measure")
+        };
+        let (number, text) = file.value(values);
+        let files = file.snapshot();
+        let mut reading = self.reading(number, 1., text)?;
+        reading.files = files;
+        Ok(reading)
+    }
+
     fn reading(&mut self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
         let raw = self.average.push(raw);
         let max = self.max.unwrap_or(total);
@@ -274,6 +294,7 @@ impl Measure {
             0.
         };
         Ok(Reading {
+            files: None,
             timestamp: None,
             min: self.min,
             max,

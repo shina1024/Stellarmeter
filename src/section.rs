@@ -122,8 +122,17 @@ impl Schedule {
 fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)> {
     let mut geometry = false;
     let mut options = ini.resolve(name)?;
+    let parent_key = if options.contains_key("folder") || options.contains_key("path") {
+        match crate::measure::measure_type(&options).as_deref() {
+            Ok("folderinfo") => "folder",
+            Ok("fileview") => "path",
+            _ => "url",
+        }
+    } else {
+        "url"
+    };
     for (key, value) in &mut options {
-        if key == "url" && value.starts_with('[') && !value.starts_with("[&") {
+        if key == parent_key && value.starts_with('[') && !value.starts_with("[&") {
             continue;
         }
         if !key.starts_with("command")
