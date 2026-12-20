@@ -7,6 +7,7 @@ mod desktop;
 mod displays;
 mod editor;
 mod fetch;
+mod fonts;
 mod formula;
 mod host;
 mod ini;
@@ -80,6 +81,7 @@ impl Widget {
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.allow_scripts(self.flags.allow_script);
         let effects = skin.tick(self.clock())?;
+        fonts::load(&skin, cx);
         skin.layout(window)?;
         let image = background::load(&skin)?;
         window.resize(size(px(skin.width), px(skin.height)));

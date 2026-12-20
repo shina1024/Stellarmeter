@@ -120,6 +120,7 @@ impl Widget {
             return;
         }
         self.skin.measures.allow_scripts(self.flags.allow_script);
+        crate::fonts::load(&self.skin, cx);
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

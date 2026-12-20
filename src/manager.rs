@@ -202,6 +202,7 @@ impl Manager {
             return;
         };
         let result = Widget::load(entry.path.clone(), self.flags).and_then(|mut widget| {
+            crate::fonts::load(&widget.skin, cx);
             render_preview(&mut widget, window)?;
             Ok(widget)
         });
