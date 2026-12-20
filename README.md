@@ -126,7 +126,7 @@ cargo run -- --check examples/Agenda.ini
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
 - Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
-- Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1。複数の図形、Extend、塗り・線色、2 色の LinearGradient、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Combine、RadialGradient、パスの区間ごとの線設定には未対応です。
+- Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1、Combine（Union、Intersect、XOR、Exclude）。複数の図形、Extend、塗り・線色、2 色の LinearGradient、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。RadialGradient、パスの区間ごとの線設定には未対応です。
 - Image の単色・グラデーション塗り、ImageName と ImagePath、MeasureName から得たファイル名、複数の Measure を組み合わせる `ImageName=%1-%2.png`
 - PNG、JPEG、BMP、GIF（先頭フレーム）、TIFF、WebP、ICO。拡張子を省くと PNG を使います。表示と `--check` は同じ画像処理を使用します。
 - ImageCrop の5種類の基準点、ImageFlip、ImageRotate、UseExifOrientation、Greyscale、ImageTint、ImageAlpha、ColorMatrix1～5

@@ -79,3 +79,78 @@ fn dash_lengths_scale_with_width_and_invalid_cycles_are_rejected() -> Result<()>
     assert!(draw("Shape=Line 0,4,40,4 | StrokeDashes 1,-2").is_err());
     Ok(())
 }
+
+fn area(drawing: &Drawing) -> f32 {
+    let geometry = &drawing.meshes[0].geometry;
+    geometry
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|i| geometry.vertices[i as usize]);
+            (b - a).cross(c - a).abs() / 2.
+        })
+        .sum()
+}
+
+#[test]
+fn combine_uses_parent_paint_and_consumes_operands() -> Result<()> {
+    for (op, expected) in [
+        ("Union", 150.),
+        ("Intersect", 50.),
+        ("XOR", 100.),
+        ("Exclude", 50.),
+    ] {
+        let drawing = draw(&format!(
+            "Shape=Rectangle 0,0,10,10 | Fill Color 87CEEB | StrokeWidth 0\nShape2=Rectangle 5,0,10,10\nShape3=Combine Shape | {op} Shape2 | Fill Color 000000"
+        ))?;
+        assert_eq!(drawing.meshes.len(), 1);
+        assert_eq!(drawing.meshes[0].color.start, 0x87ceebff);
+        assert!((area(&drawing) - expected).abs() < 0.001, "{op}");
+    }
+    Ok(())
+}
+
+#[test]
+fn combine_supports_forward_references_transform_order_and_holes() -> Result<()> {
+    let combined = draw(
+        "Shape=Combine Shape3 | Exclude Shape4 | Union Shape5 | Offset 0,7\nShape2=Rectangle 0,0,1,1 | Fill Color FF0000 | StrokeWidth 0\nShape3=Rectangle 0,0,20,20 | Offset 10,0 | StrokeWidth 0\nShape4=Rectangle 5,5,10,10 | Offset 10,0\nShape5=Rectangle 18,8,4,4",
+    )?;
+    assert_eq!(combined.meshes.len(), 2);
+    assert_eq!(combined.meshes[1].color.start, 0xff0000ff);
+    assert_eq!((combined.width, combined.height), (30., 27.));
+    assert!((area(&combined) - 316.).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn combined_paths_can_be_empty_or_reused() -> Result<()> {
+    let base = "Shape=Rectangle 0,0,4,4 | StrokeWidth 0\nShape2=Rectangle 10,0,4,4\nShape3=Combine Shape | Intersect Shape2 | Rotate 45";
+    let empty = draw(base)?;
+    assert!(empty.meshes.is_empty());
+    let combined = draw(&format!("{base}\nShape4=Combine Shape3 | Union Shape2"))?;
+    assert!((area(&combined) - 16.).abs() < 0.001);
+    let closed = draw(
+        "Shape=Path P | StrokeWidth 0\nP=0,0 | LineTo 5,0 | LineTo 5,4\nShape2=Combine Shape",
+    )?;
+    assert!((area(&closed) - 10.).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn combine_rejects_unresolved_operands_and_unknown_operators() {
+    for invalid in [
+        "Shape2",
+        "Shape0",
+        "Shape | Intersect Shape2",
+        "Shape | Subtract Shape",
+    ] {
+        assert!(
+            draw(&format!(
+                "Shape=Rectangle 1,2,3,4\nShape2=Combine {invalid}"
+            ))
+            .is_err()
+        );
+    }
+}

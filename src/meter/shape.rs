@@ -1,3 +1,4 @@
+mod combine;
 mod dashes;
 mod geometry;
 mod transform;
@@ -5,6 +6,7 @@ mod transform;
 use super::fill::{Fill, color_value, components};
 use crate::{formula::number, ini::Options, vector::Drawing};
 use anyhow::{Context, Result, bail, ensure};
+use lyon::path::Path;
 use lyon::tessellation::{FillRule, LineCap, LineJoin, StrokeOptions};
 use std::collections::HashMap;
 
@@ -124,18 +126,43 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeOptions> {
     Ok(stroke)
 }
 
-fn append(drawing: &mut Drawing, opts: &Options, raw: &str) -> Result<()> {
+struct Shape<'a> {
+    path: Path,
+    attrs: Modifiers<'a>,
+    closed: bool,
+    rule: FillRule,
+    consumed: bool,
+}
+
+fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     let mut parts = raw.split('|');
     let (kind, args) = split(parts.next().context("empty Shape")?)?;
     let attrs = modifiers(opts, parts)?;
     let (path, closed) = geometry::build(opts, &kind, args)?;
     let path = transform::apply(path, &attrs)?;
-    let fill = brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     let rule = if kind == "path1" {
         FillRule::NonZero
     } else {
         FillRule::EvenOdd
     };
+    Ok(Shape {
+        path,
+        attrs,
+        closed,
+        rule,
+        consumed: false,
+    })
+}
+
+fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()> {
+    let Shape {
+        path,
+        attrs,
+        closed,
+        rule,
+        ..
+    } = shape;
+    let fill = brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     drawing.fill(&path, fill, rule)?;
     let outline = brush(opts, attrs.get("stroke"), 0x000000ff)?;
     let mut stroke = stroke(&attrs)?;
@@ -155,15 +182,40 @@ fn append(drawing: &mut Drawing, opts: &Options, raw: &str) -> Result<()> {
 }
 
 pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
-    let mut drawing = Drawing::default();
-    let mut key = "shape".to_owned();
-    for index in 1.. {
-        let Some(raw) = opts.get(&key) else {
-            ensure!(index > 1, "missing Shape");
+    let mut shapes = Vec::new();
+    let mut combinations = Vec::new();
+    let key = |index| {
+        if index == 0 {
+            "shape".to_owned()
+        } else {
+            format!("shape{}", index + 1)
+        }
+    };
+    for index in 0.. {
+        let name = key(index);
+        let Some(raw) = opts.get(&name) else {
+            ensure!(index > 0, "missing Shape");
             break;
         };
-        append(&mut drawing, opts, raw).with_context(|| key)?;
-        key = format!("shape{}", index + 1);
+        if raw
+            .split_whitespace()
+            .next()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("combine"))
+        {
+            combinations.push((index, raw.as_str()));
+            shapes.push(None);
+        } else {
+            shapes.push(Some(primitive(opts, raw).with_context(|| name)?));
+        }
+    }
+    for (index, raw) in combinations {
+        shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
+    }
+    let mut drawing = Drawing::default();
+    for (index, shape) in shapes.into_iter().enumerate() {
+        if let Some(shape) = shape.filter(|s| !s.consumed) {
+            append(&mut drawing, opts, shape).with_context(|| key(index))?;
+        }
     }
     if !opts.contains_key("w") {
         *w = drawing.width.max(1.);
