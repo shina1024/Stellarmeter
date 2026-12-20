@@ -82,6 +82,7 @@ impl Widget {
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);
+        skin.measures.allow_writes = self.flags.allow_write;
         let effects = skin.tick(self.clock())?;
         fonts::load(&skin, cx);
         skin.layout(window)?;

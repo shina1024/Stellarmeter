@@ -270,10 +270,10 @@ impl Measure {
     }
 
     fn file_reading(&mut self, values: &Readings) -> Result<Reading> {
-        let Source::File(file) = &self.source else {
+        let Source::File(file) = &mut self.source else {
             bail!("not a file measure")
         };
-        let (number, text) = file.value(values);
+        let (number, text) = file.value(values)?;
         let files = file.snapshot();
         let mut reading = self.reading(number, 1., text)?;
         reading.files = files;

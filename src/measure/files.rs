@@ -1,4 +1,5 @@
 mod folder;
+mod icon;
 mod quote;
 mod view;
 mod walk;
@@ -77,6 +78,7 @@ pub(super) struct FileMeasure {
     pending: Option<Arc<Scan>>,
     sent: bool,
     finished: bool,
+    icon: Option<icon::Export>,
 }
 
 fn reference(path: &str) -> Option<String> {
@@ -118,6 +120,7 @@ impl FileMeasure {
             pending: None,
             sent: false,
             finished: false,
+            icon: None,
         })
     }
 
@@ -214,12 +217,23 @@ impl FileMeasure {
         self.last_scan = Some(Instant::now());
     }
 
-    pub fn value(&self, values: &Readings) -> (f64, Option<String>) {
+    pub fn enable_icon_export(&mut self, ini: &Ini, options: &Options) -> Result<()> {
+        if self.icon.is_none()
+            && let Field::View(field) = &self.field
+            && field.is_icon()
+            && let Some(path) = options.get("iconpath").filter(|s| !s.is_empty())
+        {
+            self.icon = Some(icon::Export::new(ini, Path::new(path))?);
+        }
+        Ok(())
+    }
+
+    pub fn value(&mut self, values: &Readings) -> Result<(f64, Option<String>)> {
         let data = match &self.parent {
             Some(name) => values.get(name).and_then(|r| r.files.as_deref()),
             None => self.result.as_deref(),
         };
-        match (&self.field, data) {
+        let (number, mut text) = match (&self.field, data) {
             (Field::Folder(info), Some(Snapshot::Folder(totals))) => (info.read(totals), None),
             (Field::View(field), Some(Snapshot::View(listing))) => field.value(listing),
             (Field::Quote, Some(Snapshot::Quotes(quotes))) => {
@@ -227,7 +241,14 @@ impl FileMeasure {
             }
             _ if self.textual() => (0., Some(String::new())),
             _ => (0., None),
+        };
+        if let Some(export) = &mut self.icon
+            && let Some(name) = &mut text
+            && let Some(spec) = crate::raster::system_image::spec(name)
+        {
+            *name = export.save(spec)?;
         }
+        Ok((number, text))
     }
 }
 pub(super) enum Navigation {

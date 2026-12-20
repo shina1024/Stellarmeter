@@ -248,3 +248,73 @@ DynamicVariables=1
     assert_eq!(fs::read_dir(dir.path())?.count(), 2);
     Ok(())
 }
+#[test]
+fn icon_export_requires_permission_and_follows_page_changes() -> Result<()> {
+    let (dir, mut skin) = sample(
+        r#"
+[Root]
+Measure=FileView
+Path=data
+ShowDotDot=0
+[Icon]
+Measure=FileView
+Path=[Root]
+Type=Icon
+IconSize=Medium
+IconPath=preview.ico
+[Art]
+Meter=Image
+MeasureName=Icon
+"#,
+    )?;
+    let file = dir.path().join("preview.ico");
+    skin.tick(morning())?;
+    assert!(!file.exists());
+    assert!(
+        skin.measures.values["icon"]
+            .text
+            .as_ref()
+            .unwrap()
+            .starts_with("SystemImage:")
+    );
+    skin.measures.allow_writes = true;
+    skin.tick(morning())?;
+    assert_eq!(
+        Path::new(skin.measures.values["icon"].text.as_ref().unwrap()),
+        file
+    );
+    let folder = fs::read(&file)?;
+    assert_eq!(&folder[..4], &[0, 0, 1, 0]);
+    let image = image::open(&file)?;
+    assert!(image.width() > 0);
+    assert_eq!(image.width(), image.height());
+    run(&mut skin, "Root", "PageDown")?;
+    assert_ne!(fs::read(&file)?, folder);
+    run(&mut skin, "Root", "PageUp")?;
+    assert_eq!(fs::read(&file)?, folder);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 3);
+    Ok(())
+}
+
+#[test]
+fn icon_export_rejects_paths_that_could_replace_the_skin() -> Result<()> {
+    let (dir, mut skin) = sample(
+        r#"
+[View]
+Measure=FileView
+Path=data
+Type=Icon
+IconPath=Sample.ini
+[Text]
+Meter=String
+Text=Hello
+"#,
+    )?;
+    let file = dir.path().join("Sample.ini");
+    let before = fs::read(&file)?;
+    skin.measures.allow_writes = true;
+    let error = skin.tick(morning()).err().unwrap();
+    assert!(format!("{error:#}").contains(".ico"));
+    assert_eq!(fs::read(&file)?, before);
+    Ok(())
+}

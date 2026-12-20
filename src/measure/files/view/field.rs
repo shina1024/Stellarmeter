@@ -56,6 +56,10 @@ impl Selection {
         )
     }
 
+    pub fn is_icon(&self) -> bool {
+        matches!(self.kind, Type::Icon(_))
+    }
+
     pub(super) fn entry(self, listing: &Listing) -> Option<&Entry> {
         let index = if self.absolute {
             self.index

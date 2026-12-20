@@ -121,6 +121,7 @@ impl Widget {
             return;
         }
         self.skin.measures.allow_scripts(self.flags.allow_script);
+        self.skin.measures.allow_writes = self.flags.allow_write;
         crate::fonts::load(&self.skin, cx);
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {

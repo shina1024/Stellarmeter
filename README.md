@@ -72,6 +72,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--allow-web` は WebParser に HTTP・HTTPS での取得を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
+- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新と、FileView の `IconPath` へのアイコン保存を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
@@ -138,7 +139,7 @@ cargo run -- --check examples/Agenda.ini
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
 - SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
 - `FileView` は `Path=[親Measure名]` を使って、ファイル名、種類、サイズ、日時、フルパス、フォルダー別の件数・容量を参照できます。`Recursive`、`SortType`、拡張子・ワイルドカードの絞り込み、`Count`・`Index`・`IgnoreCount`、`FinishAction` に対応します。`Path` が空の親はドライブ一覧を返します。
-- `Type=Icon` は Windows のシステムアイコンを `SystemImage:番号,サイズ` として Image メーターに渡します。Small、Medium、Large、ExtraLarge に対応します。ファイルの種類に対応するアイコンを使用し、個別の実行ファイルのアイコンや `IconPath` への書き出しには対応していません。
+- `Type=Icon` は Windows のシステムアイコンを `SystemImage:番号,サイズ` として Image メーターに渡します。Small、Medium、Large、ExtraLarge に対応します。拡張子とフォルダーの種類に対応するアイコンを使用します。実行ファイルごとの独自アイコンには未対応です。`IconPath` に `.ico` ファイルを指定し、`--allow-write` を付けると保存したファイルのフルパスを返します。許可がない場合やプレビューではファイルを作らず、メモリ内のアイコンを使用します。
 - `!CommandMeasure` の `Update`、`PageUp`・`PageDown`、`IndexUp`・`IndexDown`、`PreviousFolder`、`FollowPath`、`Open` で FileView を操作できます。ファイルを開くには `--allow-launch` が必要です。シェルのコンテキストメニューとプロパティ表示は未対応です。
 - `FolderInfo` の `FileCount`、`FolderCount`、`FolderSize` と各 `Str` 形式を扱います。`Folder=[親Measure名]` で同じ集計を参照できます。`IncludeSubFolders`、`IncludeHiddenFiles`、`IncludeSystemFiles`、ファイル名を選ぶ `RegExpFilter` に対応します。再集計は最短で10秒間隔です。
 - `Quote` は `PathName` に指定されたテキストから `Separator` 区切りの文字列を、フォルダーからはファイルのフルパスを無作為に選びます。`Subfolders`、`FileFilter=*.jpg;*.png`、旧式の `Plugin=QuotePlugin.dll` にも対応します。末尾の改行で空の項目が選ばれることがあります。

@@ -26,6 +26,7 @@ pub struct Measures {
     entries: Vec<(Section, Measure)>,
     scripts: bool,
     pub background_files: bool,
+    pub allow_writes: bool,
     pub values: Readings,
     pub counter: u64,
 }
@@ -51,6 +52,7 @@ impl Measures {
             entries,
             scripts: false,
             background_files: false,
+            allow_writes: false,
             values,
             counter: 0,
         })
@@ -156,6 +158,10 @@ impl Measures {
                 continue;
             }
             if let Source::File(file) = &mut measure.source {
+                if self.allow_writes {
+                    file.enable_icon_export(ini, &section.options)
+                        .with_context(|| format!("[{}] IconPath", section.name))?;
+                }
                 file.update(ini, self.background_files)
                     .with_context(|| format!("[{}]", section.name))?;
                 if file.pending()

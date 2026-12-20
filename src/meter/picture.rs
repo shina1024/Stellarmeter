@@ -114,7 +114,9 @@ impl Picture {
         }
         let path = path(opts, &name);
         let modified = |path: &PathBuf| {
-            if dynamic {
+            if (dynamic || !self.bindings.is_empty())
+                && path.to_str().and_then(raster::system_image::spec).is_none()
+            {
                 path.metadata()
                     .and_then(|metadata| metadata.modified())
                     .ok()
