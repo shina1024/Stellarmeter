@@ -24,6 +24,9 @@ pub enum Fit {
 }
 
 pub fn path(opts: &Options, name: &str) -> PathBuf {
+    if raster::system_image::spec(name).is_some() {
+        return PathBuf::from(name);
+    }
     let mut path = PathBuf::from(opts.get("imagepath").map_or("", String::as_str)).join(name);
     if path.extension().is_none() {
         path.set_extension("png");

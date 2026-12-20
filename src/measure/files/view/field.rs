@@ -1,5 +1,5 @@
 use super::{Entry, Listing, date_type, directory, platform};
-use crate::{formula::number, ini::Options};
+use crate::{formula::number, ini::Options, raster::system_image};
 use anyhow::{Result, bail};
 
 #[derive(Clone, Copy)]
@@ -12,6 +12,7 @@ enum Type {
     Extension,
     Size,
     Date(usize),
+    Icon(u32),
     FilePath,
     PathToFile,
 }
@@ -35,6 +36,7 @@ impl Selection {
             "filetype" => Type::Extension,
             "filesize" => Type::Size,
             "filedate" => Type::Date(date_type(raw("datetype"))),
+            "icon" => Type::Icon(system_image::size(raw("iconsize"))),
             "filepath" => Type::FilePath,
             "pathtofile" => Type::PathToFile,
             other => bail!("unsupported FileView Type={other}"),
@@ -85,6 +87,12 @@ impl Selection {
             ),
             Type::Name => text(entry.name.clone()),
             Type::Extension => text(entry.extension().into()),
+            Type::Icon(size) => {
+                let index = entry
+                    .icon
+                    .get_or_init(|| system_image::index(&entry.full_path(), entry.folder));
+                text(index.map_or_else(String::new, |index| format!("SystemImage:{index},{size}")))
+            }
             Type::Size if !entry.folder => (entry.size as f64, None),
             Type::Date(index) => platform::date(entry.times[index]).map_or_else(
                 || text(String::new()),

@@ -9,7 +9,7 @@ use std::{
     fs::Metadata,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use windows::{
     Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM},
@@ -52,6 +52,7 @@ struct Entry {
     folder: bool,
     size: u64,
     times: [u64; 3],
+    icon: OnceLock<Option<i32>>,
 }
 
 impl Entry {
@@ -62,6 +63,7 @@ impl Entry {
             folder: true,
             size: 0,
             times: [0; 3],
+            icon: OnceLock::new(),
         }
     }
 
@@ -217,6 +219,7 @@ impl Config {
                         name: name.into(),
                         directory: path.parent().unwrap_or(root).to_owned(),
                         folder: meta.is_dir(),
+                        icon: OnceLock::new(),
                         size: if meta.is_dir() { 0 } else { meta.len() },
                         times: [
                             meta.last_write_time(),

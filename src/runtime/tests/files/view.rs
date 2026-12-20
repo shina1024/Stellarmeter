@@ -174,3 +174,77 @@ fn fileview_scan_publishes_finish_action_and_child_values_together() -> Result<(
     assert_eq!(skin.measures.scans().len(), 1);
     Ok(())
 }
+
+#[test]
+fn dynamic_image_can_be_empty_between_fileview_results() -> Result<()> {
+    let (_dir, mut skin) = sample(
+        r#"
+[Root]
+Measure=FileView
+Path=data
+ShowDotDot=0
+[Item]
+Measure=FileView
+Path=[Root]
+Type=Icon
+IgnoreCount=1
+Index=99
+[Picture]
+Meter=Image
+ImageName=[Item]
+DynamicVariables=1
+"#,
+    )?;
+    let has_image = |skin: &Skin| matches!(&layer(skin, "picture").meter.kind, crate::meter::Kind::Image(picture) if picture.image.is_some());
+    skin.tick(morning())?;
+    assert!(!has_image(&skin));
+    skin.execute("[!SetOption Item Index 1][!Update]", "picture", morning())?;
+    assert!(has_image(&skin));
+    skin.execute("[!SetOption Item Index 99][!Update]", "picture", morning())?;
+    assert!(!has_image(&skin));
+    Ok(())
+}
+
+#[test]
+fn fileview_shell_icons_bind_to_meters_without_writing_ico_files() -> Result<()> {
+    let (dir, mut skin) = sample(
+        r#"
+[Root]
+Measure=FileView
+Path=data
+ShowDotDot=0
+Count=2
+[Image]
+Measure=FileView
+Path=[Root]
+Type=Icon
+IconSize=Small
+[File]
+Measure=FileView
+Path=[Root]
+Type=Icon
+Index=2
+IconSize=Large
+[Bound]
+Meter=Image
+MeasureName=Image
+[Dynamic]
+Meter=Image
+ImageName=[File]
+DynamicVariables=1
+"#,
+    )?;
+    skin.tick(morning())?;
+    for (measure, name, size) in [("image", "bound", 1), ("file", "dynamic", 2)] {
+        let icon = skin.measures.values[measure].text.as_ref().unwrap();
+        assert!(
+            icon.starts_with("SystemImage:") && icon.ends_with(&format!(",{size}")),
+            "{icon}"
+        );
+        let (w, h) = layer(&skin, name).meter.content_size();
+        assert_eq!(w, h);
+        assert!(w >= 16.);
+    }
+    assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+    Ok(())
+}

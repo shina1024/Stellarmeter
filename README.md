@@ -20,6 +20,7 @@ cargo build --release --locked
 cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/WorldClock.ini
+cargo run -- examples/Files.ini
 cargo run -- examples/Day.ini examples/Clock.ini examples/Counter.ini
 cargo run -- examples/Dial.ini
 cargo run -- examples/Pulse.ini
@@ -34,6 +35,8 @@ cargo run -- --allow-script examples/Calendar.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
+
+Files.ini はサンプルのフォルダーを起点に、アイコン付きのファイル一覧を表示します。行をクリックしてフォルダーに入り、Up で戻ります。ホイールで1行ずつ、Previous と Next で5行ずつ移動します。Refresh で一覧を再取得します。
 
 WorldClock.ini は現地時刻と日付、UTC、東京の時刻を表示します。右上の 24h と 12h をクリックして切り替えます。秒と午前・午後の表示にだけ小さい文字と別の色を使います。
 
@@ -135,6 +138,7 @@ cargo run -- --check examples/Agenda.ini
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
 - SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
 - `FileView` は `Path=[親Measure名]` を使って、ファイル名、種類、サイズ、日時、フルパス、フォルダー別の件数・容量を参照できます。`Recursive`、`SortType`、拡張子・ワイルドカードの絞り込み、`Count`・`Index`・`IgnoreCount`、`FinishAction` に対応します。`Path` が空の親はドライブ一覧を返します。
+- `Type=Icon` は Windows のシステムアイコンを `SystemImage:番号,サイズ` として Image メーターに渡します。Small、Medium、Large、ExtraLarge に対応します。ファイルの種類に対応するアイコンを使用し、個別の実行ファイルのアイコンや `IconPath` への書き出しには対応していません。
 - `!CommandMeasure` の `Update`、`PageUp`・`PageDown`、`IndexUp`・`IndexDown`、`PreviousFolder`、`FollowPath`、`Open` で FileView を操作できます。ファイルを開くには `--allow-launch` が必要です。シェルのコンテキストメニューとプロパティ表示は未対応です。
 - `FolderInfo` の `FileCount`、`FolderCount`、`FolderSize` と各 `Str` 形式を扱います。`Folder=[親Measure名]` で同じ集計を参照できます。`IncludeSubFolders`、`IncludeHiddenFiles`、`IncludeSystemFiles`、ファイル名を選ぶ `RegExpFilter` に対応します。再集計は最短で10秒間隔です。
 - `Quote` は `PathName` に指定されたテキストから `Separator` 区切りの文字列を、フォルダーからはファイルのフルパスを無作為に選びます。`Subfolders`、`FileFilter=*.jpg;*.png`、旧式の `Plugin=QuotePlugin.dll` にも対応します。末尾の改行で空の項目が選ばれることがあります。

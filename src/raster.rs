@@ -1,5 +1,6 @@
 mod color;
 mod geometry;
+pub(crate) mod system_image;
 pub use geometry::{mask, rotated};
 
 use crate::ini::Options;
@@ -22,6 +23,9 @@ pub fn check_size(w: u32, h: u32) -> Result<()> {
 }
 
 pub fn decode(path: &Path, orient: bool) -> Result<RgbaImage> {
+    if let Some(spec) = path.to_str().and_then(system_image::spec) {
+        return system_image::load(spec);
+    }
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);

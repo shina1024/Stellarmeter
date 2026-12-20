@@ -118,14 +118,17 @@ impl Meter {
                     color: color(opts, "barcolor", 0x00ff00ff)?,
                 }
             }
-            "image"
-                if ["imagename", "measurename"]
+            "image" => {
+                let dynamic_name = opts.contains_key("imagename") && get("dynamicvariables") == "1";
+                let has_image = ["imagename", "measurename"]
                     .iter()
-                    .any(|key| opts.get(*key).is_some_and(|s| !s.is_empty())) =>
-            {
-                Kind::Image(Box::new(Picture::parse(opts, values, &mut w, &mut h)?))
+                    .any(|key| opts.get(*key).is_some_and(|s| !s.is_empty()));
+                if dynamic_name || has_image {
+                    Kind::Image(Box::new(Picture::parse(opts, values, &mut w, &mut h)?))
+                } else {
+                    Kind::Solid
+                }
             }
-            "image" => Kind::Solid,
             other => bail!("unsupported meter {other}"),
         };
         ensure!(
