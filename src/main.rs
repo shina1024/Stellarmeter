@@ -17,6 +17,7 @@ mod manager;
 mod measure;
 mod meter;
 mod metrics;
+mod placement;
 mod raster;
 mod runtime;
 mod section;

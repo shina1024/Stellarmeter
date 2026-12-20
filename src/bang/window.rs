@@ -2,10 +2,11 @@
 mod tests;
 use super::Switch;
 use crate::formula::number;
+use crate::placement::Coordinates;
 use anyhow::{Result, bail, ensure};
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowAction {
     Visibility { show: Switch, fade: bool },
     FadeDuration(Duration),
@@ -14,6 +15,8 @@ pub enum WindowAction {
     ClickThrough(Switch),
     ZPos(i8),
     Move(i32, i32),
+    Position(Coordinates, Option<Coordinates>),
+    Anchor(Coordinates),
     KeepOnScreen(Switch),
 }
 
@@ -40,7 +43,7 @@ pub(super) fn arity(verb: &str) -> Option<usize> {
         "show" | "hide" | "toggle" | "showfade" | "hidefade" | "togglefade" => 0,
         "fadeduration" | "settransparency" | "draggable" | "clickthrough" | "zpos"
         | "keeponscreen" => 1,
-        "move" => 2,
+        "move" | "setwindowposition" | "setanchor" => 2,
         _ => return None,
     })
 }
@@ -83,6 +86,12 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
             WindowAction::ZPos(level as i8)
         }
         ("move", [x, y]) => WindowAction::Move(coordinate(x)?, coordinate(y)?),
+        ("setwindowposition", [x, y]) => WindowAction::Position(Coordinates::position(x, y)?, None),
+        ("setwindowposition", [x, y, ax, ay]) => WindowAction::Position(
+            Coordinates::position(x, y)?,
+            Some(Coordinates::anchor(ax, ay)?),
+        ),
+        ("setanchor", [ax, ay]) => WindowAction::Anchor(Coordinates::anchor(ax, ay)?),
         _ => bail!("invalid arguments for !{verb}"),
     })
 }

@@ -82,6 +82,45 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
 }
 
 #[test]
+fn positions_allow_optional_anchor_and_a_separate_destination() -> Result<()> {
+    let destination = Coordinates::position("50%", "50%")?;
+    let anchor = Coordinates::anchor("40%R", "20B")?;
+    for (command, expected) in [
+        (
+            r#"!SetWindowPosition 50% 50% "Suite\Clock""#,
+            WindowAction::Position(destination, None),
+        ),
+        (
+            r#"!SetWindowPosition 50% 50% 40%R 20B "Suite\Clock""#,
+            WindowAction::Position(destination, Some(anchor)),
+        ),
+        (
+            r#"!Skin:SetWindowPosition "Suite\Clock" 50% 50% 40%R 20B"#,
+            WindowAction::Position(destination, Some(anchor)),
+        ),
+        (
+            r#"!SetAnchor 40%R 20B "Suite\Clock""#,
+            WindowAction::Anchor(anchor),
+        ),
+    ] {
+        let Bang::Host(HostAction::Send(Target::Name(name), action)) = parse(command)? else {
+            bail!("missing position target")
+        };
+        assert_eq!(name, r"Suite\Clock");
+        assert!(matches!(*action, Bang::Window(action) if action == expected));
+    }
+    for command in [
+        "!SetAnchor 10 20@1",
+        "!SetWindowPosition 0B 10",
+        "!SetWindowPosition 20 50@33",
+        "!SetAnchor 10",
+    ] {
+        assert!(parse(command).is_err(), "{command}");
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_operands_do_not_set_window_state() {
     for command in [
         "!ShowGroup",

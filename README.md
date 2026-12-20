@@ -164,6 +164,7 @@ cargo run -- --check examples/Agenda.ini
 
 - `!Show`、`!Hide`、`!Toggle` でスキンの表示を切り替えます。非表示でも更新やタイマーは続きます。`!ShowFade`、`!HideFade`、`!ToggleFade` は徐々に表示を変えます。`!FadeDuration` で所要時間をミリ秒で指定できます（既定は 250）。
 - `!Move X Y` で描画領域の左上を移動します。`!KeepOnScreen`、`!Draggable`、`!ClickThrough` は 1 で有効、0 で無効、-1 で切り替えます。`--click-through` で起動した場合は常にクリックを背後に通します。
+- `[!SetWindowPosition 50% 50% 50% 50%]` は画面の中央にスキンの中心を合わせます。第 3・第 4 引数を省くと直前のアンカーを維持し、`!SetAnchor` でアンカーだけ変更できます。右端・下端を基準にする `R` と `B`、画面指定の `@1` などと仮想デスクトップ全体の `@0`、括弧付きの数式も使えます。
 - `!SetTransparency` は 0（透明）から 255（不透明）まで指定できます。`!ZPos` は -2 と -1 を最背面、0 を通常、1 を最前面、2 を継続的に最前面へ戻す設定として扱います。`--desktop` で起動した場合は最背面を優先します。壁紙層への埋め込みは未対応です。
 
 たとえば `[!FadeDuration 400 "Studio\Clock"][!HideFade "Studio\Clock"]` は時計を 400 ミリ秒かけて隠します。`[!ShowGroup Clocks]` のようにグループ単位でも操作できます。

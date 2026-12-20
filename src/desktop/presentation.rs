@@ -10,6 +10,7 @@ use windows::Win32::{
 
 pub struct Presentation {
     pub draggable: bool,
+    pub placement: crate::placement::Placement,
     pub keep_on_screen: bool,
     pub(super) z: i8,
     original: u32,
@@ -28,6 +29,7 @@ impl Presentation {
     pub fn new(flags: Flags) -> Self {
         Self {
             draggable: true,
+            placement: Default::default(),
             keep_on_screen: true,
             z: if flags.desktop { -2 } else { 0 },
             original: 0,
@@ -195,6 +197,15 @@ fn interpolate(from: u8, to: u8, elapsed: Duration, duration: Duration) -> u8 {
 mod tests;
 
 impl Widget {
+    fn move_skin(&mut self, window: &Window, mut area: crate::displays::Area) -> Result<()> {
+        if self.presentation.keep_on_screen {
+            area = self.skin.ini.displays.constrain(area);
+        }
+        super::move_to(window, area.x, area.y)?;
+        self.skin.ini.window_position(bounds(window)?);
+        Ok(())
+    }
+
     pub fn apply_window(
         &mut self,
         action: WindowAction,
@@ -247,20 +258,36 @@ impl Widget {
             WindowAction::KeepOnScreen(mode) => {
                 state.keep_on_screen = mode.apply(state.keep_on_screen);
                 if state.keep_on_screen {
-                    let area = self.skin.ini.displays.constrain(bounds(window)?);
-                    super::move_to(window, area.x, area.y)?;
+                    self.move_skin(window, bounds(window)?)?;
                 }
             }
+            WindowAction::Position(position, anchor) => {
+                let area = state.placement.position(
+                    bounds(window)?,
+                    window.scale_factor(),
+                    &self.skin.ini.displays,
+                    position,
+                    anchor,
+                )?;
+                self.move_skin(window, area)?;
+            }
+            WindowAction::Anchor(anchor) => {
+                let area =
+                    state
+                        .placement
+                        .set_anchor(bounds(window)?, window.scale_factor(), anchor);
+                self.move_skin(window, area)?;
+            }
             WindowAction::Move(x, y) => {
-                let mut area = bounds(window)?;
                 let factor = window.scale_factor();
-                area.x = (x as f32 * factor).round() as i32;
-                area.y = (y as f32 * factor).round() as i32;
-                if state.keep_on_screen {
-                    area = self.skin.ini.displays.constrain(area);
-                }
-                super::move_to(window, area.x, area.y)?;
-                self.skin.ini.window_position(bounds(window)?);
+                self.move_skin(
+                    window,
+                    crate::displays::Area {
+                        x: (x as f32 * factor).round() as i32,
+                        y: (y as f32 * factor).round() as i32,
+                        ..bounds(window)?
+                    },
+                )?;
             }
         }
         cx.notify();

@@ -153,6 +153,69 @@ mod tests {
     }
 
     #[test]
+    fn position_targets_either_screen_and_the_virtual_desktop() -> anyhow::Result<()> {
+        use crate::placement::{Coordinates, Placement};
+        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let area = Area {
+            x: 0,
+            y: 0,
+            w: 239,
+            h: 268,
+        };
+        let mut placement = Placement::default();
+        for (x, y, ax, ay, want_x, want_y) in [
+            ("50%", "50%", "50%", "50%", 681, 316),
+            ("(100/2)%@1", "25%", "20%R", "10%B", -991, -16),
+            ("18R", "17B", "0R", "0B", 1343, 615),
+            ("50%@0", "50%", "0", "0", 0, 450),
+        ] {
+            let point = Coordinates::position(x, y)?;
+            let anchor = Coordinates::anchor(ax, ay)?;
+            let result = placement.position(area, 1., &screens, point, Some(anchor))?;
+            assert_eq!((result.x, result.y), (want_x, want_y));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn anchor_is_retained_when_omitted_and_tracks_size_and_dpi_changes() -> anyhow::Result<()> {
+        use crate::placement::{Coordinates, Placement};
+        let mut primary = display(0, 1, true);
+        primary.factor = 1.5;
+        let screens = Displays(vec![primary]);
+        let mut placement = Placement::default();
+        let initial = Area {
+            x: 0,
+            y: 0,
+            w: 240,
+            h: 120,
+        };
+        let at = Coordinates::position("200", "200")?;
+        let anchor = Coordinates::anchor("50%", "10")?;
+        let area = placement.position(initial, 1.5, &screens, at, Some(anchor))?;
+        assert_eq!((area.x, area.y), (180, 285));
+        let larger = placement.resize(
+            Area {
+                w: 300,
+                h: 260,
+                ..area
+            },
+            2.,
+        );
+        assert_eq!((larger.x, larger.y), (150, 280));
+        assert_eq!(placement.resize(larger, 2.), larger);
+        assert_eq!(placement.position(larger, 2., &screens, at, None)?, larger);
+        let moved = Area {
+            x: 280,
+            y: 225,
+            ..larger
+        };
+        let reset = placement.set_anchor(moved, 2., Coordinates::default());
+        assert_eq!((reset.x, reset.y), (430, 245));
+        Ok(())
+    }
+
+    #[test]
     fn choosing_the_mostly_covered_screen_keeps_primary_and_virtual_sizes() {
         let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut vars = Options::new();

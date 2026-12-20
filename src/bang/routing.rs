@@ -86,7 +86,12 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         return Ok(deliver(config(target), Bang::local(name, local, current)?));
     }
 
-    if let Some(arity) = local_arity(command)
+    let arity = if command == "setwindowposition" && args.len() >= 4 {
+        Some(4)
+    } else {
+        local_arity(command)
+    };
+    if let Some(arity) = arity
         && args.len() == arity + 1
     {
         let bang = Bang::local(command, &args[..arity], current)?;

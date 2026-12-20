@@ -137,13 +137,16 @@ impl Widget {
                 match desktop::setup(window, &self.path, &mut self.presentation, position) {
                     Ok(file) => {
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, _| {
-                            let position = desktop::bounds(window).and_then(|mut area| {
+                            let position = desktop::bounds(window).and_then(|previous| {
+                                let mut area = this
+                                    .presentation
+                                    .placement
+                                    .resize(previous, window.scale_factor());
                                 if this.presentation.keep_on_screen {
-                                    let adjusted = this.skin.ini.displays.constrain(area);
-                                    if adjusted != area {
-                                        desktop::move_to(window, adjusted.x, adjusted.y)?;
-                                        area = adjusted;
-                                    }
+                                    area = this.skin.ini.displays.constrain(area);
+                                }
+                                if previous != area {
+                                    desktop::move_to(window, area.x, area.y)?;
                                 }
                                 this.skin.ini.window_position(area);
                                 desktop::save(window, &file)
