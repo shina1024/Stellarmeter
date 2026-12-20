@@ -1,0 +1,176 @@
+use super::*;
+
+fn directory(extra: &str) -> Result<(TempDir, Skin)> {
+    let mut config = format!(
+        r#"
+[Main]
+Measure=Plugin
+Plugin=Plugins\FileView.dll
+Path=#CURRENTPATH#data
+Count=2
+FinishAction=[!SetVariable Finished "done"]
+{extra}
+"#
+    );
+    for (name, kind, index, fixed) in [
+        ("name", "FileName", 1, 0),
+        ("second", "FileName", 2, 0),
+        ("wrap", "FileName", 3, 0),
+        ("absolute", "FileName", 3, 1),
+        ("count", "FileCount", 1, 0),
+        ("folders", "FolderCount", 1, 0),
+        ("bytes", "FolderSize", 1, 0),
+        ("size", "FileSize", 1, 0),
+        ("path", "FilePath", 1, 0),
+        ("dir", "PathToFile", 1, 0),
+        ("ext", "FileType", 2, 0),
+        ("date", "FileDate", 1, 0),
+    ] {
+        config.push_str(&format!(
+            "[{name}]\nMeasure=FileView\nPath=[MAIN]\nType={kind}\nIndex={index}\nIgnoreCount={fixed}\n"
+        ));
+    }
+    config.push_str(
+        "[Output]\nMeter=String\nText=[name]|[second]|[wrap]|[absolute]\nDynamicVariables=1",
+    );
+    sample(&config)
+}
+
+fn run(skin: &mut Skin, measure: &str, command: &str) -> Result<Effects> {
+    skin.execute(
+        &format!(r#"[!CommandMeasure {measure} "{command}"]"#),
+        "output",
+        morning(),
+    )
+}
+
+fn counts(skin: &Skin) -> [u64; 3] {
+    ["count", "folders", "bytes"].map(|key| skin.measures.values[key].value as u64)
+}
+
+#[test]
+fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<()> {
+    let (dir, mut skin) = directory("")?;
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("finished"), Some("done"));
+    assert_eq!(counts(&skin), [2, 1, 7]);
+    assert_eq!(layer(&skin, "output").text, "..|nested|..|alpha.txt");
+    assert_eq!(skin.measures.values["size"].text.as_deref(), Some(""));
+    assert_eq!(
+        skin.measures.values["path"].text,
+        skin.measures.values["main"].text
+    );
+    for (cmd, expected) in [
+        ("PageDown", "alpha.txt|list.TXT|alpha.txt|alpha.txt"),
+        ("IndexDown 12", "alpha.txt|list.TXT|alpha.txt|alpha.txt"),
+        ("IndexUp", "nested|alpha.txt|nested|alpha.txt"),
+        ("PageUp", "..|nested|..|alpha.txt"),
+        ("IndexDown 2", "alpha.txt|list.TXT|alpha.txt|alpha.txt"),
+    ] {
+        run(&mut skin, "Main", cmd)?;
+        assert_eq!(layer(&skin, "output").text, expected, "{cmd}");
+    }
+    let values = &skin.measures.values;
+    assert_eq!(values["ext"].text.as_deref(), Some("TXT"));
+    assert_eq!(values["size"].value, 3.);
+    assert_eq!(values["size"].text, None);
+    assert!(values["date"].value > 11_644_473_600.);
+    assert!(!values["date"].text.as_deref().unwrap().is_empty());
+    assert_eq!(values["dir"].text, values["main"].text);
+    let path = dir.path().join("data/alpha.txt");
+    assert_eq!(Path::new(values["path"].text.as_deref().unwrap()), path);
+    for command in ["FollowPath", "Open"] {
+        let effects = run(&mut skin, "name", command)?;
+        assert_eq!(Path::new(&effects.open[0][0]), path);
+    }
+    Ok(())
+}
+
+#[test]
+fn fileview_follows_folders_and_refreshes_on_explicit_update() -> Result<()> {
+    let (dir, mut skin) = directory("")?;
+    skin.tick(morning())?;
+    let effects = run(&mut skin, "Second", "FollowPath")?;
+    assert!(effects.open.is_empty());
+    assert_eq!(layer(&skin, "output").text, "..|empty|..|log.csv");
+    assert_eq!(counts(&skin), [2, 1, 9]);
+    fs::write(dir.path().join("data/nested/new.txt"), "new")?;
+    skin.tick(morning())?;
+    assert_eq!(counts(&skin), [2, 1, 9]);
+    run(&mut skin, "Main", "Update")?;
+    assert_eq!(counts(&skin), [3, 1, 12]);
+    run(&mut skin, "Name", "FollowPath")?;
+    assert_eq!(layer(&skin, "output").text, "..|nested|..|alpha.txt");
+    run(&mut skin, "Second", "FollowPath")?;
+    run(&mut skin, "Main", "PreviousFolder")?;
+    assert_eq!(counts(&skin), [2, 1, 7]);
+    Ok(())
+}
+
+#[test]
+fn fileview_filters_sorting_and_recursion_follow_the_parent_settings() -> Result<()> {
+    for (extra, totals, text) in [
+        (
+            "Recursive=1\nExtensions=TXT",
+            [4, 2, 16],
+            "..|nested|..|alpha.txt",
+        ),
+        (
+            "Recursive=2\nExtensions=txt\nShowFile=0",
+            [3, 0, 11],
+            "alpha.txt|list.TXT|alpha.txt|雪.txt",
+        ),
+        (
+            "Recursive=2\nSortType=Size\nSortAscending=0\nHideExtensions=1\nWildcardSearch=*.csv",
+            [1, 0, 5],
+            "log||log|",
+        ),
+        (
+            "ShowDotDot=0\nShowFolder=0\nSortType=Type\nSortAscending=0",
+            [2, 0, 7],
+            "list.TXT|alpha.txt|list.TXT|",
+        ),
+        (
+            "Extensions=TXT\nExcludeExtensions=txt\nShowDotDot=0",
+            [2, 1, 7],
+            "nested|alpha.txt|nested|list.TXT",
+        ),
+        ("ExcludeExtensions=txt", [0, 1, 0], "..|nested|..|"),
+        (
+            "Recursive=1\nShowFolder=0\nWildcardSearch=*.TXT",
+            [2, 0, 7],
+            "..|alpha.txt|..|list.TXT",
+        ),
+    ] {
+        let (_dir, mut skin) = directory(extra)?;
+        skin.tick(morning())?;
+        assert_eq!(counts(&skin), totals, "{extra}");
+        assert_eq!(layer(&skin, "output").text, text, "{extra}");
+    }
+    Ok(())
+}
+
+#[test]
+fn fileview_scan_publishes_finish_action_and_child_values_together() -> Result<()> {
+    let (_dir, mut skin) = directory("ShowDotDot=0")?;
+    skin.measures.background_files = true;
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("finished"), None);
+    let (name, job) = skin.measures.scans().pop().unwrap();
+    let updates = skin.measures.scanned(&name, &job, job.run()?)?;
+    skin.after_fetch(updates, morning())?;
+    assert_eq!(skin.ini.variable("finished"), Some("done"));
+    assert_eq!(
+        layer(&skin, "output").text,
+        "nested|alpha.txt|nested|list.TXT"
+    );
+    assert!(skin.measures.scans().is_empty());
+    run(&mut skin, "Main", "IndexDown")?;
+    assert_eq!(
+        layer(&skin, "output").text,
+        "alpha.txt|list.TXT|alpha.txt|list.TXT"
+    );
+    run(&mut skin, "Main", "Update")?;
+    assert_eq!(skin.measures.scans().len(), 1);
+    Ok(())
+}

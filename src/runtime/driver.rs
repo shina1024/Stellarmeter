@@ -112,6 +112,33 @@ impl Work {
         Ok(())
     }
 
+    pub(super) fn publish(
+        &mut self,
+        skin: &Skin,
+        updates: &[crate::measure::MeasureUpdate],
+    ) -> Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        for layer in skin.layers.iter().rev() {
+            if layer.section.enabled("dynamicvariables")
+                || layer.section.options.iter().any(|(key, binding)| {
+                    key.starts_with("measurename")
+                        && updates.iter().any(|u| u.name.eq_ignore_ascii_case(binding))
+                })
+            {
+                self.meters(Target::Name(layer.section.name.clone()));
+            }
+        }
+        for update in updates.iter().rev() {
+            for action in update.actions.iter().rev() {
+                self.action(&update.name, action)?;
+            }
+        }
+        self.effects.redraw = true;
+        Ok(())
+    }
+
     fn run(mut self, skin: &mut Skin, clock: Clock) -> Result<Effects> {
         while let Some(step) = self.pending.pop() {
             match step {
@@ -221,22 +248,7 @@ impl Skin {
         clock: Clock,
     ) -> Result<Effects> {
         let mut work = Work::default();
-        for layer in self.layers.iter().rev() {
-            if layer.section.enabled("dynamicvariables")
-                || layer.section.options.iter().any(|(key, binding)| {
-                    key.starts_with("measurename")
-                        && updates.iter().any(|u| u.name.eq_ignore_ascii_case(binding))
-                })
-            {
-                work.meters(Target::Name(layer.section.name.clone()));
-            }
-        }
-        for update in updates.iter().rev() {
-            for action in update.actions.iter().rev() {
-                work.action(&update.name, action)?;
-            }
-        }
-        work.effects.redraw = true;
+        work.publish(self, &updates)?;
         work.run(self, clock)
     }
 }

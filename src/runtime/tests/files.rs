@@ -1,3 +1,4 @@
+mod view;
 use super::*;
 use std::fs;
 use tempfile::TempDir;

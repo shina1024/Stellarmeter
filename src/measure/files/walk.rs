@@ -30,7 +30,7 @@ pub(super) fn matches(name: &str, filter: &HSTRING) -> bool {
 pub(super) fn visit(
     root: &Path,
     options: Options,
-    mut visit: impl FnMut(&Path, &str, &Metadata, usize) -> Result<()>,
+    mut visit: impl FnMut(&Path, &str, &Metadata, usize) -> Result<bool>,
 ) -> Result<()> {
     let mut stack = vec![(root.to_owned(), 0)];
     let mut count = 0;
@@ -52,8 +52,8 @@ pub(super) fn visit(
                 continue;
             }
             let path = entry.path();
-            visit(&path, &entry.file_name().to_string_lossy(), &meta, depth)?;
-            if meta.is_dir() && options.recursive {
+            let descend = visit(&path, &entry.file_name().to_string_lossy(), &meta, depth)?;
+            if descend && meta.is_dir() && options.recursive {
                 stack.push((path, depth + 1));
             }
         }

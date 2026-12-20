@@ -1,5 +1,6 @@
 mod folder;
 mod quote;
+mod view;
 mod walk;
 
 use super::Readings;
@@ -20,11 +21,13 @@ pub(crate) enum Snapshot {
     Missing,
     Folder(folder::Totals),
     Quotes(quote::Quotes),
+    View(view::Listing),
 }
 
 enum Operation {
     Folder(folder::Folder),
     Quote(quote::Quote),
+    View(view::Config),
 }
 
 pub(crate) struct Scan {
@@ -34,6 +37,11 @@ pub(crate) struct Scan {
 
 impl Scan {
     pub fn run(&self) -> Result<Snapshot> {
+        if self.path.as_os_str().is_empty()
+            && let Operation::View(config) = self.operation.as_ref()
+        {
+            return Ok(Snapshot::View(config.scan(&self.path)?));
+        }
         ensure!(
             config::local_path(&self.path),
             "expected a local file or folder"
@@ -48,16 +56,18 @@ impl Scan {
         match self.operation.as_ref() {
             Operation::Folder(folder) => Ok(Snapshot::Folder(folder.scan(&self.path)?)),
             Operation::Quote(quote) => Ok(Snapshot::Quotes(quote.load(&self.path, &meta)?)),
+            Operation::View(config) => Ok(Snapshot::View(config.scan(&self.path)?)),
         }
     }
 }
 
 enum Field {
     Folder(folder::Info),
+    View(view::Selection),
     Quote,
 }
 
-pub(crate) struct FileMeasure {
+pub(super) struct FileMeasure {
     path: String,
     parent: Option<String>,
     field: Field,
@@ -66,6 +76,7 @@ pub(crate) struct FileMeasure {
     last_scan: Option<Instant>,
     pending: Option<Arc<Scan>>,
     sent: bool,
+    finished: bool,
 }
 
 fn reference(path: &str) -> Option<String> {
@@ -79,6 +90,7 @@ impl FileMeasure {
         let (key, field) = match kind {
             "quote" => ("pathname", Field::Quote),
             "folderinfo" => ("folder", Field::Folder(folder::Info::parse(opts)?)),
+            "fileview" => ("path", Field::View(view::Selection::parse(opts)?)),
             _ => anyhow::bail!("invalid file measure {kind}"),
         };
         let path = opts.get(key).cloned().unwrap_or_default();
@@ -93,6 +105,7 @@ impl FileMeasure {
             Some(Arc::new(match field {
                 Field::Quote => Operation::Quote(quote::Quote::parse(opts)),
                 Field::Folder(_) => Operation::Folder(folder::Folder::parse(opts)?),
+                Field::View(_) => Operation::View(view::Config::parse(opts)?),
             }))
         };
         Ok(Self {
@@ -104,6 +117,7 @@ impl FileMeasure {
             last_scan: None,
             pending: None,
             sent: false,
+            finished: false,
         })
     }
 
@@ -116,7 +130,15 @@ impl FileMeasure {
     }
 
     pub fn textual(&self) -> bool {
-        matches!(self.field, Field::Quote)
+        match self.field {
+            Field::Folder(_) => false,
+            Field::Quote => true,
+            Field::View(field) => field.textual(),
+        }
+    }
+
+    pub fn finished(&mut self) -> bool {
+        std::mem::take(&mut self.finished)
     }
 
     pub fn snapshot(&self) -> Option<Arc<Snapshot>> {
@@ -127,12 +149,20 @@ impl FileMeasure {
         let Some(operation) = &self.operation else {
             return Ok(());
         };
-        if self.pending.is_some() || self.path.is_empty() {
+        if self.pending.is_some() {
             return Ok(());
         }
         let root = Path::new(ini.variable("currentpath").unwrap_or("."));
-        let path = std::path::absolute(root.join(&self.path))?;
+        let path = if self.path.is_empty() {
+            if !matches!(self.field, Field::View(_)) {
+                return Ok(());
+            }
+            PathBuf::new()
+        } else {
+            std::path::absolute(root.join(&self.path))?
+        };
         match self.result.as_deref() {
+            Some(Snapshot::View(_)) => return Ok(()),
             Some(Snapshot::Quotes(quotes)) if quotes.unchanged(&path) => return Ok(()),
             _ if matches!(operation.as_ref(), Operation::Folder(_))
                 && self
@@ -179,6 +209,7 @@ impl FileMeasure {
     }
 
     fn install(&mut self, result: Snapshot) {
+        self.finished = matches!(result, Snapshot::View(_));
         self.result = Some(Arc::new(result));
         self.last_scan = Some(Instant::now());
     }
@@ -190,11 +221,57 @@ impl FileMeasure {
         };
         match (&self.field, data) {
             (Field::Folder(info), Some(Snapshot::Folder(totals))) => (info.read(totals), None),
+            (Field::View(field), Some(Snapshot::View(listing))) => field.value(listing),
             (Field::Quote, Some(Snapshot::Quotes(quotes))) => {
                 (0., Some(quotes.choose().to_owned()))
             }
-            (Field::Quote, _) => (0., Some(String::new())),
+            _ if self.textual() => (0., Some(String::new())),
             _ => (0., None),
         }
+    }
+}
+pub(super) enum Navigation {
+    Ignore,
+    Open(PathBuf),
+    Read(Option<PathBuf>),
+    Page(view::Listing),
+}
+
+impl FileMeasure {
+    pub fn navigation(&self, command: &str, values: &Readings) -> Result<Option<Navigation>> {
+        let Field::View(selection) = self.field else {
+            return Ok(None);
+        };
+        if self.pending.is_some() {
+            return Ok(Some(Navigation::Ignore));
+        }
+        let data = match &self.parent {
+            Some(name) => values.get(name).and_then(|r| r.files.as_deref()),
+            None => self.result.as_deref(),
+        };
+        let Some(Snapshot::View(listing)) = data else {
+            return Ok(Some(
+                if self.parent.is_none() && command.eq_ignore_ascii_case("update") {
+                    Navigation::Read(None)
+                } else {
+                    Navigation::Ignore
+                },
+            ));
+        };
+        listing
+            .command(self.parent.is_some().then_some(selection), command)
+            .map(Some)
+    }
+
+    pub fn page(&mut self, listing: view::Listing) {
+        self.result = Some(Arc::new(Snapshot::View(listing)));
+    }
+
+    pub fn rescan(&mut self, path: Option<PathBuf>, ini: &Ini, background: bool) -> Result<()> {
+        if let Some(path) = path {
+            self.path = path.to_string_lossy().into_owned();
+        }
+        self.result = None;
+        self.update(ini, background)
     }
 }

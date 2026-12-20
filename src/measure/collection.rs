@@ -1,4 +1,5 @@
 mod files;
+pub use files::FileCommand;
 mod scripts;
 mod web;
 use super::Source;
@@ -179,10 +180,11 @@ impl Measures {
                 .context("missing measure state")?;
             let changed = current.value != next.value || current.text != next.text;
             *current = next;
-            let actions = measure
+            let mut actions = measure
                 .events
                 .evaluate(section, &self.values, changed)
                 .with_context(|| format!("[{}]", section.name))?;
+            files::finish(measure, section, &mut actions);
             if !actions.is_empty() || !commands.is_empty() {
                 pass.sample = frame.sample;
                 return Ok(Some(Interrupted {

@@ -134,6 +134,8 @@ cargo run -- --check examples/Agenda.ini
 - `#SCREENAREAWIDTH#`、`#WORKAREAHEIGHT#` などの画面・作業領域の変数と `@N` での画面指定、プライマリー・仮想デスクトップ、`#CURRENTCONFIGWIDTH#`・`#CURRENTCONFIGHEIGHT#`、`[$DisplayW]`・`[$SkinW]` など。モニター構成はスキン読み込み時に取得します。
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
 - SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
+- `FileView` は `Path=[親Measure名]` を使って、ファイル名、種類、サイズ、日時、フルパス、フォルダー別の件数・容量を参照できます。`Recursive`、`SortType`、拡張子・ワイルドカードの絞り込み、`Count`・`Index`・`IgnoreCount`、`FinishAction` に対応します。`Path` が空の親はドライブ一覧を返します。
+- `!CommandMeasure` の `Update`、`PageUp`・`PageDown`、`IndexUp`・`IndexDown`、`PreviousFolder`、`FollowPath`、`Open` で FileView を操作できます。ファイルを開くには `--allow-launch` が必要です。シェルのコンテキストメニューとプロパティ表示は未対応です。
 - `FolderInfo` の `FileCount`、`FolderCount`、`FolderSize` と各 `Str` 形式を扱います。`Folder=[親Measure名]` で同じ集計を参照できます。`IncludeSubFolders`、`IncludeHiddenFiles`、`IncludeSystemFiles`、ファイル名を選ぶ `RegExpFilter` に対応します。再集計は最短で10秒間隔です。
 - `Quote` は `PathName` に指定されたテキストから `Separator` 区切りの文字列を、フォルダーからはファイルのフルパスを無作為に選びます。`Subfolders`、`FileFilter=*.jpg;*.png`、旧式の `Plugin=QuotePlugin.dll` にも対応します。末尾の改行で空の項目が選ばれることがあります。
 - ファイルとフォルダーは通常表示・プレビューではバックグラウンドで読み、`--check` では完了まで待ちます。ローカルパスが対象で、再解析ポイントをたどりません。1回の走査は25万項目、Quote のテキストファイルは8 MiB が上限です。
@@ -199,7 +201,7 @@ cargo run -- --check examples/Agenda.ini
 
 `[!ActivateConfig "Studio\Clock" "Full.ini"]` は同じフォルダーの別の INI に切り替えます。ファイル名を省くと次の INI に進みます。起動先は元のスキンの `#SKINSPATH#` 以下に限定し、親ディレクトリへの移動、リンク、@Resources、@Vault は使用できません。起動先にも元の起動オプションが適用されます。一連のスキン間命令は循環を防ぐため 256 件を上限としています。
 
-InputText、SysInfo、WebParser、FolderInfo、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
+InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
 
 任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
 

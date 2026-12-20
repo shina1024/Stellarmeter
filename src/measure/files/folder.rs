@@ -16,7 +16,7 @@ pub(super) enum Info {
     Size,
 }
 
-#[derive(Default, Debug, PartialEq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(crate) struct Totals {
     pub files: u64,
     pub folders: u64,
@@ -70,12 +70,12 @@ impl Folder {
                 if let Some(filter) = &self.filter
                     && !filter.is_match(name)?
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 totals.files += 1;
                 totals.bytes = totals.bytes.saturating_add(meta.len());
             }
-            Ok(())
+            Ok(true)
         })?;
         Ok(totals)
     }

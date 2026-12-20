@@ -99,6 +99,17 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
+                if let Some(result) = self.measures.file_command(&self.ini, &name, &action)? {
+                    match result {
+                        crate::measure::FileCommand::Open(path) => {
+                            work.effects.open.push(vec![path])
+                        }
+                        crate::measure::FileCommand::Changed(updates) => {
+                            work.publish(self, &updates)?
+                        }
+                    }
+                    return Ok(());
+                }
                 if self.measures.web_command(&name, &action)? {
                     return Ok(());
                 }

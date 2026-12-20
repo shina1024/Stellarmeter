@@ -1,9 +1,75 @@
 use super::{MeasureUpdate, Measures, Source};
-use crate::measure::files::{Scan, Snapshot};
+use crate::{
+    ini::Ini,
+    measure::files::{Navigation, Scan, Snapshot},
+};
 use anyhow::Result;
 use std::sync::Arc;
 
+pub(super) fn finish(
+    measure: &mut super::Measure,
+    section: &super::Section,
+    actions: &mut Vec<String>,
+) {
+    if let Source::File(file) = &mut measure.source
+        && file.finished()
+        && let Some(action) = section
+            .options
+            .get("finishaction")
+            .filter(|s| !s.is_empty())
+    {
+        actions.push(action.clone());
+    }
+}
+
+pub enum FileCommand {
+    Open(String),
+    Changed(Vec<MeasureUpdate>),
+}
+
 impl Measures {
+    pub fn file_command(
+        &mut self,
+        ini: &Ini,
+        name: &str,
+        command: &str,
+    ) -> Result<Option<FileCommand>> {
+        let Some((_, measure)) = self.entries.iter().find(|(s, _)| s.name == name) else {
+            return Ok(None);
+        };
+        let Source::File(file) = &measure.source else {
+            return Ok(None);
+        };
+        let Some(action) = file.navigation(command, &self.values)? else {
+            return Ok(None);
+        };
+        let root = file.parent().unwrap_or(name).to_owned();
+        let Some((section, measure)) = self.entries.iter_mut().find(|(s, _)| s.name == root) else {
+            return Ok(None);
+        };
+        let Source::File(owner) = &mut measure.source else {
+            return Ok(None);
+        };
+        let empty = || Some(FileCommand::Changed(Vec::new()));
+        if section.enabled("disabled") || section.enabled("paused") || owner.pending() {
+            return Ok(empty());
+        }
+        match action {
+            Navigation::Ignore => return Ok(empty()),
+            Navigation::Open(path) => {
+                return Ok(Some(FileCommand::Open(path.to_string_lossy().into_owned())));
+            }
+            Navigation::Page(page) => owner.page(page),
+            Navigation::Read(path) => {
+                owner.rescan(path, ini, self.background_files)?;
+                if owner.pending() {
+                    return Ok(empty());
+                }
+            }
+        }
+        Ok(Some(FileCommand::Changed(self.publish_files(&root)?)))
+    }
+
     pub fn scans(&mut self) -> Vec<(String, Arc<Scan>)> {
         self.entries
             .iter_mut()
@@ -31,6 +97,10 @@ impl Measures {
         if !file.complete(job, result) || section.enabled("disabled") || section.enabled("paused") {
             return Ok(Vec::new());
         }
+        self.publish_files(name)
+    }
+
+    fn publish_files(&mut self, name: &str) -> Result<Vec<MeasureUpdate>> {
         let mut changes = Vec::new();
         for child in [false, true] {
             for (section, measure) in &mut self.entries {
@@ -49,7 +119,8 @@ impl Measures {
                 let previous = &self.values[&section.name];
                 let changed = previous.value != next.value || previous.text != next.text;
                 self.values.insert(section.name.clone(), next);
-                let actions = measure.events.evaluate(section, &self.values, changed)?;
+                let mut actions = measure.events.evaluate(section, &self.values, changed)?;
+                finish(measure, section, &mut actions);
                 changes.push(MeasureUpdate {
                     name: section.name.clone(),
                     actions,

@@ -67,7 +67,7 @@ pub struct Reading {
 pub type Readings = HashMap<String, Reading>;
 
 mod collection;
-pub use collection::{Clock, Interrupted, MeasureUpdate, Measures, Pass};
+pub use collection::{Clock, FileCommand, Interrupted, MeasureUpdate, Measures, Pass};
 
 struct Frame<'a> {
     displays: &'a crate::displays::Displays,
@@ -105,7 +105,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
         "quoteplugin" | "quote" => Ok("quote".to_owned()),
-        "folderinfo" => Ok(name.to_owned()),
+        "folderinfo" | "fileview" => Ok(name.to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
             Ok(name.to_owned())
         }
@@ -122,7 +122,7 @@ impl Measure {
                 Source::Cpu(Cpu::new(n as usize))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
-            kind @ ("quote" | "folderinfo") => {
+            kind @ ("quote" | "folderinfo" | "fileview") => {
                 Source::File(Box::new(files::FileMeasure::parse(kind, opts)?))
             }
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),

@@ -66,7 +66,7 @@ impl Quote {
                 {
                     paths.push(path.to_string_lossy().into_owned());
                 }
-                Ok(())
+                Ok(true)
             })?;
             return Ok(Quotes::Paths(paths));
         }
