@@ -191,3 +191,80 @@ fn legacy_text_truncates_auto_dimensions_after_adding_horizontal_margins() -> Re
     assert_eq!(skin.ini.meters["b"], [30, 19, 2, 2]);
     Ok(())
 }
+
+#[test]
+fn containers_keep_relative_placement_and_auto_size_in_their_own_scope() -> Result<()> {
+    let mut skin = skin(
+        "DynamicWindowSize=1\n[Panel]\nMeter=Image\nX=20\nY=8\nW=120\nH=60\n[First]\nMeter=Image\nContainer=PANEL\nX=6R\nY=2R\nW=30\nH=20\n[Outside]\nMeter=Image\nX=4R\nY=5r\nW=20\nH=10\n[Second]\nMeter=Image\nContainer=Panel\nX=5R\nY=7r\nW=800\nH=500\n[Third]\nMeter=Image\nContainer=Panel\nX=0\nY=18\nW=2\nH=4",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!((skin.width, skin.height), (164., 68.));
+    assert_eq!(skin.layers[0].children, [1, 3, 4]);
+    assert_eq!(skin.ini.meters["first"], [26, 10, 30, 20]);
+    assert_eq!(skin.ini.meters["outside"], [144, 13, 20, 10]);
+    assert_eq!(skin.ini.meters["second"], [61, 17, 800, 500]);
+    assert_eq!(skin.ini.meters["third"], [20, 26, 2, 4]);
+    skin.execute("[!HideMeter First][!Redraw]", "panel", clock())?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["second"][0], 31);
+    Ok(())
+}
+
+#[test]
+fn forward_containers_can_be_changed_or_detached_at_runtime() -> Result<()> {
+    let mut skin = skin(
+        "[Child]\nMeter=Image\nContainer=After\nX=3\nY=2\nW=10\nH=8\n[After]\nMeter=Image\nW=40\nH=20\nX=80\nY=35\n[Other]\nMeter=Image\nW=50\nH=30\nX=4\nY=6",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["child"], [83, 37, 10, 8]);
+    skin.execute(
+        "[!SetOption Child Container Other][!UpdateMeter Child][!Redraw]",
+        "after",
+        clock(),
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["child"], [7, 8, 10, 8]);
+    assert!(skin.layers[1].children.is_empty());
+    assert_eq!(skin.layers[2].children, [0]);
+    skin.execute(
+        "[!SetOption Child Container \"\"][!UpdateMeter Child][!Redraw]",
+        "after",
+        clock(),
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["child"], [3, 2, 10, 8]);
+    assert!(skin.layers[2].children.is_empty());
+    Ok(())
+}
+
+#[test]
+fn invalid_container_references_are_reported() {
+    for target in ["Self", "Missing", "Child"] {
+        let raw = format!(
+            "[Self]\nMeter=Image\nW=8\nH=8\nContainer={target}\n[Child]\nMeter=Image\nW=8\nH=8\nContainer=Self"
+        );
+        let error = skin(&raw).err().unwrap();
+        assert!(format!("{error:#}").contains("Container"));
+    }
+}
+
+#[test]
+fn container_hit_bounds_are_clipped_without_moving_the_mouse_origin() -> Result<()> {
+    let mut skin = skin(
+        "[Panel]\nMeter=Image\nX=50\nY=20\nW=70\nH=36\n[Child]\nMeter=Image\nContainer=Panel\nX=-20\nY=10\nW=140\nH=90\n[Offscreen]\nMeter=Image\nContainer=Panel\nX=72\nW=20\nH=5",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.visible_bounds(1), Some([50., 30., 70., 26.]));
+    assert_eq!(skin.layers[1].bounds(), [30, 30, 140, 90]);
+    assert_eq!(skin.visible_bounds(2), None);
+    skin.execute("[!HideMeter Panel][!Redraw]", "child", clock())?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.visible_bounds(1), None);
+    Ok(())
+}
+
+#[test]
+fn oversized_masks_are_rejected_before_rendering() {
+    let large = skin("SkinWidth=100\nSkinHeight=60\n[Mask]\nMeter=Image\nW=8192\nH=8192\n[C]\nMeter=Image\nContainer=Mask\nW=1\nH=1").err().unwrap();
+    assert!(format!("{large:#}").contains("invalid image size"));
+}

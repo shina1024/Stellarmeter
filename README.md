@@ -21,6 +21,7 @@ cargo run
 cargo run -- examples/Clock.ini
 cargo run -- examples/WorldClock.ini
 cargo run -- examples/Files.ini
+cargo run -- examples/Drive.ini
 cargo run -- examples/Day.ini examples/Clock.ini examples/Counter.ini
 cargo run -- examples/Dial.ini
 cargo run -- examples/Pulse.ini
@@ -35,6 +36,8 @@ cargo run -- --allow-script examples/Calendar.ini
 cargo run -- --desktop --click-through "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\System\System.ini"
 cargo run -- "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro\Clock\Clock.ini"
 ```
+
+Drive.ini はシステムドライブの容量を表示します。Used と Free をクリックすると、使用量と空き容量が切り替わります。Bar メーターを Container にして、グラデーションの目盛りを割合に合わせて表示します。
 
 Files.ini はサンプルのフォルダーを起点に、アイコン付きのファイル一覧を表示します。行をクリックしてフォルダーに入り、Up で戻ります。ホイールで1行ずつ、Previous と Next で5行ずつ移動します。Refresh で一覧を再取得します。
 
@@ -126,6 +129,7 @@ cargo run -- --check examples/Agenda.ini
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
 - Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
+- `Container=メーター名` で親の描画領域と透明度を使い、子の表示を切り抜きます。親自身はマスクに使い、子だけを表示します。子の座標は親の左上から測り、`r` と `R` は同じ親の中で直前の子を参照します。最初の子の `R` は `r` と同じ扱いです。親の入れ子はできません。
 - Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1、Combine（Union、Intersect、XOR、Exclude）。複数の図形、Extend、塗り・線色、多色の LinearGradient と RadialGradient（末尾に `1` を付けたガンマ補正にも対応）、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Path と Path1 の途中で SetNoStroke と SetRoundJoin を切り替えられます。
 - Image の単色・グラデーション塗り、ImageName と ImagePath、MeasureName から得たファイル名、複数の Measure を組み合わせる `ImageName=%1-%2.png`
 - PNG、JPEG、BMP、GIF（先頭フレーム）、TIFF、WebP、ICO。拡張子を省くと PNG を使います。表示と `--check` は同じ画像処理を使用します。

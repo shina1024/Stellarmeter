@@ -1,9 +1,11 @@
+mod composite;
 mod label;
 use crate::{
     Widget, input,
     meter::{Fit, Kind},
     skin::Skin,
 };
+pub use composite::{Composites, Fonts};
 use gpui::{Context, prelude::*, *};
 use std::sync::Arc;
 
@@ -47,6 +49,7 @@ impl Widget {
     pub fn images(&self) -> Vec<Arc<RenderImage>> {
         self.background
             .iter()
+            .chain(self.composites.images())
             .chain(
                 self.skin
                     .layers
@@ -113,7 +116,7 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
 }
 
 impl Widget {
-    pub fn surface(&self, window: &Window, mut cx: Option<&mut Context<Self>>) -> Div {
+    pub fn surface(&self, window: &Window, cx: Option<&mut Context<Self>>) -> Div {
         let mut root = div()
             .bg(paint(self.skin.fill))
             .size_full()
@@ -123,10 +126,23 @@ impl Widget {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
         for (index, state) in self.skin.layers.iter().enumerate() {
-            if state.hidden {
+            if state.hidden || state.container.is_some() {
                 continue;
             }
             let meter = &state.meter;
+            if !state.children.is_empty() {
+                if let Some(image) = self.composites.image(index) {
+                    root = root.child(
+                        img(image.clone())
+                            .absolute()
+                            .left(px(meter.x))
+                            .top(px(meter.y))
+                            .w(px(meter.w))
+                            .h(px(meter.h)),
+                    );
+                }
+                continue;
+            }
             let clip = match &meter.kind {
                 Kind::String(label) => label.wrap,
                 Kind::Rotator(_) | Kind::Bitmap(_) => false,
@@ -223,21 +239,32 @@ impl Widget {
                     );
                 }
             }
-            let layer = outer.child(layer);
-            let button = matches!(meter.kind, Kind::Button(_));
-            root = if (button || input::interactive(&state.section.options))
-                && let Some(cx) = cx.as_deref_mut()
-            {
-                root.child(input::bind(
-                    layer.occlude(),
+            root = root.child(outer.child(layer));
+        }
+        if let Some(cx) = cx {
+            for (index, state) in self.skin.layers.iter().enumerate() {
+                let button = matches!(state.meter.kind, Kind::Button(_));
+                if !button && !input::interactive(&state.section.options) {
+                    continue;
+                }
+                let Some([x, y, w, h]) = self.skin.visible_bounds(index) else {
+                    continue;
+                };
+                let hitbox = div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .occlude();
+                root = root.child(input::bind(
+                    hitbox,
                     Some(index),
                     button,
                     input::cursor(&state.section.options, &self.skin.config),
                     cx,
-                ))
-            } else {
-                root.child(layer)
-            };
+                ));
+            }
         }
         root
     }
@@ -246,6 +273,7 @@ impl Widget {
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.animate(window);
+        self.prepare_containers(window, cx);
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);

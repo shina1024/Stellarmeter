@@ -41,6 +41,7 @@ struct Widget {
     locale: Locale,
     background: Option<Arc<RenderImage>>,
     textures: view::Textures,
+    composites: view::Composites,
     timer: Option<Task<()>>,
     timers: timer::Timers,
     flags: cli::Flags,
@@ -91,6 +92,7 @@ impl Widget {
         self.background = image;
         self.editor = None;
         self.skin = skin;
+        self.composites = Default::default();
         self.jobs.clear();
         self.timers.clear();
         self.start_timer(window, cx);
@@ -106,13 +108,22 @@ fn system_locale() -> Locale {
         .unwrap_or(Locale::en_US)
 }
 
+fn run_app(start: impl FnOnce(&mut gpui::App) + 'static) {
+    let platform = gpui_platform::current_platform(false);
+    let fonts = platform.text_system();
+    gpui::Application::with_platform(platform).run(move |cx| {
+        cx.set_global(view::Fonts(fonts));
+        host::install(cx);
+        start(cx);
+    });
+}
+
 fn main() -> Result<()> {
     let cli = cli::Command::parse(std::env::args_os().skip(1))?;
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
         cli::Command::Check(path) => check::run(&path)?,
-        cli::Command::Manage(folder, flags) => gpui_platform::application().run(move |cx| {
-            host::install(cx);
+        cli::Command::Manage(folder, flags) => run_app(move |cx| {
             manager::open(folder, flags, cx);
         }),
         cli::Command::Show(paths, flags) => {
@@ -120,8 +131,7 @@ fn main() -> Result<()> {
                 .into_iter()
                 .map(|path| Widget::load(path, flags))
                 .collect::<Result<Vec<_>>>()?;
-            gpui_platform::application().run(move |cx| {
-                host::install(cx);
+            run_app(move |cx| {
                 host::open_all(widgets, cx);
             });
         }

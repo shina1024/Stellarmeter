@@ -56,6 +56,12 @@ pub fn into_rgba(pixels: Pixmap) -> Result<RgbaImage> {
 }
 
 impl Drawing {
+    pub fn paint_into(&self, pixels: &mut Pixmap, transform: Transform) {
+        for mesh in &self.meshes {
+            mesh.paint(pixels, transform);
+        }
+    }
+
     pub fn rasterize(&self) -> Result<(RgbaImage, f32, f32)> {
         let (x, y) = self
             .meshes
@@ -68,9 +74,7 @@ impl Drawing {
         let h = (self.height - y).max(1.) as u32;
         raster::check_size(w, h)?;
         let mut pixels = Pixmap::new(w, h).context("invalid vector dimensions")?;
-        for mesh in &self.meshes {
-            mesh.paint(&mut pixels, Transform::from_translate(-x, -y));
-        }
+        self.paint_into(&mut pixels, Transform::from_translate(-x, -y));
         Ok((into_rgba(pixels)?, x, y))
     }
 

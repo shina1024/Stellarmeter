@@ -10,6 +10,10 @@ pub struct Layer {
     pub section: Section,
     pub meter: Meter,
     pub hidden: bool,
+    pub container: Option<usize>,
+    pub children: Vec<usize>,
+    pub previous: Option<usize>,
+    pub revision: u64,
     pub text: String,
     pub needs_layout: bool,
     pub pending_layout: bool,
@@ -22,17 +26,16 @@ impl Layer {
         Ok(Self {
             meter,
             hidden: section.enabled("hidden"),
+            container: None,
+            children: Vec::new(),
+            previous: None,
+            revision: 0,
             section,
             text: String::new(),
             needs_layout: true,
             pending_layout: true,
             fraction: 0.,
         })
-    }
-
-    pub fn update(&mut self, ini: &Ini, prev: Option<&Self>, values: &Readings) -> Result<bool> {
-        self.pending_layout = true;
-        self.refresh(ini, prev, values, false)
     }
 
     pub fn bounds(&self) -> [i32; 4] {
@@ -106,6 +109,9 @@ impl Layer {
                 }
             }
             Kind::Solid | Kind::Shape(_) | Kind::Button(_) => {}
+        }
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
         }
         self.needs_layout |= changed;
         Ok(changed)

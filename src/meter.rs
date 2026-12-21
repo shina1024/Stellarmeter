@@ -57,13 +57,13 @@ pub enum Kind {
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
-fn coordinate(value: &str, previous: f32, extent: f32) -> Result<f32> {
+fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<f32> {
     let (offset, origin) = if let Some(n) = value.strip_suffix('r') {
         (n, previous)
     } else if let Some(n) = value.strip_suffix('R') {
         (n, previous + extent)
     } else {
-        (value, 0.)
+        (value, absolute)
     };
     let result = number(if offset.is_empty() { "0" } else { offset })? as f32 + origin;
     ensure!(result.is_finite(), "invalid coordinate {value}");
@@ -148,7 +148,7 @@ impl Meter {
             padding,
             fill: Fill::parse(opts, 0)?,
         };
-        meter.place(opts, prev.map(|m| (m, false)))?;
+        meter.place(opts, prev.map(|m| (m, false)), None)?;
         Ok(meter)
     }
 
@@ -157,13 +157,22 @@ impl Meter {
         (self.w - left - right, self.h - top - bottom)
     }
 
-    pub fn place(&mut self, opts: &Options, prev: Option<(&Self, bool)>) -> Result<()> {
+    pub fn place(
+        &mut self,
+        opts: &Options,
+        prev: Option<(&Self, bool)>,
+        container: Option<&Self>,
+    ) -> Result<()> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
-        let (px, py, pw, ph) = prev.map_or((0., 0., 0., 0.), |(m, hidden)| {
+        let (ox, oy) = container.map_or((0., 0.), |m| m.anchor);
+        let (px, py, pw, ph) = prev.map_or((ox, oy, 0., 0.), |(m, hidden)| {
             let (w, h) = if hidden { (0., 0.) } else { (m.w, m.h) };
             (m.anchor.0, m.anchor.1, w, h)
         });
-        self.anchor = (coordinate(get("x"), px, pw)?, coordinate(get("y"), py, ph)?);
+        self.anchor = (
+            coordinate(get("x"), px, pw, ox)?,
+            coordinate(get("y"), py, ph, oy)?,
+        );
         (self.x, self.y) = self.anchor;
         if let Kind::String(label) = &self.kind {
             self.x -= match label.align {

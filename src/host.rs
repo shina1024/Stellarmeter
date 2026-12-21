@@ -101,6 +101,7 @@ impl Widget {
             presentation: desktop::Presentation::new(flags),
             background,
             textures: Default::default(),
+            composites: Default::default(),
             locale: system_locale(),
             timer: None,
             timers: Default::default(),

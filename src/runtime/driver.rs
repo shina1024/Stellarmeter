@@ -162,19 +162,13 @@ impl Work {
                 Step::Resume(pass) => self.interrupt(skin.measures.resume(&skin.ini, *pass)?)?,
                 Step::Meters { index, target } => {
                     for i in index..skin.layers.len() {
-                        let (before, rest) = skin.layers.split_at_mut(i);
-                        let layer = &mut rest[0];
-                        if !layer.section.due(target.as_ref()) {
+                        if !skin.layers[i].section.due(target.as_ref()) {
                             continue;
                         }
-                        let changed =
-                            layer.update(&skin.ini, before.last(), &skin.measures.values)?;
-                        if changed {
-                            skin.ini
-                                .meters
-                                .insert(layer.section.name.clone(), layer.bounds());
-                        }
+                        skin.layers[i].pending_layout = true;
+                        let changed = skin.refresh_layer(i, false)?;
                         self.effects.redraw |= changed && target.is_none();
+                        let layer = &skin.layers[i];
                         if let Some(action) = layer
                             .section
                             .options

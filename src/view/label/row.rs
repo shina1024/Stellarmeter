@@ -1,3 +1,4 @@
+mod raster;
 use super::{label_font, spacing};
 use crate::meter::{
     Align, Label,
@@ -13,6 +14,7 @@ pub(super) struct Layout<'a> {
     pub label: &'a Label,
     pub tracking: f32,
     pub effect: Option<u32>,
+    pub raster: bool,
 }
 
 struct Piece {
@@ -22,6 +24,7 @@ struct Piece {
     ascent: f32,
     height: f32,
     line: ShapedLine,
+    styles: Vec<TextRun>,
 }
 
 #[derive(Default)]
@@ -63,7 +66,7 @@ impl Layout<'_> {
                 style.spacing[2].unwrap_or_default(),
             ];
             if cursor > begin && (next_size != size || spacing != next_spacing) {
-                row.append(self.window, &text[begin..cursor], size, spacing, &runs);
+                row.append(self, &text[begin..cursor], size, spacing, &runs);
                 runs.clear();
                 begin = cursor;
             }
@@ -76,7 +79,7 @@ impl Layout<'_> {
         if runs.is_empty() {
             runs.push(self.run(&fallback, 0, size));
         }
-        row.append(self.window, &text[begin..], size, spacing, &runs);
+        row.append(self, &text[begin..], size, spacing, &runs);
         row
     }
 
@@ -118,13 +121,13 @@ impl Layout<'_> {
 impl Row {
     fn append(
         &mut self,
-        window: &Window,
+        layout: &Layout,
         text: &str,
         size: f32,
         spacing: [f32; 3],
         runs: &[TextRun],
     ) {
-        let system = window.text_system();
+        let system = layout.window.text_system();
         let size = px(size);
         let mut ascent = 0_f32;
         let mut descent = 0_f32;
@@ -153,6 +156,11 @@ impl Row {
             height: ascent + descent,
             line,
             leading: spacing[0],
+            styles: if layout.raster {
+                runs.to_vec()
+            } else {
+                Vec::new()
+            },
         });
     }
 
@@ -200,6 +208,25 @@ impl Row {
             .collect()
     }
 
+    fn positioned(
+        &self,
+        origin: Point<Pixels>,
+        align: Align,
+        width: f32,
+    ) -> impl Iterator<Item = (&Piece, Point<Pixels>)> {
+        let offset = match align {
+            Align::Left => 0.,
+            Align::Center => (width - self.width) / 2.,
+            Align::Right => width - self.width,
+        };
+        self.pieces.iter().map(move |piece| {
+            (
+                piece,
+                origin + point(px(offset + piece.left), px(self.ascent - piece.ascent)),
+            )
+        })
+    }
+
     pub fn paint(
         &self,
         origin: Point<Pixels>,
@@ -208,13 +235,7 @@ impl Row {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let offset = match align {
-            Align::Left => 0.,
-            Align::Center => (width - self.width) / 2.,
-            Align::Right => width - self.width,
-        };
-        for piece in &self.pieces {
-            let at = origin + point(px(offset + piece.left), px(self.ascent - piece.ascent));
+        for (piece, at) in self.positioned(origin, align, width) {
             if let Err(error) =
                 piece
                     .line

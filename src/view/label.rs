@@ -86,6 +86,7 @@ pub(super) fn measure(
         label,
         tracking: label.inset(accurate) / 12.,
         effect: None,
+        raster: false,
     };
     let lines = layout.lines(text, wrap, usize::MAX);
     let width = lines.iter().map(|line| line.width).fold(0., f32::max);
@@ -99,14 +100,20 @@ pub(super) fn measure(
     (width, height)
 }
 
-pub(super) fn draw(
-    mut layer: Div,
+struct Pass {
+    origin: Point<Pixels>,
+    width: f32,
+    rows: Vec<Row>,
+}
+
+fn passes(
     window: &Window,
     label: &Label,
     text: &str,
     (w, h): (f32, f32),
     accurate: bool,
-) -> Div {
+    raster: bool,
+) -> Vec<Pass> {
     let inset = label.inset(accurate);
     let width = (w - 2. * inset).max(0.);
     let rows = if label.wrap {
@@ -114,13 +121,13 @@ pub(super) fn draw(
     } else {
         usize::MAX
     };
-    let align = label.align;
     let paint = |x: f32, y: f32, effect: Option<u32>| {
         let layout = Layout {
             window,
             label,
             tracking: inset / 12.,
             effect,
+            raster,
         };
         let lines = layout.lines(text, label.wrap.then_some(width), rows);
         let remaining = h - lines.iter().map(Row::height).sum::<f32>() - label.size / 8.;
@@ -129,27 +136,80 @@ pub(super) fn draw(
             Vertical::Center => (remaining / 2.).round(),
             Vertical::Bottom => remaining.floor(),
         };
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, cx| {
-                let mut origin = bounds.origin + point(px(x + inset), px(top + y));
-                for line in &lines {
-                    line.paint(origin, align, width, window, cx);
-                    origin.y += px(line.height());
-                }
-            },
-        )
-        .absolute()
-        .size_full()
+        Pass {
+            origin: point(px(x + inset), px(top + y)),
+            width,
+            rows: lines,
+        }
     };
+    let mut passes = Vec::new();
     match label.effect {
         TextEffect::None => (),
-        TextEffect::Shadow(color) => layer = layer.child(paint(1., 1., Some(color))),
+        TextEffect::Shadow(color) => passes.push(paint(1., 1., Some(color))),
         TextEffect::Border(color) => {
             for (x, y) in [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)] {
-                layer = layer.child(paint(x, y, Some(color)));
+                passes.push(paint(x, y, Some(color)));
             }
         }
     }
-    layer.child(paint(0., 0., None))
+    passes.push(paint(0., 0., None));
+    passes
+}
+
+pub(super) fn draw(
+    mut layer: Div,
+    window: &Window,
+    label: &Label,
+    text: &str,
+    size: (f32, f32),
+    accurate: bool,
+) -> Div {
+    let align = label.align;
+    for pass in passes(window, label, text, size, accurate, false) {
+        layer = layer.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let mut origin = bounds.origin + pass.origin;
+                    for line in &pass.rows {
+                        line.paint(origin, align, pass.width, window, cx);
+                        origin.y += px(line.height());
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+    }
+    layer
+}
+
+pub(super) fn rasterize(
+    painter: &super::composite::surface::Painter,
+    target: &mut tiny_skia::Pixmap,
+    label: &Label,
+    text: &str,
+    bounds: [f32; 4],
+) -> anyhow::Result<()> {
+    let [x, y, w, h] = bounds;
+    let clip = if label.wrap {
+        super::composite::surface::clip(target, bounds)
+    } else {
+        None
+    };
+    for pass in passes(painter.window, label, text, (w, h), painter.accurate, true) {
+        let mut origin = point(px(x), px(y)) + pass.origin;
+        for line in pass.rows {
+            line.rasterize(
+                origin,
+                label.align,
+                pass.width,
+                painter.fonts,
+                target,
+                clip.as_ref(),
+            )?;
+            origin.y += px(line.height());
+        }
+    }
+    Ok(())
 }

@@ -275,6 +275,7 @@ impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(widget) = &mut self.preview {
             widget.animate(window);
+            widget.prepare_containers(window, cx);
         }
         self.textures.sync(
             self.preview

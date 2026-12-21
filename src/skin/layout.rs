@@ -55,6 +55,9 @@ impl Skin {
         let [left, top, right, bottom] = self.margins.unwrap_or_default();
         let (mut w, mut h) = (left as f32, top as f32);
         for layer in &self.layers {
+            if layer.container.is_some() {
+                continue;
+            }
             let meter = &layer.meter;
             w = w.max(meter.x + if layer.hidden { 0. } else { meter.w });
             h = h.max(meter.y + if layer.hidden { 0. } else { meter.h });
@@ -82,17 +85,17 @@ impl Skin {
         let previous = (self.width, self.height);
         let accurate = self.accurate_text();
         let mut changed_before = false;
-        for i in 0..self.layers.len() {
-            let (before, current) = self.layers.split_at_mut(i);
-            let layer = &mut current[0];
+        for i in self.placement_order() {
+            let layer = &self.layers[i];
             if changed_before
                 && layer.pending_layout
                 && layer.section.references_geometry
                 && !layer.section.dirty
                 && layer.section.enabled("dynamicvariables")
             {
-                layer.refresh(&self.ini, before.last(), &self.measures.values, true)?;
+                self.refresh_layer(i, true)?;
             }
+            let layer = &mut self.layers[i];
             layer.pending_layout = false;
             let meter = &mut layer.meter;
             if layer.needs_layout
@@ -128,16 +131,8 @@ impl Skin {
                         extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
                 }
             }
-            meter.place(
-                &layer.section.options,
-                before.last().map(|p| (&p.meter, p.hidden)),
-            )?;
             layer.needs_layout = false;
-            let bounds = layer.bounds();
-            if self.ini.meters.get(&layer.section.name) != Some(&bounds) {
-                self.ini.meters.insert(layer.section.name.clone(), bounds);
-                changed_before = true;
-            }
+            changed_before |= self.place_meter(i)?;
         }
         if self.frame.initial || self.frame.dynamic {
             self.fit()?;

@@ -1,3 +1,4 @@
+mod containment;
 mod layout;
 use crate::{
     ini::{Ini, Options},
@@ -107,6 +108,7 @@ impl Skin {
             measures,
             margins,
         };
+        skin.link_meters()?;
         skin.fit()?;
         Ok(skin)
     }

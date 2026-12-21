@@ -1,5 +1,5 @@
 mod rasterize;
-pub use rasterize::Texture;
+pub use rasterize::{Texture, into_rgba};
 
 use crate::meter::Fill;
 use anyhow::{Result, ensure};
