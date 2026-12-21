@@ -292,3 +292,39 @@ fn segment_gaps_have_flat_ends_and_restart_the_dash_pattern() -> Result<()> {
     assert_eq!(dashed[(55, 10)][3], 0);
     Ok(())
 }
+
+fn hits(drawing: &Drawing, x: f32, y: f32) -> bool {
+    drawing
+        .hitboxes
+        .iter()
+        .flatten()
+        .any(|&[left, top, w, h]| (left..left + w).contains(&x) && (top..top + h).contains(&y))
+}
+
+#[test]
+fn hit_testing_follows_combined_geometry_instead_of_meter_bounds() -> Result<()> {
+    let ring = draw(
+        "W=40\nH=40\nLeftMouseUpAction=[!Redraw]\nShape=Ellipse 60,60,55 | StrokeWidth 0\nShape2=Ellipse 60,60,30\nShape3=Combine Shape | Exclude Shape2",
+    )?;
+    assert!(!hits(&ring, 9., 9.));
+    assert!(hits(&ring, 18., 60.));
+    assert!(!hits(&ring, 60., 60.));
+    assert!(hits(&ring, 105., 60.));
+    Ok(())
+}
+
+#[test]
+fn hit_testing_keeps_transparent_geometry_and_signed_origins() -> Result<()> {
+    let rect = draw(
+        "MouseOverAction=[!Redraw]\nShape=Rectangle -24,-7,73,30 | Fill Color 00000000 | StrokeWidth 0",
+    )?;
+    assert!(rect.meshes.is_empty());
+    assert!(hits(&rect, -12., -4.));
+    assert_eq!(rect.hitboxes.as_deref(), Some(&[[-24., -7., 73., 30.]][..]));
+    let stroke = draw("MouseScrollDownAction=[!Redraw]\nShape=Line 0,10,30,10 | StrokeWidth 4")?;
+    assert!(hits(&stroke, 15., 11.));
+    assert!(!hits(&stroke, 15., 13.));
+    let passive = draw("Shape=Ellipse 10,10,12")?;
+    assert!(passive.hitboxes.is_none());
+    Ok(())
+}

@@ -13,7 +13,7 @@ pub struct Texture {
 }
 
 impl Mesh {
-    fn paint(&self, pixels: &mut Pixmap, transform: Transform) {
+    pub(super) fn path(&self) -> Option<tiny_skia::Path> {
         let mut path = PathBuilder::new();
         for triangle in self.geometry.indices.as_chunks::<3>().0 {
             let [a, mut b, mut c] = triangle.map(|i| self.geometry.vertices[i as usize]);
@@ -25,7 +25,11 @@ impl Mesh {
             path.line_to(c.x, c.y);
             path.close();
         }
-        let Some(path) = path.finish() else {
+        path.finish()
+    }
+
+    fn paint(&self, pixels: &mut Pixmap, transform: Transform) {
+        let Some(path) = self.path() else {
             return;
         };
         let mut solid = Paint::default();

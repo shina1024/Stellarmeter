@@ -1,4 +1,5 @@
 mod mouse;
+pub mod shape;
 use crate::{
     Widget,
     ini::Options,
@@ -70,6 +71,74 @@ impl Widget {
             cx.stop_propagation();
             self.run_action(&name, &command, window, cx);
         }
+    }
+
+    fn mouse_down(
+        &mut self,
+        index: Option<usize>,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let button = button_name(e.button);
+        self.dispatch(
+            index,
+            &format!("{button}mousedownaction"),
+            e.position,
+            window,
+            cx,
+        );
+        if e.click_count == 2 {
+            self.dispatch(
+                index,
+                &format!("{button}mousedoubleclickaction"),
+                e.position,
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn mouse_up(
+        &mut self,
+        index: Option<usize>,
+        e: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch(
+            index,
+            &format!("{}mouseupaction", button_name(e.button)),
+            e.position,
+            window,
+            cx,
+        );
+    }
+
+    fn scroll(
+        &mut self,
+        index: Option<usize>,
+        e: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let delta = e.delta.pixel_delta(px(1.));
+        let direction = if delta.y > px(0.) {
+            "up"
+        } else if delta.y < px(0.) {
+            "down"
+        } else if delta.x > px(0.) {
+            "right"
+        } else {
+            "left"
+        };
+        self.dispatch(
+            index,
+            &format!("mousescroll{direction}action"),
+            e.position,
+            window,
+            cx,
+        );
     }
 
     fn dispatch(
@@ -222,42 +291,10 @@ pub fn bind(
             {
                 this.button_event(index, ButtonEvent::Down, e.position, window, cx);
             }
-            let button = button_name(e.button);
-            this.dispatch(
-                index,
-                &format!("{button}mousedownaction"),
-                e.position,
-                window,
-                cx,
-            );
-            if e.click_count == 2 {
-                this.dispatch(
-                    index,
-                    &format!("{button}mousedoubleclickaction"),
-                    e.position,
-                    window,
-                    cx,
-                );
-            }
+            this.mouse_down(index, e, window, cx);
         }))
         .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
-            let delta = e.delta.pixel_delta(px(1.));
-            let direction = if delta.y > px(0.) {
-                "up"
-            } else if delta.y < px(0.) {
-                "down"
-            } else if delta.x > px(0.) {
-                "right"
-            } else {
-                "left"
-            };
-            this.dispatch(
-                index,
-                &format!("mousescroll{direction}action"),
-                e.position,
-                window,
-                cx,
-            );
+            this.scroll(index, e, window, cx);
         }));
     for button in MouseButton::all() {
         element = element.on_mouse_up(
@@ -268,13 +305,7 @@ pub fn bind(
                 {
                     this.button_event(index, ButtonEvent::Up, e.position, window, cx);
                 }
-                this.dispatch(
-                    index,
-                    &format!("{}mouseupaction", button_name(e.button)),
-                    e.position,
-                    window,
-                    cx,
-                );
+                this.mouse_up(index, e, window, cx);
             }),
         );
     }

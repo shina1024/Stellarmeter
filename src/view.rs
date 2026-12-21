@@ -145,7 +145,7 @@ impl Widget {
             }
             let clip = match &meter.kind {
                 Kind::String(label) => label.wrap,
-                Kind::Rotator(_) | Kind::Bitmap(_) => false,
+                Kind::Rotator(_) | Kind::Bitmap(_) | Kind::Shape(_) => false,
                 _ => true,
             };
             let outer = div()
@@ -245,6 +245,28 @@ impl Widget {
             for (index, state) in self.skin.layers.iter().enumerate() {
                 let button = matches!(state.meter.kind, Kind::Button(_));
                 if !button && !input::interactive(&state.section.options) {
+                    continue;
+                }
+                if !state.hidden
+                    && let Kind::Shape(drawing) = &state.meter.kind
+                {
+                    let m = &state.meter;
+                    let clip = if let Some(p) = state.container {
+                        let Some(bounds) = self.skin.visible_bounds(p) else {
+                            continue;
+                        };
+                        Some(bounds)
+                    } else {
+                        None
+                    };
+                    let area = input::shape::Area {
+                        index,
+                        drawing: drawing.clone(),
+                        origin: (m.x + m.padding[0], m.y + m.padding[1]),
+                        clip,
+                        cursor: input::cursor(&state.section.options, &self.skin.config),
+                    };
+                    root = root.child(input::shape::bind(area, cx));
                     continue;
                 }
                 let Some([x, y, w, h]) = self.skin.visible_bounds(index) else {

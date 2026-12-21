@@ -1,4 +1,5 @@
 mod rasterize;
+mod region;
 pub use rasterize::{Texture, into_rgba};
 
 use crate::meter::Fill;
@@ -50,6 +51,7 @@ pub struct Mesh {
 pub struct Drawing {
     pub meshes: Vec<Mesh>,
     pub texture: Option<Texture>,
+    pub hitboxes: Option<Vec<[f32; 4]>>,
     pub width: f32,
     pub height: f32,
 }
@@ -61,7 +63,7 @@ impl Drawing {
             self.height = self.height.max(point.y.ceil());
         }
         let brush = brush.into();
-        if !geometry.indices.is_empty() && brush.visible() {
+        if !geometry.indices.is_empty() && (self.hitboxes.is_some() || brush.visible()) {
             self.meshes.push(Mesh { brush, geometry });
         }
     }
@@ -71,7 +73,7 @@ impl Drawing {
         self.width = self.width.max(bounds.max.x.ceil());
         self.height = self.height.max(bounds.max.y.ceil());
         let brush = brush.into();
-        if !brush.visible() {
+        if self.hitboxes.is_none() && !brush.visible() {
             return Ok(());
         }
         let opts = FillOptions::default().with_fill_rule(rule);

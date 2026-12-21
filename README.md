@@ -131,6 +131,7 @@ cargo run -- --check examples/Agenda.ini
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
 - `Container=メーター名` で親の描画領域と透明度を使い、子の表示を切り抜きます。親自身はマスクに使い、子だけを表示します。子の座標は親の左上から測り、`r` と `R` は同じ親の中で直前の子を参照します。最初の子の `R` は `r` と同じ扱いです。親の入れ子はできません。
 - Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1、Combine（Union、Intersect、XOR、Exclude）。複数の図形、Extend、塗り・線色、多色の LinearGradient と RadialGradient（末尾に `1` を付けたガンマ補正にも対応）、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Path と Path1 の途中で SetNoStroke と SetRoundJoin を切り替えられます。
+- Shape のマウス操作は線と塗りの形状で判定します。透明色の塗りは操作でき、Exclude で開けた穴は背後のメーターに操作が届きます。W と H を超えた部分も描画と判定の対象です。
 - Image の単色・グラデーション塗り、ImageName と ImagePath、MeasureName から得たファイル名、複数の Measure を組み合わせる `ImageName=%1-%2.png`
 - PNG、JPEG、BMP、GIF（先頭フレーム）、TIFF、WebP、ICO。拡張子を省くと PNG を使います。表示と `--check` は同じ画像処理を使用します。
 - ImageCrop の5種類の基準点、ImageFlip、ImageRotate、UseExifOrientation、Greyscale、ImageTint、ImageAlpha、ColorMatrix1～5

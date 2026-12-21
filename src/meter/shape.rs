@@ -200,7 +200,7 @@ pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
     for (index, raw) in combinations {
         shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
     }
-    let mut drawing = Drawing::default();
+    let mut drawing = Drawing::shape(crate::input::interactive(opts));
     for (index, shape) in shapes.into_iter().enumerate() {
         if let Some(shape) = shape.filter(|s| !s.consumed) {
             append(&mut drawing, opts, shape).with_context(|| key(index))?;
@@ -212,6 +212,7 @@ pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
     if !opts.contains_key("h") {
         *h = drawing.height.max(1.);
     }
+    drawing.cache_hitboxes()?;
     drawing.cache_gradients()?;
     Ok(drawing)
 }
