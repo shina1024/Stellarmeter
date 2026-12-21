@@ -1,6 +1,7 @@
 mod combine;
 mod dashes;
 mod geometry;
+mod gradient;
 mod transform;
 
 use super::fill::{Fill, color_value, components};
@@ -55,37 +56,6 @@ fn modifiers<'a>(opts: &'a Options, parts: impl Iterator<Item = &'a str>) -> Res
     Ok(result)
 }
 
-fn brush(opts: &Options, raw: Option<&&str>, default: u32) -> Result<Fill> {
-    let Some(raw) = raw else {
-        return Ok(Fill::solid(default));
-    };
-    let (kind, args) = split(raw)?;
-    match kind.as_str() {
-        "color" => Ok(Fill::solid(color_value(args)?)),
-        "lineargradient" => {
-            let mut parts = named(opts, args)?.split('|').map(str::trim);
-            let angle = value(parts.next().unwrap_or_default())?;
-            let stops = parts
-                .map(|stop| {
-                    let (color, pos) = stop
-                        .split_once(';')
-                        .context("expected gradient color and position")?;
-                    Ok((color_value(color.trim())?, value(pos)?))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let [(start, 0.), (end, 1.)] = stops.as_slice() else {
-                bail!("linear gradient requires stops at 0 and 1")
-            };
-            Ok(Fill {
-                start: *start,
-                end: *end,
-                angle: (angle + 180.).rem_euclid(360.),
-            })
-        }
-        _ => bail!("unsupported shape brush {kind}"),
-    }
-}
-
 fn cap(raw: &str) -> Result<LineCap> {
     Ok(match raw.to_ascii_lowercase().as_str() {
         "flat" => LineCap::Butt,
@@ -128,6 +98,7 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeOptions> {
 
 struct Shape<'a> {
     path: Path,
+    space: gradient::Space,
     attrs: Modifiers<'a>,
     closed: bool,
     rule: FillRule,
@@ -139,7 +110,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     let (kind, args) = split(parts.next().context("empty Shape")?)?;
     let attrs = modifiers(opts, parts)?;
     let (path, closed) = geometry::build(opts, &kind, args)?;
-    let path = transform::apply(path, &attrs)?;
+    let (path, space) = transform::apply(path, &attrs)?;
     let rule = if kind == "path1" {
         FillRule::NonZero
     } else {
@@ -147,6 +118,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     };
     Ok(Shape {
         path,
+        space,
         attrs,
         closed,
         rule,
@@ -157,15 +129,18 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
 fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()> {
     let Shape {
         path,
+        mut space,
         attrs,
         closed,
         rule,
         ..
     } = shape;
-    let fill = brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
-    drawing.fill(&path, fill, rule)?;
-    let outline = brush(opts, attrs.get("stroke"), 0x000000ff)?;
     let mut stroke = stroke(&attrs)?;
+    let half = stroke.line_width / 2.;
+    space.bounds = space.bounds.inflate(half, half);
+    let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
+    drawing.fill(&path, fill, rule)?;
+    let outline = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
     if let Some(list) = attrs.get("strokedashes")
         && stroke.line_width > 0.
     {
@@ -223,6 +198,7 @@ pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
     if !opts.contains_key("h") {
         *h = drawing.height.max(1.);
     }
+    drawing.cache_gradients()?;
     Ok(drawing)
 }
 

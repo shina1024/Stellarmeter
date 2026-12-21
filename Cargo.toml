@@ -46,6 +46,7 @@ url = "2"
 sys-locale = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff", "webp", "ico"] }
 tempfile = "3"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [profile.dev]
 debug = 0

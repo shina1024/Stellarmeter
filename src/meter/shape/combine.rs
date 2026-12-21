@@ -117,9 +117,10 @@ pub(super) fn build<'a>(
             "unknown Combine modifier {key}"
         );
     }
-    let path = transform::apply(path(result), &transform)?;
+    let (path, space) = transform::apply(path(result), &transform)?;
     Ok(Shape {
         path,
+        space,
         attrs,
         closed: true,
         rule: LyonRule::EvenOdd,

@@ -53,6 +53,7 @@ impl Widget {
                     .iter()
                     .filter_map(|layer| match &layer.meter.kind {
                         Kind::Image(pic) => pic.image.as_ref(),
+                        Kind::Shape(shape) => shape.texture.as_ref().map(|t| &t.image),
                         Kind::Rotator(hand) => hand.image.as_ref(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
                         Kind::Button(button) => Some(button.image()),
@@ -88,6 +89,9 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             for mesh in &drawing.meshes {
+                let crate::vector::Brush::Color(color) = mesh.brush else {
+                    continue;
+                };
                 let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
                     fill_rule: FillRule::NonZero,
                 }));
@@ -99,7 +103,7 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
                     path.add_polygon(&points, true);
                 }
                 match path.build() {
-                    Ok(path) => window.paint_path(path, paint(mesh.color)),
+                    Ok(path) => window.paint_path(path, paint(color)),
                     Err(error) => eprintln!("Path: {error:#}"),
                 }
             }
@@ -176,7 +180,16 @@ impl Widget {
                     }
                 }
                 Kind::Shape(drawing) => {
-                    layer = layer.child(vector(drawing.clone()));
+                    if let Some(texture) = &drawing.texture {
+                        layer = layer.child(
+                            img(texture.image.clone())
+                                .absolute()
+                                .left(px(texture.x))
+                                .top(px(texture.y)),
+                        );
+                    } else {
+                        layer = layer.child(vector(drawing.clone()));
+                    }
                 }
                 Kind::Image(pic) => {
                     let fit = match pic.fit {

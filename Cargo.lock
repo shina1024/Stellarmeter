@@ -20,6 +20,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "tiny-skia",
  "unicode-linebreak",
  "unicode-segmentation",
  "ureq",

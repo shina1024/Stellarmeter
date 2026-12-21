@@ -12,9 +12,9 @@ fn paint_order_shared_modifiers_and_override() -> Result<()> {
         "Shape=Rectangle 0,0,80,40,9,4 | Extend Base, NoBorder | Fill Color FF0000\nShape2=Ellipse 90,30,15 | Extend Base\nBase=Fill Color 00FF00 | StrokeWidth 4 | Stroke Color 32,64,96,128\nNoBorder=StrokeWidth 0",
     )?;
     assert_eq!(drawing.meshes.len(), 3);
-    assert_eq!(drawing.meshes[0].color.start, 0xff0000ff);
-    assert_eq!(drawing.meshes[1].color.start, 0x00ff00ff);
-    assert_eq!(drawing.meshes[2].color.start, 0x20406080);
+    assert_eq!(drawing.meshes[0].brush.color().start, 0xff0000ff);
+    assert_eq!(drawing.meshes[1].brush.color().start, 0x00ff00ff);
+    assert_eq!(drawing.meshes[2].brush.color().start, 0x20406080);
     assert!(drawing.width >= 107. && drawing.width <= 108.);
     assert!(drawing.height >= 47. && drawing.height <= 48.);
     Ok(())
@@ -38,11 +38,11 @@ fn paths_and_curves_close_and_fill_only_when_requested() -> Result<()> {
         "Shape=Path Ridge | StrokeWidth 0\nRidge=0,20 | LineTo 15,10 | CurveTo 40,8,20,5 | ArcTo 60,10 | LineTo 60,45 | ClosePath 1\nShape2=Curve 10,10,50,10,15,-2,35,-2 | Stroke Color AABBCC\nShape3=Arc 0,30,60,30,*,*,*,*,*,1 | StrokeWidth 0 | Fill LinearGradient Sun\nSun=90 | AABBCC ; 0 | 223344 ; 1",
     )?;
     assert_eq!(drawing.meshes.len(), 3);
-    let sun = drawing.meshes[2].color;
-    assert_eq!(
-        (sun.start, sun.end, sun.angle),
-        (0xaabbccff, 0x223344ff, 270.)
-    );
+    assert!(matches!(
+        drawing.meshes[2].brush,
+        crate::vector::Brush::Gradient(_)
+    ));
+    assert!(drawing.texture.is_some());
     assert!(
         drawing
             .meshes
@@ -106,7 +106,7 @@ fn combine_uses_parent_paint_and_consumes_operands() -> Result<()> {
             "Shape=Rectangle 0,0,10,10 | Fill Color 87CEEB | StrokeWidth 0\nShape2=Rectangle 5,0,10,10\nShape3=Combine Shape | {op} Shape2 | Fill Color 000000"
         ))?;
         assert_eq!(drawing.meshes.len(), 1);
-        assert_eq!(drawing.meshes[0].color.start, 0x87ceebff);
+        assert_eq!(drawing.meshes[0].brush.color().start, 0x87ceebff);
         assert!((area(&drawing) - expected).abs() < 0.001, "{op}");
     }
     Ok(())
@@ -118,7 +118,7 @@ fn combine_supports_forward_references_transform_order_and_holes() -> Result<()>
         "Shape=Combine Shape3 | Exclude Shape4 | Union Shape5 | Offset 0,7\nShape2=Rectangle 0,0,1,1 | Fill Color FF0000 | StrokeWidth 0\nShape3=Rectangle 0,0,20,20 | Offset 10,0 | StrokeWidth 0\nShape4=Rectangle 5,5,10,10 | Offset 10,0\nShape5=Rectangle 18,8,4,4",
     )?;
     assert_eq!(combined.meshes.len(), 2);
-    assert_eq!(combined.meshes[1].color.start, 0xff0000ff);
+    assert_eq!(combined.meshes[1].brush.color().start, 0xff0000ff);
     assert_eq!((combined.width, combined.height), (30., 27.));
     assert!((area(&combined) - 316.).abs() < 0.001);
     Ok(())
@@ -153,4 +153,76 @@ fn combine_rejects_unresolved_operands_and_unknown_operators() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn gradients_interpolate_all_stops_and_preserve_alpha() -> Result<()> {
+    let drawing = draw(
+        "Shape=Rectangle 0,0,101,21 | StrokeWidth 0 | Fill LinearGradient G\nG=180 | FF0000 ; 0 | 00FF0080 ; 0.5 | 0000FF ; 1",
+    )?;
+    let (image, x, y) = drawing.rasterize()?;
+    assert_eq!((x, y), (0., 0.));
+    assert!(image[(0, 10)][0] > 250);
+    assert!(image[(100, 10)][2] > 250);
+    let [r, g, b, a] = image[(50, 10)].0;
+    assert!(r < 3 && g > 252 && b < 3 && (127..=129).contains(&a));
+
+    let outside = draw("Shape=Rectangle 0,0,101,20 | StrokeWidth 0 | Fill LinearGradient G\nG=180 | FF0000 ; -0.5 | 00FF00 ; 0.5 | 0000FF ; 1.5")?.rasterize()?.0;
+    assert!(outside[(0, 10)][0].abs_diff(126) < 3);
+    assert!(outside[(100, 10)][2].abs_diff(126) < 3);
+    Ok(())
+}
+
+#[test]
+fn radial_gradients_use_shape_center_offset_and_elliptical_radii() -> Result<()> {
+    let image = draw(
+        "Shape=Rectangle 10,10,91,61 | StrokeWidth 0 | Fill RadialGradient G\nG=5,0,*,*,40,20 | FFFFFF ; 0 | 000000 ; 1",
+    )?.rasterize()?.0;
+    assert!(image[(60, 40)][0] >= 254);
+    assert!(image[(80, 40)][0].abs_diff(128) < 3);
+    assert!(image[(60, 50)][0].abs_diff(128) < 3);
+    assert_eq!(image[(60, 61)][0], 0);
+    let shifted = draw(
+        "Shape=Ellipse 40.5,40.5,40 | StrokeWidth 0 | Fill RadialGradient1 G\nG=0,0,-10,5 | FFFFFF ; 0 | 000000 ; 1",
+    )?.rasterize()?.0;
+    assert!(shifted[(30, 45)][0] > 250);
+    assert!(shifted[(40, 40)][0] < 240);
+    Ok(())
+}
+
+#[test]
+fn gradient_strokes_rotate_and_gamma_changes_midpoint() -> Result<()> {
+    let ramp = |kind: &str| -> Result<image::RgbaImage> {
+        Ok(draw(&format!(
+            "Shape=Line 10.5,50.5,90.5,50.5 | Rotate 90 | StrokeWidth 5 | Stroke {kind} G\nG=180 | 000000 ; 0 | FFFFFF ; 1",
+        ))?.rasterize()?.0)
+    };
+    let dark = ramp("LinearGradient")?;
+    let light = ramp("LinearGradient1")?;
+    assert!(dark[(50, 15)][0] < 30 && dark[(50, 85)][0] > 224);
+    assert!(dark[(50, 50)][0].abs_diff(128) < 3);
+    assert!(light[(50, 50)][0].abs_diff(186) < 4);
+    assert_eq!(light[(45, 50)][3], 0);
+    Ok(())
+}
+
+#[test]
+fn invalid_gradients_and_oversized_surfaces_are_rejected() {
+    for (kind, def) in [
+        ("RadialGradient", "0 | 000000 ; 0"),
+        ("RadialGradient", "0,0,0,0,-2,1 | 000000 ; 0"),
+        ("LinearGradient", "45"),
+        ("LinearGradient", "45 | FFFFFF"),
+        ("LinearGradient1", "45 | 112233 ; NaN"),
+    ] {
+        assert!(
+            draw(&format!(
+                "Shape=Rectangle 0,0,20,20 | Fill {kind} G\nG={def}"
+            ))
+            .is_err()
+        );
+    }
+    assert!(
+        draw("Shape=Rectangle 0,0,20000,10 | Fill LinearGradient G\nG=0 | FF0000 ; 0").is_err()
+    );
 }

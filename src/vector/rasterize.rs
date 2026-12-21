@@ -1,0 +1,92 @@
+use super::{Brush, Drawing, Mesh};
+use crate::raster;
+use anyhow::{Context, Result};
+use gpui::RenderImage;
+use image::RgbaImage;
+use std::sync::Arc;
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+
+pub struct Texture {
+    pub image: Arc<RenderImage>,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Mesh {
+    fn paint(&self, pixels: &mut Pixmap, transform: Transform) {
+        let mut path = PathBuilder::new();
+        for triangle in self.geometry.indices.as_chunks::<3>().0 {
+            let [a, mut b, mut c] = triangle.map(|i| self.geometry.vertices[i as usize]);
+            if (b - a).cross(c - a) < 0. {
+                std::mem::swap(&mut b, &mut c);
+            }
+            path.move_to(a.x, a.y);
+            path.line_to(b.x, b.y);
+            path.line_to(c.x, c.y);
+            path.close();
+        }
+        let Some(path) = path.finish() else {
+            return;
+        };
+        let mut solid = Paint::default();
+        let paint = match &self.brush {
+            Brush::Color(fill) => {
+                let [r, g, b, a] = fill.start.to_be_bytes();
+                solid.set_color_rgba8(r, g, b, a);
+                &solid
+            }
+            Brush::Gradient(paint) => paint.as_ref(),
+        };
+        pixels.fill_path(&path, paint, FillRule::Winding, transform, None);
+    }
+}
+
+pub fn into_rgba(pixels: Pixmap) -> Result<RgbaImage> {
+    let (w, h) = (pixels.width(), pixels.height());
+    let mut image = RgbaImage::from_raw(w, h, pixels.take()).context("invalid vector surface")?;
+    for pixel in image.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        if (1..255).contains(&alpha) {
+            for channel in &mut pixel.0[..3] {
+                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    Ok(image)
+}
+
+impl Drawing {
+    pub fn rasterize(&self) -> Result<(RgbaImage, f32, f32)> {
+        let (x, y) = self
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.geometry.vertices)
+            .fold((0.0_f32, 0.0_f32), |(x, y), p| {
+                (x.min(p.x.floor()), y.min(p.y.floor()))
+            });
+        let w = (self.width - x).max(1.) as u32;
+        let h = (self.height - y).max(1.) as u32;
+        raster::check_size(w, h)?;
+        let mut pixels = Pixmap::new(w, h).context("invalid vector dimensions")?;
+        for mesh in &self.meshes {
+            mesh.paint(&mut pixels, Transform::from_translate(-x, -y));
+        }
+        Ok((into_rgba(pixels)?, x, y))
+    }
+
+    pub fn cache_gradients(&mut self) -> Result<()> {
+        if self
+            .meshes
+            .iter()
+            .any(|mesh| matches!(mesh.brush, Brush::Gradient(_)))
+        {
+            let (pixels, x, y) = self.rasterize()?;
+            self.texture = Some(Texture {
+                image: raster::render(pixels),
+                x,
+                y,
+            });
+        }
+        Ok(())
+    }
+}

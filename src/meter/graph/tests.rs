@@ -37,9 +37,9 @@ fn histogram_paints_nested_values_once_and_rolls_older_columns_left() -> Result<
     graph.update(&values, (4., 20.))?;
     let meshes = &graph.drawing.meshes;
     assert_eq!(meshes.len(), 2);
-    assert_eq!(meshes[0].color.start, 0x008000ff);
+    assert_eq!(meshes[0].brush.color().start, 0x008000ff);
     assert_eq!(bounds(&meshes[0]), [3., 8., 4., 15.]);
-    assert_eq!(meshes[1].color.start, 0xffff00ff);
+    assert_eq!(meshes[1].brush.color().start, 0xffff00ff);
     assert_eq!(bounds(&meshes[1]), [3., 15., 4., 20.]);
     values.get_mut("one").unwrap().value = 0.;
     graph.update(&values, (4., 20.))?;
@@ -70,7 +70,7 @@ fn scaled_line_peaks_leave_window_and_styles_preserve_recent_samples() -> Result
         assert!(styled.series.iter().all(|s| s.max == high));
     }
     assert_eq!(styled.series[0].history.len(), 3);
-    assert_eq!(styled.drawing.meshes[0].color.start, 0x123456ff);
+    assert_eq!(styled.drawing.meshes[0].brush.color().start, 0x123456ff);
     Ok(())
 }
 

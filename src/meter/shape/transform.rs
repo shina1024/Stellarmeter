@@ -1,4 +1,4 @@
-use super::{Modifiers, components, numbers};
+use super::{Modifiers, components, gradient::Space, numbers};
 use anyhow::{Result, bail, ensure};
 use lyon::{
     algorithms::aabb::bounding_box,
@@ -6,10 +6,17 @@ use lyon::{
     path::Path,
 };
 
-pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<Path> {
+pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
+    let bounds = bounding_box(path.iter());
     let names = ["rotate", "scale", "skew", "offset"];
     if !names.iter().any(|key| attrs.contains_key(*key)) {
-        return Ok(path);
+        return Ok((
+            path,
+            Space {
+                bounds,
+                transform: Transform::identity(),
+            },
+        ));
     }
     let mut order = Vec::new();
     if let Some(list) = attrs.get("transformorder") {
@@ -27,7 +34,6 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<Path> {
             order.push(name.to_string());
         }
     }
-    let bounds = bounding_box(path.iter());
     let mut matrix = Transform::identity();
     for key in order {
         let Some(raw) = attrs.get(&key) else { continue };
@@ -57,6 +63,10 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<Path> {
             .then_translate(center.to_vector());
     }
     let path = path.transformed(&matrix);
+    let space = Space {
+        bounds,
+        transform: matrix,
+    };
     let bounds = bounding_box(path.iter());
     ensure!(
         [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
@@ -64,5 +74,5 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<Path> {
             .all(|c| c.abs() <= 1_000_000.),
         "invalid transformed shape"
     );
-    Ok(path)
+    Ok((path, space))
 }
