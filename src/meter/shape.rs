@@ -2,6 +2,7 @@ mod combine;
 mod dashes;
 mod geometry;
 mod gradient;
+mod segments;
 mod transform;
 
 use super::fill::{Fill, color_value, components};
@@ -99,6 +100,7 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeOptions> {
 struct Shape<'a> {
     path: Path,
     space: gradient::Space,
+    controls: Vec<segments::Flags>,
     attrs: Modifiers<'a>,
     closed: bool,
     rule: FillRule,
@@ -109,7 +111,8 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     let mut parts = raw.split('|');
     let (kind, args) = split(parts.next().context("empty Shape")?)?;
     let attrs = modifiers(opts, parts)?;
-    let (path, closed) = geometry::build(opts, &kind, args)?;
+    let mut controls = Vec::new();
+    let (path, closed) = geometry::build(opts, &kind, args, &mut controls)?;
     let (path, space) = transform::apply(path, &attrs)?;
     let rule = if kind == "path1" {
         FillRule::NonZero
@@ -119,6 +122,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     Ok(Shape {
         path,
         space,
+        controls,
         attrs,
         closed,
         rule,
@@ -130,6 +134,7 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let Shape {
         path,
         mut space,
+        controls,
         attrs,
         closed,
         rule,
@@ -141,6 +146,8 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     drawing.fill(&path, fill, rule)?;
     let outline = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
+    let (path, joins) =
+        segments::outline(path, &controls, closed, attrs.contains_key("strokedashes"));
     if let Some(list) = attrs.get("strokedashes")
         && stroke.line_width > 0.
     {
@@ -148,11 +155,18 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         let offset = attrs
             .get("strokedashoffset")
             .map_or(Ok(0.), |raw| value(raw))?;
-        let path = dashes::cut(&path, numbers(list)?, stroke.line_width, offset)?;
+        let dashed = dashes::cut(&path, numbers(list)?, stroke.line_width, offset)?;
+        let joins = segments::dashed_joins(&path, &joins, &dashed);
         stroke = stroke.with_line_cap(cap);
-        drawing.stroke(&path, outline, &stroke)
+        drawing.stroke_with_joins(&dashed, outline, &stroke, &joins, false)
     } else {
-        drawing.stroke(&path, outline, &stroke)
+        if closed || controls.first().is_some_and(|f| f.hidden) {
+            stroke.start_cap = LineCap::Butt;
+        }
+        if closed || controls.last().is_some_and(|f| f.hidden) {
+            stroke.end_cap = LineCap::Butt;
+        }
+        drawing.stroke_with_joins(&path, outline, &stroke, &joins, true)
     }
 }
 

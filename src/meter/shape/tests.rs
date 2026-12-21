@@ -226,3 +226,69 @@ fn invalid_gradients_and_oversized_surfaces_are_rejected() {
         draw("Shape=Rectangle 0,0,20000,10 | Fill LinearGradient G\nG=0 | FF0000 ; 0").is_err()
     );
 }
+
+#[test]
+fn path_segments_control_the_outline_without_cutting_out_the_fill() -> Result<()> {
+    let drawing = draw(
+        "Shape=Path P | Fill Color 254060 | StrokeWidth 8 | Stroke Color FF6633\nP=10,10 | LineTo 60,10 | SetNoStroke 1 | LineTo 60,40 | SetNoStroke 0 | LineTo 10,40 | ClosePath 1",
+    )?;
+    let (pixels, _, _) = drawing.rasterize()?;
+    assert_eq!(pixels[(58, 25)].0, [0x25, 0x40, 0x60, 255]);
+    assert_eq!(pixels[(59, 8)].0, [255, 102, 51, 255]);
+    assert_eq!(pixels[(7, 7)].0, [255, 102, 51, 255]);
+    assert_eq!(pixels[(7, 42)].0, [255, 102, 51, 255]);
+    let no_close = draw(
+        "Shape=Path1 P | Fill Color 254060 | StrokeWidth 8 | Stroke Color FF6633\nP=10,10 | LineTo 60,10 | LineTo 60,40 | LineTo 10,40 | SetNoStroke 1 | ClosePath 1",
+    )?.rasterize()?.0;
+    assert_eq!(no_close[(11, 25)][0], 0x25);
+    assert_eq!(no_close[(62, 25)][0], 0xff);
+    Ok(())
+}
+
+#[test]
+fn set_round_join_applies_to_the_start_of_the_following_segment() -> Result<()> {
+    let image = draw(
+        "Shape=Path P | Fill Color 00000000 | StrokeWidth 16 | Stroke Color FFFFFF | Offset 4,4\nP=10,10 | LineTo 60,10 | SetRoundJoin 1 | LineTo 60,40 | SetRoundJoin 0 | LineTo 10,40 | ClosePath 1",
+    )?.rasterize()?.0;
+    assert_eq!(image[(6, 6)][3], 255);
+    assert_eq!(image[(71, 6)][3], 0);
+    assert_eq!(image[(68, 10)][3], 255);
+    assert_eq!(image[(71, 51)][3], 255);
+    Ok(())
+}
+
+#[test]
+fn hidden_arc_segments_preserve_curves_and_all_hidden_paths_do_not_stroke() -> Result<()> {
+    let drawing = draw(
+        "Shape=Path P | StrokeWidth 2 | StrokeDashes 4,2\nP=10,10 | SetNoStroke 1 | ArcTo 60,10,25,10 | SetNoStroke 0 | CurveTo 90,10,75,20",
+    )?;
+    assert_eq!(drawing.meshes.len(), 1);
+    assert!(
+        drawing.meshes[0]
+            .geometry
+            .vertices
+            .iter()
+            .all(|p| p.x > 58.)
+    );
+    let hidden = draw(
+        "Shape=Path P | StrokeWidth 3 | StrokeDashes 2,1\nP=10,10 | SetNoStroke 1 | LineTo 30,30",
+    )?;
+    assert!(hidden.meshes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn segment_gaps_have_flat_ends_and_restart_the_dash_pattern() -> Result<()> {
+    let spec = "Shape=Path P | StrokeWidth 6 | StrokeStartCap Round | StrokeEndCap Square\nP=10,10 | LineTo 27,10 | SetNoStroke 1 | LineTo 42,10 | SetNoStroke 0 | LineTo 64,10";
+    let flat = draw(spec)?.rasterize()?.0;
+    assert_eq!(flat[(8, 10)][3], 255);
+    assert_eq!(flat[(28, 10)][3], 0);
+    assert_eq!(flat[(40, 10)][3], 0);
+    assert_eq!(flat[(65, 10)][3], 255);
+    let dashed = draw(&spec.replace("\nP=", " | StrokeDashes 2,2\nP="))?
+        .rasterize()?
+        .0;
+    assert_eq!(dashed[(43, 10)][3], 255);
+    assert_eq!(dashed[(55, 10)][3], 0);
+    Ok(())
+}

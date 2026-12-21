@@ -6,10 +6,10 @@ use anyhow::{Result, ensure};
 use lyon::{
     algorithms::aabb::bounding_box,
     math::Point,
-    path::Path,
+    path::{Path, PathEvent},
     tessellation::{
-        BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, StrokeOptions,
-        StrokeTessellator, StrokeVertex, VertexBuffers,
+        BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,
+        StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers,
     },
 };
 
@@ -91,6 +91,17 @@ impl Drawing {
         brush: impl Into<Brush>,
         opts: &StrokeOptions,
     ) -> Result<()> {
+        self.stroke_with_joins(path, brush, opts, &[], false)
+    }
+
+    pub fn stroke_with_joins(
+        &mut self,
+        path: &Path,
+        brush: impl Into<Brush>,
+        opts: &StrokeOptions,
+        rounded: &[bool],
+        gaps: bool,
+    ) -> Result<()> {
         if opts.line_width == 0. {
             return Ok(());
         }
@@ -99,11 +110,44 @@ impl Drawing {
             "invalid stroke width"
         );
         let mut geometry = VertexBuffers::new();
-        StrokeTessellator::new().tessellate_path(
-            path,
-            opts,
-            &mut BuffersBuilder::new(&mut geometry, |v: StrokeVertex| v.position()),
-        )?;
+        let mut output = BuffersBuilder::new(&mut geometry, |v: StrokeVertex| v.position());
+        let mut tessellator = StrokeTessellator::new();
+        if rounded.is_empty() {
+            tessellator.tessellate_path(path, opts, &mut output)?;
+        } else {
+            let mut builder = tessellator.builder(opts, &mut output);
+            let mut joins = rounded.iter();
+            let mut events = path.iter().peekable();
+            let mut first = true;
+            while let Some(event) = events.next() {
+                if gaps && matches!(event, PathEvent::Begin { .. }) {
+                    builder.inner_mut().set_start_cap(if first {
+                        opts.start_cap
+                    } else {
+                        LineCap::Butt
+                    });
+                    first = false;
+                }
+                if matches!(event, PathEvent::End { .. }) {
+                    if gaps {
+                        builder.inner_mut().set_end_cap(if events.peek().is_none() {
+                            opts.end_cap
+                        } else {
+                            LineCap::Butt
+                        });
+                    }
+                } else {
+                    let round = joins.next().copied().unwrap_or(false);
+                    builder.inner_mut().set_line_join(if round {
+                        LineJoin::Round
+                    } else {
+                        opts.line_join
+                    });
+                }
+                builder.path_event(event);
+            }
+            builder.build()?;
+        }
         self.push(brush, geometry);
         Ok(())
     }

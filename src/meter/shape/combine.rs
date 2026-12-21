@@ -121,6 +121,7 @@ pub(super) fn build<'a>(
     Ok(Shape {
         path,
         space,
+        controls: Vec::new(),
         attrs,
         closed: true,
         rule: LyonRule::EvenOdd,

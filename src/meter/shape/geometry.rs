@@ -1,4 +1,4 @@
-use super::{named, numbers, split, value};
+use super::{named, numbers, segments::Flags, split, value};
 use crate::{ini::Options, meter::fill::components};
 use anyhow::{Result, bail, ensure};
 use lyon::{
@@ -8,11 +8,16 @@ use lyon::{
 
 type Builder = WithSvg<BuilderImpl>;
 
-pub(super) fn build(opts: &Options, kind: &str, args: &str) -> Result<(Path, bool)> {
+pub(super) fn build(
+    opts: &Options,
+    kind: &str,
+    args: &str,
+    controls: &mut Vec<Flags>,
+) -> Result<(Path, bool)> {
     match kind {
         "rectangle" => rectangle(&numbers(args)?),
         "ellipse" => ellipse(&numbers(args)?),
-        "path" | "path1" => path(named(opts, args)?),
+        "path" | "path1" => path(named(opts, args)?, controls),
         "arc" | "line" | "curve" => {
             let fields: Vec<_> = components(args).collect();
             ensure!(fields.len() >= 4, "missing {kind} coordinates");
@@ -90,7 +95,7 @@ fn ellipse(fields: &[f32]) -> Result<(Path, bool)> {
     Ok((builder.build(), true))
 }
 
-fn path(raw: &str) -> Result<(Path, bool)> {
+fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
     let mut parts = raw.split('|');
     let coords = numbers(parts.next().unwrap_or_default())?;
     let [x, y] = coords.as_slice() else {
@@ -100,10 +105,25 @@ fn path(raw: &str) -> Result<(Path, bool)> {
     builder.move_to(point(*x, *y));
     let mut closed = false;
     let mut segments = 0;
+    let mut flags = Flags::default();
+    let mut runs = Vec::new();
     for part in parts {
         let (name, args) = split(part)?;
         if name == "closepath" {
             closed = value(args)? != 0.;
+            continue;
+        }
+        if matches!(name.as_str(), "setnostroke" | "setroundjoin") {
+            let at = builder.current_position();
+            runs.push((builder.build(), flags));
+            builder = Path::builder().with_svg();
+            builder.move_to(at);
+            let enabled = value(args)? != 0.;
+            if name == "setnostroke" {
+                flags.hidden = enabled;
+            } else {
+                flags.round = enabled;
+            }
             continue;
         }
         let kind = name.strip_suffix("to").unwrap_or_default();
@@ -112,10 +132,26 @@ fn path(raw: &str) -> Result<(Path, bool)> {
         segments += 1;
     }
     ensure!(segments > 0, "empty path");
-    if closed {
-        builder.close();
+    if runs.is_empty() {
+        if closed {
+            builder.close();
+        }
+        return Ok((builder.build(), closed));
     }
-    Ok((builder.build(), closed))
+    runs.push((builder.build(), flags));
+    let mut full = Path::builder();
+    full.begin(point(*x, *y));
+    for (run, state) in runs {
+        for event in run.iter().filter(|e| e.is_edge()) {
+            full.path_event(event);
+            controls.push(state);
+        }
+    }
+    if closed {
+        controls.push(flags);
+    }
+    full.end(closed);
+    Ok((full.build(), closed))
 }
 
 fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<bool> {
