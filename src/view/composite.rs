@@ -1,3 +1,4 @@
+mod bounds;
 pub(super) mod surface;
 
 use super::Widget;
@@ -40,7 +41,8 @@ impl Stamp {
 
 struct Frame {
     stamps: Vec<Stamp>,
-    image: Option<Arc<RenderImage>>,
+    texture: Option<vector::Texture>,
+    viewport: [f32; 2],
 }
 
 #[derive(Default)]
@@ -51,7 +53,22 @@ fn masked(mut content: Pixmap, mask: &Pixmap) -> Result<Arc<RenderImage>> {
     Ok(raster::render(vector::into_rgba(content)?))
 }
 
-fn compose(painter: &Painter, container: &Layer, layers: &[Layer]) -> Result<Arc<RenderImage>> {
+fn compose(
+    painter: &Painter,
+    container: &Layer,
+    layers: &[Layer],
+    viewport: [f32; 2],
+) -> Result<Option<vector::Texture>> {
+    if container.children.is_empty() {
+        let Some(rect) = bounds::bounds(container, viewport) else {
+            return Ok(None);
+        };
+        let (x, y) = (rect.x() as f32, rect.y() as f32);
+        let mut content = surface(rect.width() as f32, rect.height() as f32)?;
+        painter.draw(&mut content, container, (x, y))?;
+        let image = raster::render(vector::into_rgba(content)?);
+        return Ok(Some(vector::Texture { image, x, y }));
+    }
     let meter = &container.meter;
     let origin = (meter.x, meter.y);
     let mut content = surface(meter.w, meter.h)?;
@@ -60,19 +77,27 @@ fn compose(painter: &Painter, container: &Layer, layers: &[Layer]) -> Result<Arc
     }
     let mut mask = surface(meter.w, meter.h)?;
     painter.draw(&mut mask, container, origin)?;
-    masked(content, &mask)
+    Ok(Some(vector::Texture {
+        image: masked(content, &mask)?,
+        x: meter.x,
+        y: meter.y,
+    }))
 }
 
 impl Widget {
-    pub(crate) fn prepare_containers(&mut self, window: &Window, cx: &App) {
+    pub(crate) fn prepare_composites(&mut self, window: &Window, cx: &App) {
         let layers = &self.skin.layers;
-        self.composites.0.retain(|&i, _| {
-            layers
-                .get(i)
-                .is_some_and(|layer| !layer.hidden && !layer.children.is_empty())
-        });
+        let viewport = [self.skin.width, self.skin.height];
+        let needed = |layer: &Layer| {
+            !layer.hidden
+                && layer.container.is_none()
+                && (!layer.children.is_empty() || layer.meter.transformed())
+        };
+        self.composites
+            .0
+            .retain(|&i, _| layers.get(i).is_some_and(needed));
         for (index, layer) in layers.iter().enumerate() {
-            if layer.hidden || layer.children.is_empty() {
+            if !needed(layer) {
                 continue;
             }
             let stamps = std::iter::once(index)
@@ -83,7 +108,7 @@ impl Widget {
                 .composites
                 .0
                 .get(&index)
-                .is_some_and(|f| f.stamps == stamps)
+                .is_some_and(|f| f.viewport == viewport && f.stamps == stamps)
             {
                 continue;
             }
@@ -92,25 +117,34 @@ impl Widget {
                 fonts: cx.global::<Fonts>().0.as_ref(),
                 accurate: self.skin.accurate_text(),
             };
-            let image = match compose(&painter, layer, layers) {
-                Ok(image) => Some(image),
+            let texture = match compose(&painter, layer, layers, viewport) {
+                Ok(texture) => texture,
                 Err(error) => {
-                    eprintln!("Container [{}]: {error:#}", layer.section.name);
+                    eprintln!("Drawing [{}]: {error:#}", layer.section.name);
                     None
                 }
             };
-            self.composites.0.insert(index, Frame { stamps, image });
+            self.composites.0.insert(
+                index,
+                Frame {
+                    stamps,
+                    texture,
+                    viewport,
+                },
+            );
         }
     }
 }
 
 impl Composites {
-    pub(super) fn image(&self, index: usize) -> Option<&Arc<RenderImage>> {
-        self.0.get(&index)?.image.as_ref()
+    pub(super) fn texture(&self, index: usize) -> Option<&vector::Texture> {
+        self.0.get(&index)?.texture.as_ref()
     }
 
     pub(super) fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
-        self.0.values().filter_map(|f| f.image.as_ref())
+        self.0
+            .values()
+            .filter_map(|f| f.texture.as_ref().map(|t| &t.image))
     }
 }
 
@@ -122,10 +156,25 @@ mod tests {
     #[test]
     fn container_alpha_is_applied_once_after_the_contents_are_composited() -> Result<()> {
         let mut content = surface(3., 1.)?;
-        surface::rectangle(&mut content, [0., 0., 3., 1.], Fill::solid(0xff0000ff));
-        surface::rectangle(&mut content, [1., 0., 2., 1.], Fill::solid(0x0000ff80));
+        surface::rectangle(
+            &mut content,
+            [0., 0., 3., 1.],
+            Fill::solid(0xff0000ff),
+            tiny_skia::Transform::identity(),
+        );
+        surface::rectangle(
+            &mut content,
+            [1., 0., 2., 1.],
+            Fill::solid(0x0000ff80),
+            tiny_skia::Transform::identity(),
+        );
         let mut mask = surface(3., 1.)?;
-        surface::rectangle(&mut mask, [0., 0., 2., 1.], Fill::solid(0x11aa4480));
+        surface::rectangle(
+            &mut mask,
+            [0., 0., 2., 1.],
+            Fill::solid(0x11aa4480),
+            tiny_skia::Transform::identity(),
+        );
         let output = masked(content, &mask)?;
         let bytes = output.as_bytes(0).unwrap();
         assert_eq!(bytes[..4], [0, 0, 255, 128]);

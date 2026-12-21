@@ -129,6 +129,8 @@ cargo run -- --check examples/Agenda.ini
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
 - Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
+- `TransformationMatrix` の 6 要素でメーターを拡大縮小・反転・傾斜・移動できます。描画はスキン左上を基準とし、レイアウトと通常のクリック判定には変換前の座標を使います。Shape のクリック判定はメーター内の図形座標に行列を適用します。
+- String の `Angle` はラジアンで指定します。文字揃えに応じて上辺の左端・中央・右端を中心に文字だけが回転します。
 - `Container=メーター名` で親の描画領域と透明度を使い、子の表示を切り抜きます。親自身はマスクに使い、子だけを表示します。子の座標は親の左上から測り、`r` と `R` は同じ親の中で直前の子を参照します。最初の子の `R` は `r` と同じ扱いです。親の入れ子はできません。
 - Shape の Rectangle、Ellipse、Line、Arc、Curve、Path・Path1、Combine（Union、Intersect、XOR、Exclude）。複数の図形、Extend、塗り・線色、多色の LinearGradient と RadialGradient（末尾に `1` を付けたガンマ補正にも対応）、線幅・端・接合部・破線、Rotate、Scale、Skew、Offset と TransformOrder を扱います。Path と Path1 の途中で SetNoStroke と SetRoundJoin を切り替えられます。
 - Shape のマウス操作は線と塗りの形状で判定します。透明色の塗りは操作でき、Exclude で開けた穴は背後のメーターに操作が届きます。W と H を超えた部分も描画と判定の対象です。

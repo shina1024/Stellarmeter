@@ -3,7 +3,8 @@ use crate::ini::Ini;
 
 fn draw(options: &str) -> Result<Drawing> {
     let ini = Ini::parse(format!("[Test]\n{options}").as_bytes())?;
-    parse(ini.section("test")?, &mut 0., &mut 0.)
+    let opts = ini.section("test")?;
+    parse(opts, &mut 0., &mut 0., crate::meter::matrix::parse(opts)?)
 }
 
 #[test]
@@ -326,5 +327,16 @@ fn hit_testing_keeps_transparent_geometry_and_signed_origins() -> Result<()> {
     assert!(!hits(&stroke, 15., 13.));
     let passive = draw("Shape=Ellipse 10,10,12")?;
     assert!(passive.hitboxes.is_none());
+    Ok(())
+}
+
+#[test]
+fn shape_mouse_matrix_uses_local_points_before_adding_the_meter_position() -> Result<()> {
+    let drawing = draw(
+        "X=100\nY=80\nTransformationMatrix=2;0;0;1;5;0\nLeftMouseUpAction=[!Redraw]\nShape=Rectangle 0,0,40,52,4 | StrokeWidth 0",
+    )?;
+    assert!(hits(&drawing, 17., 25.));
+    assert!(hits(&drawing, 62., 25.));
+    assert!(!hits(&drawing, 125., 25.));
     Ok(())
 }

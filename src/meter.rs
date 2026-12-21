@@ -15,6 +15,7 @@ mod graph;
 pub mod inline;
 pub use fill::{Fill, color, components, edges};
 mod label;
+mod matrix;
 pub use label::{Align, Label, TextEffect, Vertical};
 
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
@@ -37,6 +38,7 @@ pub struct Meter {
     pub h: f32,
     pub fill: Fill,
     pub padding: [f32; 4],
+    pub matrix: tiny_skia::Transform,
     pub kind: Kind,
 }
 
@@ -75,6 +77,7 @@ impl Meter {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
         let mut w = number(get("w"))? as f32;
         let mut h = number(get("h"))? as f32;
+        let matrix = matrix::parse(opts)?;
         let kind = match get("meter").to_ascii_lowercase().as_str() {
             "string" => {
                 let label = Label::parse(opts, values)?;
@@ -99,7 +102,9 @@ impl Meter {
             "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(
                 opts, values, &mut w, &mut h,
             )?)),
-            "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(opts, &mut w, &mut h)?)),
+            "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(
+                opts, &mut w, &mut h, matrix,
+            )?)),
             "bar" => {
                 let key = get("measurename").to_ascii_lowercase();
                 ensure!(values.contains_key(&key), "unknown bar measure {key}");
@@ -147,6 +152,7 @@ impl Meter {
             kind,
             padding,
             fill: Fill::parse(opts, 0)?,
+            matrix,
         };
         meter.place(opts, prev.map(|m| (m, false)), None)?;
         Ok(meter)

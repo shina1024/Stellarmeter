@@ -40,7 +40,7 @@ impl Drawing {
         }
     }
 
-    pub fn cache_hitboxes(&mut self) -> Result<()> {
+    pub fn cache_hitboxes(&mut self, matrix: Transform) -> Result<()> {
         if self.hitboxes.is_none() || self.meshes.is_empty() {
             return Ok(());
         }
@@ -49,6 +49,8 @@ impl Drawing {
         let mut right = f32::NEG_INFINITY;
         let mut bottom = f32::NEG_INFINITY;
         for point in self.meshes.iter().flat_map(|mesh| &mesh.geometry.vertices) {
+            let mut point = tiny_skia::Point::from_xy(point.x, point.y);
+            matrix.map_point(&mut point);
             x = x.min(point.x.floor());
             y = y.min(point.y.floor());
             right = right.max(point.x.ceil());
@@ -58,7 +60,7 @@ impl Drawing {
         let h = (bottom - y).max(1.) as u32;
         raster::check_size(w, h)?;
         let mut mask = Mask::new(w, h).context("invalid Shape mouse region")?;
-        let transform = Transform::from_translate(-x, -y);
+        let transform = matrix.post_translate(-x, -y);
         for mesh in &self.meshes {
             if let Some(path) = mesh.path() {
                 mask.fill_path(&path, FillRule::Winding, false, transform);

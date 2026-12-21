@@ -190,24 +190,61 @@ pub(super) fn rasterize(
     label: &Label,
     text: &str,
     bounds: [f32; 4],
+    matrix: tiny_skia::Transform,
+) -> anyhow::Result<()> {
+    let (width, height) = (target.width(), target.height());
+    if matrix.has_skew() && width <= 8192 && height <= 8192 && width * height <= 1_048_576 {
+        let mut large =
+            super::composite::surface::surface((width * 2) as f32, (height * 2) as f32)?;
+        draw_text(
+            painter,
+            &mut large,
+            label,
+            text,
+            bounds,
+            matrix.post_scale(2., 2.),
+        )?;
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        target.draw_pixmap(
+            0,
+            0,
+            large.as_ref(),
+            &paint,
+            tiny_skia::Transform::from_scale(0.5, 0.5),
+            None,
+        );
+        return Ok(());
+    }
+    draw_text(painter, target, label, text, bounds, matrix)
+}
+
+fn draw_text(
+    painter: &super::composite::surface::Painter,
+    target: &mut tiny_skia::Pixmap,
+    label: &Label,
+    text: &str,
+    bounds: [f32; 4],
+    matrix: tiny_skia::Transform,
 ) -> anyhow::Result<()> {
     let [x, y, w, h] = bounds;
     let clip = if label.wrap {
-        super::composite::surface::clip(target, bounds)
+        super::composite::surface::clip(target, bounds, matrix)
     } else {
         None
+    };
+    let mut canvas = row::Canvas {
+        fonts: painter.fonts,
+        target,
+        clip: clip.as_ref(),
+        matrix,
     };
     for pass in passes(painter.window, label, text, (w, h), painter.accurate, true) {
         let mut origin = point(px(x), px(y)) + pass.origin;
         for line in pass.rows {
-            line.rasterize(
-                origin,
-                label.align,
-                pass.width,
-                painter.fonts,
-                target,
-                clip.as_ref(),
-            )?;
+            line.rasterize(origin, label.align, pass.width, &mut canvas)?;
             origin.y += px(line.height());
         }
     }

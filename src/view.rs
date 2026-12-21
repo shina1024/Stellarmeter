@@ -130,15 +130,13 @@ impl Widget {
                 continue;
             }
             let meter = &state.meter;
-            if !state.children.is_empty() {
-                if let Some(image) = self.composites.image(index) {
+            if !state.children.is_empty() || meter.transformed() {
+                if let Some(texture) = self.composites.texture(index) {
                     root = root.child(
-                        img(image.clone())
+                        img(texture.image.clone())
                             .absolute()
-                            .left(px(meter.x))
-                            .top(px(meter.y))
-                            .w(px(meter.w))
-                            .h(px(meter.h)),
+                            .left(px(texture.x))
+                            .top(px(texture.y)),
                     );
                 }
                 continue;
@@ -295,7 +293,7 @@ impl Widget {
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.animate(window);
-        self.prepare_containers(window, cx);
+        self.prepare_composites(window, cx);
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);

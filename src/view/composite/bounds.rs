@@ -1,0 +1,51 @@
+use crate::{layer::Layer, meter::Kind};
+use tiny_skia::{IntRect, Rect};
+
+pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
+    let m = &layer.meter;
+    let (x, y) = (m.x + m.padding[0], m.y + m.padding[1]);
+    let (w, h) = m.content_size();
+    let base = Rect::from_xywh(m.x, m.y, m.w, m.h)?.transform(m.matrix)?;
+    let content = match &m.kind {
+        Kind::Shape(drawing) => {
+            let (mut left, mut top) = (x, y);
+            let (mut right, mut bottom) = (x + w, y + h);
+            for p in drawing
+                .meshes
+                .iter()
+                .flat_map(|mesh| &mesh.geometry.vertices)
+            {
+                left = left.min(x + p.x);
+                top = top.min(y + p.y);
+                right = right.max(x + p.x);
+                bottom = bottom.max(y + p.y);
+            }
+            Rect::from_ltrb(left, top, right, bottom)?
+        }
+        Kind::String(label) => {
+            Rect::from_xywh(x, y, w, h)?.outset(label.size * 0.5 + 2., label.size * 0.5 + 2.)?
+        }
+        Kind::Rotator(hand) if hand.image.is_some() => {
+            let size = hand.image.as_ref()?.size(0);
+            Rect::from_xywh(
+                x + hand.offset.0,
+                y + hand.offset.1,
+                size.width.0 as f32,
+                size.height.0 as f32,
+            )?
+        }
+        Kind::Bitmap(bitmap) if bitmap.image.is_some() => {
+            let size = bitmap.image.as_ref()?.size(0);
+            Rect::from_xywh(
+                x + bitmap.offset,
+                y,
+                size.width.0 as f32,
+                size.height.0 as f32,
+            )?
+        }
+        _ => Rect::from_xywh(x, y, w, h)?,
+    };
+    let visual = base.join(&content.transform(m.content_matrix())?)?;
+    let viewport = Rect::from_xywh(0., 0., window[0], window[1])?;
+    visual.outset(1., 1.)?.intersect(&viewport)?.round_out()
+}

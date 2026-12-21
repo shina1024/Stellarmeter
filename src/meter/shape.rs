@@ -170,7 +170,12 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     }
 }
 
-pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
+pub fn parse(
+    opts: &Options,
+    w: &mut f32,
+    h: &mut f32,
+    matrix: tiny_skia::Transform,
+) -> Result<Drawing> {
     let mut shapes = Vec::new();
     let mut combinations = Vec::new();
     let key = |index| {
@@ -212,7 +217,7 @@ pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Drawing> {
     if !opts.contains_key("h") {
         *h = drawing.height.max(1.);
     }
-    drawing.cache_hitboxes()?;
+    drawing.cache_hitboxes(matrix)?;
     drawing.cache_gradients()?;
     Ok(drawing)
 }

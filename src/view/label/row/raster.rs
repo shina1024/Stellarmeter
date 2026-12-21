@@ -6,10 +6,11 @@ use gpui::{
 };
 use tiny_skia::{ColorU8, Mask, Paint, Pixmap, PixmapPaint, Rect, Transform};
 
-struct Canvas<'a> {
-    fonts: &'a dyn PlatformTextSystem,
-    target: &'a mut Pixmap,
-    clip: Option<&'a Mask>,
+pub(in crate::view::label) struct Canvas<'a> {
+    pub fonts: &'a dyn PlatformTextSystem,
+    pub target: &'a mut Pixmap,
+    pub clip: Option<&'a Mask>,
+    pub matrix: Transform,
 }
 
 impl Row {
@@ -18,15 +19,8 @@ impl Row {
         origin: Point<Pixels>,
         align: Align,
         width: f32,
-        fonts: &dyn PlatformTextSystem,
-        target: &mut Pixmap,
-        clip: Option<&Mask>,
+        canvas: &mut Canvas,
     ) -> Result<()> {
-        let mut canvas = Canvas {
-            fonts,
-            target,
-            clip,
-        };
         for (piece, at) in self.positioned(origin, align, width) {
             canvas.draw(piece, at)?;
         }
@@ -65,11 +59,16 @@ impl Canvas<'_> {
                     let mut paint = Paint::default();
                     let [r, g, b, a] = color;
                     paint.set_color_rgba8(r, g, b, a);
-                    self.target
-                        .fill_rect(rect, &paint, Transform::identity(), self.clip);
+                    self.target.fill_rect(rect, &paint, self.matrix, self.clip);
                 }
             }
         }
+        let (sx, sy) = self.matrix.get_scale();
+        let scale = if self.matrix.has_skew() || sx > 1. || sy > 1. {
+            sx.max(sy).clamp(1., 4.)
+        } else {
+            1.
+        };
         for run in &line.runs {
             for glyph in run.glyphs.iter() {
                 let index = styles.partition_point(|(stop, _, _)| *stop <= glyph.index);
@@ -77,14 +76,15 @@ impl Canvas<'_> {
                     continue;
                 };
                 let variants = f32::from(SUBPIXEL_VARIANTS_X);
-                let left = (f32::from(origin.x + glyph.position.x) * variants).round() / variants;
-                let top = f32::from(origin.y + baseline + glyph.position.y).round();
+                let left =
+                    (f32::from(origin.x + glyph.position.x) * variants * scale).round() / variants;
+                let top = (f32::from(origin.y + baseline + glyph.position.y) * scale).round();
                 let params = RenderGlyphParams {
                     font_id: run.font_id,
                     glyph_id: glyph.id,
                     font_size: line.font_size,
                     subpixel_variant: point(((left - left.floor()) * variants) as u8, 0),
-                    scale_factor: 1.,
+                    scale_factor: scale,
                     is_emoji: glyph.is_emoji,
                     subpixel_rendering: false,
                     dilation,
@@ -103,11 +103,24 @@ impl Canvas<'_> {
         raster::check_size(bounds.size.width.into(), bounds.size.height.into())?;
         let x = x.saturating_add(bounds.origin.x.0);
         let y = y.saturating_add(bounds.origin.y.0);
-        if x >= self.target.width() as i32
-            || y >= self.target.height() as i32
-            || x.saturating_add(bounds.size.width.0) <= 0
-            || y.saturating_add(bounds.size.height.0) <= 0
-        {
+        let inverse_scale = 1. / params.scale_factor;
+        let transform = self
+            .matrix
+            .pre_scale(inverse_scale, inverse_scale)
+            .pre_translate(x as f32, y as f32);
+        let rect = Rect::from_xywh(
+            0.,
+            0.,
+            bounds.size.width.0 as f32,
+            bounds.size.height.0 as f32,
+        )
+        .and_then(|r| r.transform(transform));
+        if rect.is_none_or(|r| {
+            r.left() >= self.target.width() as f32
+                || r.top() >= self.target.height() as f32
+                || r.right() <= 0.
+                || r.bottom() <= 0.
+        }) {
             return Ok(());
         }
         let (size, bytes) = self.fonts.rasterize_glyph(params, bounds)?;
@@ -127,11 +140,14 @@ impl Canvas<'_> {
             }
         }
         self.target.draw_pixmap(
-            x,
-            y,
+            0,
+            0,
             pixels.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
+            &PixmapPaint {
+                quality: tiny_skia::FilterQuality::Bilinear,
+                ..Default::default()
+            },
+            transform,
             self.clip,
         );
         Ok(())

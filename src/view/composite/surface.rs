@@ -10,13 +10,13 @@ use tiny_skia::{
     PixmapPaint, Point, Rect, SpreadMode, Transform,
 };
 
-pub(super) fn surface(w: f32, h: f32) -> Result<Pixmap> {
+pub(in crate::view) fn surface(w: f32, h: f32) -> Result<Pixmap> {
     let (w, h) = (w.ceil() as u32, h.ceil() as u32);
     raster::check_size(w, h)?;
     Pixmap::new(w, h).context("invalid meter surface size")
 }
 
-pub(super) fn rectangle(target: &mut Pixmap, rect: [f32; 4], fill: Fill) {
+pub(super) fn rectangle(target: &mut Pixmap, rect: [f32; 4], fill: Fill, matrix: Transform) {
     if (fill.start | fill.end) & 255 == 0 {
         return;
     }
@@ -47,7 +47,7 @@ pub(super) fn rectangle(target: &mut Pixmap, rect: [f32; 4], fill: Fill) {
             paint.shader = shader;
         }
     }
-    target.fill_rect(rect, &paint, Transform::identity(), None);
+    target.fill_rect(rect, &paint, matrix, None);
 }
 
 fn image_pixels(image: &RenderImage) -> Result<Pixmap> {
@@ -61,9 +61,14 @@ fn image_pixels(image: &RenderImage) -> Result<Pixmap> {
     Ok(pixels)
 }
 
-pub(in crate::view) fn clip(target: &Pixmap, bounds: [f32; 4]) -> Option<Mask> {
+pub(in crate::view) fn clip(target: &Pixmap, bounds: [f32; 4], matrix: Transform) -> Option<Mask> {
     let [x, y, w, h] = bounds;
-    if x <= 0. && y <= 0. && x + w >= target.width() as f32 && y + h >= target.height() as f32 {
+    if matrix.is_identity()
+        && x <= 0.
+        && y <= 0.
+        && x + w >= target.width() as f32
+        && y + h >= target.height() as f32
+    {
         return None;
     }
     let mut mask = Mask::new(target.width(), target.height())?;
@@ -71,8 +76,8 @@ pub(in crate::view) fn clip(target: &Pixmap, bounds: [f32; 4]) -> Option<Mask> {
         mask.fill_path(
             &PathBuilder::from_rect(rect),
             tiny_skia::FillRule::Winding,
-            false,
-            Transform::identity(),
+            matrix.has_skew(),
+            matrix,
         );
     }
     Some(mask)
@@ -83,6 +88,7 @@ fn image(
     image: &RenderImage,
     rect: [f32; 4],
     fit: Option<&Fit>,
+    matrix: Transform,
 ) -> Result<()> {
     let [x, y, w, h] = rect;
     let pixels = image_pixels(image)?;
@@ -106,7 +112,7 @@ fn image(
         (x, y)
     };
     let mask = if matches!(fit, Some(Fit::Cover)) {
-        clip(target, rect)
+        clip(target, rect, matrix)
     } else {
         None
     };
@@ -119,7 +125,7 @@ fn image(
         0,
         pixels.as_ref(),
         &paint,
-        Transform::from_row(sx, 0., 0., sy, x, y),
+        Transform::from_row(sx, 0., 0., sy, x, y).post_concat(matrix),
         mask.as_ref(),
     );
     Ok(())
@@ -137,12 +143,16 @@ impl Painter<'_> {
             return Ok(());
         }
         let m = &layer.meter;
-        let (x, y) = (m.x - origin.0, m.y - origin.1);
-        rectangle(target, [x, y, m.w, m.h], m.fill);
+        let matrix = m.matrix.post_translate(-origin.0, -origin.1);
+        if matrix.invert().is_none() {
+            return Ok(());
+        }
+        let (x, y) = (m.x, m.y);
+        rectangle(target, [x, y, m.w, m.h], m.fill, matrix);
         let (x, y) = (x + m.padding[0], y + m.padding[1]);
         let (w, h) = m.content_size();
         let rect = [x, y, w, h];
-        let at = Transform::from_translate(x, y);
+        let at = matrix.pre_translate(x, y);
         match &m.kind {
             Kind::Solid => {}
             Kind::Shape(drawing) => drawing.paint_into(target, at),
@@ -157,27 +167,38 @@ impl Painter<'_> {
                 } else {
                     [x, y, w * f, h]
                 };
-                rectangle(target, area, Fill::solid(*color));
+                rectangle(target, area, Fill::solid(*color), matrix);
             }
-            Kind::Button(button) => image(target, button.image(), rect, Some(&Fit::Fill))?,
+            Kind::Button(button) => image(target, button.image(), rect, Some(&Fit::Fill), matrix)?,
             Kind::Image(pic) => {
                 if let Some(frame) = &pic.image {
-                    image(target, frame, rect, Some(&pic.fit))?;
+                    image(target, frame, rect, Some(&pic.fit), matrix)?;
                 }
             }
             Kind::Rotator(r) => {
                 if let Some(frame) = &r.image {
-                    image(target, frame, [x + r.offset.0, y + r.offset.1, w, h], None)?;
+                    image(
+                        target,
+                        frame,
+                        [x + r.offset.0, y + r.offset.1, w, h],
+                        None,
+                        matrix,
+                    )?;
                 }
             }
             Kind::Bitmap(b) => {
                 if let Some(frame) = &b.image {
-                    image(target, frame, [x + b.offset, y, w, h], None)?;
+                    image(target, frame, [x + b.offset, y, w, h], None, matrix)?;
                 }
             }
-            Kind::String(label) => {
-                super::super::label::rasterize(self, target, label, &layer.text, rect)?
-            }
+            Kind::String(label) => super::super::label::rasterize(
+                self,
+                target,
+                label,
+                &layer.text,
+                rect,
+                m.content_matrix().post_translate(-origin.0, -origin.1),
+            )?,
         }
         Ok(())
     }
@@ -192,7 +213,13 @@ mod tests {
     fn image_cover_is_limited_to_the_child_rect_and_keeps_bgra_order() -> Result<()> {
         let source = raster::render(RgbaImage::from_pixel(8, 2, Rgba([227, 86, 53, 255])));
         let mut target = surface(10., 8.)?;
-        image(&mut target, &source, [2., 2., 5., 4.], Some(&Fit::Cover))?;
+        image(
+            &mut target,
+            &source,
+            [2., 2., 5., 4.],
+            Some(&Fit::Cover),
+            Transform::identity(),
+        )?;
         let rgba = crate::vector::into_rgba(target)?;
         assert_eq!(rgba[(1, 3)][3], 0);
         assert_eq!(rgba[(7, 3)][3], 0);
@@ -204,7 +231,13 @@ mod tests {
     fn centered_image_preserves_aspect_ratio_and_source_transparency() -> Result<()> {
         let source = raster::render(RgbaImage::from_pixel(8, 2, Rgba([255, 0, 0, 128])));
         let mut target = surface(8., 8.)?;
-        image(&mut target, &source, [0., 0., 8., 8.], Some(&Fit::Contain))?;
+        image(
+            &mut target,
+            &source,
+            [0., 0., 8., 8.],
+            Some(&Fit::Contain),
+            Transform::identity(),
+        )?;
         let rgba = crate::vector::into_rgba(target)?;
         assert_eq!(rgba[(4, 2)][3], 0);
         assert_eq!(rgba[(4, 4)].0, [255, 0, 0, 128]);

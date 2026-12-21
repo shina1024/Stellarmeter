@@ -34,6 +34,7 @@ pub struct Label {
     pub italic: bool,
     pub wrap: bool,
     pub align: Align,
+    pub angle: f32,
     pub justify: bool,
     pub vertical: Vertical,
     pub auto_width: bool,
@@ -135,6 +136,10 @@ impl Label {
             italic: style.contains("italic"),
             wrap: matches!(get("clipstring"), "1" | "2"),
             align,
+            angle: opts
+                .get("angle")
+                .map_or(Ok(0.), |v| number(v))?
+                .rem_euclid(std::f64::consts::TAU) as f32,
             justify: get("stringalign").eq_ignore_ascii_case("justify"),
             vertical,
             auto_width: !opts.contains_key("w"),

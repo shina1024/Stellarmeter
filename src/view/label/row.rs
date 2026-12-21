@@ -8,6 +8,7 @@ use gpui::{
     App, FontFeatures, FontStyle, FontWeight, Pixels, Point, ShapedLine, StrikethroughStyle,
     TextAlign, TextRun, UnderlineStyle, Window, point, px, rgba,
 };
+pub(super) use raster::Canvas;
 
 pub(super) struct Layout<'a> {
     pub window: &'a Window,
