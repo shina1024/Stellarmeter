@@ -215,16 +215,17 @@ impl Widget {
                         layer = layer.child(img(image.clone()).size_full().object_fit(fit));
                     }
                 }
-                Kind::Bar {
-                    color, vertical, ..
-                } => {
-                    let fraction = state.fraction;
-                    let fill = div().absolute().left_0().bottom_0().bg(rgba(*color));
-                    layer = layer.child(if *vertical {
-                        fill.w_full().h(px(h * fraction))
-                    } else {
-                        fill.w(px(w * fraction)).h_full()
-                    });
+                Kind::Bar(bar) => {
+                    let [x, y, width, height] = bar.area(w, h, state.fraction);
+                    layer = layer.child(
+                        div()
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .w(px(width))
+                            .h(px(height))
+                            .bg(rgba(bar.color)),
+                    );
                 }
                 Kind::String(label) => {
                     layer = label::draw(

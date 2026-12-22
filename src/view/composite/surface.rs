@@ -158,16 +158,17 @@ impl Painter<'_> {
             Kind::Shape(drawing) => drawing.paint_into(target, at),
             Kind::Roundline(line) => line.drawing.paint_into(target, at),
             Kind::Graph(graph) => graph.drawing.paint_into(target, at),
-            Kind::Bar {
-                color, vertical, ..
-            } => {
-                let f = layer.fraction;
-                let area = if *vertical {
-                    [x, y + h * (1. - f), w, h * f]
+            Kind::Bar(bar) => {
+                if bar.has_image() {
+                    bar.paint_image(target, at, layer.fraction);
                 } else {
-                    [x, y, w * f, h]
-                };
-                rectangle(target, area, Fill::solid(*color), matrix);
+                    rectangle(
+                        target,
+                        bar.area(w, h, layer.fraction),
+                        Fill::solid(bar.color),
+                        at,
+                    );
+                }
             }
             Kind::Button(button) => image(target, button.image(), rect, Some(&Fit::Fill), matrix)?,
             Kind::Image(pic) => {

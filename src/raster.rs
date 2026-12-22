@@ -50,6 +50,17 @@ pub fn load(path: &Path, opts: &Options) -> Result<RgbaImage> {
     geometry::transform(pixels, opts)
 }
 
+pub fn pixmap(pixels: RgbaImage) -> Result<tiny_skia::Pixmap> {
+    let (w, h) = pixels.dimensions();
+    check_size(w, h)?;
+    let mut map = tiny_skia::Pixmap::new(w, h).context("invalid image dimensions")?;
+    for (dst, src) in map.pixels_mut().iter_mut().zip(pixels.pixels()) {
+        let [r, g, b, a] = src.0;
+        *dst = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+    }
+    Ok(map)
+}
+
 pub fn render(mut pixels: RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);

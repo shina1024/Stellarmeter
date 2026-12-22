@@ -148,7 +148,7 @@ impl Ini {
         if merged.get("meter").is_some_and(|kind| {
             matches!(
                 kind.to_ascii_lowercase().as_str(),
-                "image" | "rotator" | "button" | "bitmap" | "histogram"
+                "image" | "rotator" | "button" | "bitmap" | "histogram" | "bar"
             )
         }) && let Some(dir) = self.builtins.get("currentpath")
         {

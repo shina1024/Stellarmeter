@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
-use tiny_skia::{ColorU8, Pixmap};
+use tiny_skia::Pixmap;
 
 #[derive(Default)]
 pub(super) struct Images([Option<Arc<Pixmap>>; 3]);
@@ -46,12 +46,7 @@ impl Images {
                     "histogram images must have the same dimensions"
                 );
             }
-            let mut pixmap = Pixmap::new(w, h).context("invalid histogram image dimensions")?;
-            for (dst, src) in pixmap.pixels_mut().iter_mut().zip(pixels.pixels()) {
-                let [r, g, b, a] = src.0;
-                *dst = ColorU8::from_rgba(r, g, b, a).premultiply();
-            }
-            images.0[i] = Some(Arc::new(pixmap));
+            images.0[i] = Some(Arc::new(raster::pixmap(pixels)?));
         }
         Ok(images)
     }

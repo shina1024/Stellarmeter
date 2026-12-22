@@ -1,3 +1,4 @@
+mod bar;
 mod bitmap;
 mod button;
 pub use button::ButtonEvent;
@@ -50,11 +51,7 @@ pub enum Kind {
     Bitmap(Box<bitmap::Bitmap>),
     Button(button::Button),
     Graph(Box<graph::Graph>),
-    Bar {
-        color: u32,
-        key: String,
-        vertical: bool,
-    },
+    Bar(bar::Bar),
     Solid,
     Image(Box<Picture>),
     Shape(std::sync::Arc<crate::vector::Drawing>),
@@ -108,24 +105,7 @@ impl Meter {
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(
                 opts, &mut w, &mut h, matrix,
             )?)),
-            "bar" => {
-                let key = get("measurename").to_ascii_lowercase();
-                ensure!(values.contains_key(&key), "unknown bar measure {key}");
-                let vertical = match opts
-                    .get("barorientation")
-                    .map(|s| s.to_ascii_lowercase())
-                    .as_deref()
-                {
-                    Some("horizontal") => false,
-                    None | Some("vertical") => true,
-                    _ => bail!("unknown BarOrientation"),
-                };
-                Kind::Bar {
-                    key,
-                    vertical,
-                    color: color(opts, "barcolor", 0x00ff00ff)?,
-                }
-            }
+            "bar" => Kind::Bar(bar::Bar::parse(opts, values, &mut w, &mut h)?),
             "image" => {
                 let dynamic_name = opts.contains_key("imagename") && get("dynamicvariables") == "1";
                 let has_image = ["imagename", "measurename"]

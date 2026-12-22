@@ -95,8 +95,8 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Bar { key, .. } => {
-                let next = values[key].fraction as f32;
+            Kind::Bar(bar) => {
+                let next = values[&bar.key].fraction as f32;
                 if self.fraction != next {
                     self.fraction = next;
                     changed = true;
