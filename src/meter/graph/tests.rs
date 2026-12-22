@@ -103,3 +103,81 @@ fn relayout_after_measuring_a_string_does_not_duplicate_a_graph_sample() -> Resu
     }
     Ok(())
 }
+
+fn texture(dir: &std::path::Path, name: &str, id: u8, w: u32, h: u32) -> Result<()> {
+    let pixels = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([id, x as u8, y as u8, 255]));
+    pixels.save(dir.join(name))?;
+    Ok(())
+}
+
+#[test]
+fn histogram_reveals_fixed_texture_coordinates_as_history_moves() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (name, id) in [("low.png", 25), ("high.png", 80), ("mixed.png", 150)] {
+        texture(dir.path(), name, id, 4, 8)?;
+    }
+    let base = dir.path().display();
+    let (mut hist, mut values) = graph(
+        true,
+        &format!(
+            "PrimaryImagePath={base}\nPrimaryImage=low\nSecondaryImagePath={base}\nSecondaryImage=high.png\nBothImagePath={base}\nBothImage=mixed.png"
+        ),
+    )?;
+    assert_eq!(hist.image_size(), Some((4., 8.)));
+    hist.update(&values, (4., 8.))?;
+    assert!(hist.drawing.texture.is_some());
+    let first = hist.drawing.rasterize()?.0;
+    assert_eq!(first[(3, 3)][3], 0);
+    assert_eq!(first[(3, 4)].0, [25, 3, 4, 255]);
+    assert_eq!(first[(3, 6)].0, [150, 3, 6, 255]);
+    values.get_mut("one").unwrap().value = 1.;
+    values.get_mut("two").unwrap().value = 7.;
+    hist.update(&values, (4., 8.))?;
+    let next = hist.drawing.rasterize()?.0;
+    assert_eq!(next[(2, 4)].0, [25, 2, 4, 255]);
+    assert_eq!(next[(2, 7)].0, [150, 2, 7, 255]);
+    assert_eq!(next[(3, 1)].0, [80, 3, 1, 255]);
+    assert_eq!(next[(1, 7)][3], 0);
+    Ok(())
+}
+
+#[test]
+fn histogram_uses_cropped_image_dimensions_and_prefixed_filters() -> Result<()> {
+    use crate::{measure::Clock, meter::Kind, skin::Skin};
+    use chrono::{Local, Locale};
+    let dir = tempfile::tempdir()?;
+    let assets = dir.path().join("icons");
+    std::fs::create_dir(&assets)?;
+    texture(&assets, "band.png", 85, 6, 5)?;
+    let path = dir.path().join("histogram.ini");
+    std::fs::write(
+        &path,
+        "[Rainmeter]\nUpdate=-1\n[Data]\nMeasure=Calc\nFormula=100\nMaxValue=100\n[Meter]\nMeter=Histogram\nMeasureName=Data\nW=99\nH=55\nPadding=1,2,3,4\nPrimaryImage=band\nPrimaryImagePath=icons\nPrimaryImageCrop=1,2,4,3\nPrimaryImageFlip=Horizontal\nPrimaryImageTint=FF00FF\nGraphStart=Left",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.tick(Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    })?;
+    let meter = &skin.layers[0].meter;
+    assert_eq!((meter.w, meter.h), (8., 9.));
+    let Kind::Graph(hist) = &meter.kind else {
+        unreachable!()
+    };
+    let image = hist.drawing.rasterize()?.0;
+    assert_eq!(image[(0, 0)].0, [85, 0, 2, 255]);
+    assert_eq!(image[(0, 2)].0, [85, 0, 4, 255]);
+    Ok(())
+}
+
+#[test]
+fn paired_histogram_rejects_missing_or_mismatched_images() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    texture(dir.path(), "first.png", 45, 4, 4)?;
+    texture(dir.path(), "other.png", 84, 3, 4)?;
+    let base = dir.path().display();
+    let raw = format!("PrimaryImage={base}/first.png\nSecondaryImage={base}/first.png");
+    assert!(graph(true, &raw).is_err());
+    assert!(graph(true, &format!("{raw}\nBothImage={base}/other.png")).is_err());
+    Ok(())
+}

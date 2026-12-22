@@ -148,7 +148,7 @@ impl Ini {
         if merged.get("meter").is_some_and(|kind| {
             matches!(
                 kind.to_ascii_lowercase().as_str(),
-                "image" | "rotator" | "button" | "bitmap"
+                "image" | "rotator" | "button" | "bitmap" | "histogram"
             )
         }) && let Some(dir) = self.builtins.get("currentpath")
         {
@@ -159,7 +159,12 @@ impl Ini {
             {
                 merged.insert("imagepath".into(), legacy);
             }
-            for key in ["imagepath", "maskimagepath"] {
+            let paths: &[&str] = if merged["meter"].eq_ignore_ascii_case("histogram") {
+                &["primaryimagepath", "secondaryimagepath", "bothimagepath"]
+            } else {
+                &["imagepath", "maskimagepath"]
+            };
+            for &key in paths {
                 let directory = Path::new(dir).join(merged.get(key).map_or("", String::as_str));
                 merged.insert(key.into(), directory.to_string_lossy().into_owned());
             }

@@ -127,7 +127,7 @@ cargo run -- --check examples/Agenda.ini
 - String の Prefix、Postfix、TrailingSpaces、FontWeight と、StringEffect の Shadow・Border、FontEffectColor を扱います。フォントによって字形や改行位置が Rainmeter と異なる場合があります。
 - `@Resources\Fonts` 直下の TTF / OTF と、旧式の `LocalFont`・`LocalFont2` などで指定したフォントは、`FontFace` にファミリー名を指定して使えます。Windows にはインストールせず、プレビューを含む同じプロセスの全スキンで共有します。ファイルはローカルの 64 MiB 以下のものが対象です。読み込み済みのファイルを差し替えた場合はアプリを再起動してください。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。
-- Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。ヒストグラムの画像塗りには未対応です。
+- Line の複数系列・Scale・線幅・接合部・水平目盛り、Histogram の 1 系列・2 系列と重なりの色。両方で AutoScale・GraphStart・GraphOrientation・Flip を指定できます。Histogram では PrimaryImage、SecondaryImage、BothImage で系列ごとの画像を指定できます。PrimaryImage の加工後の寸法が W と H より優先されます。2 系列で画像を使う場合は、同じ寸法の 3 枚を指定してください。各画像に個別の ImagePath、ImageCrop、ImageTint、GreyScale などを指定できます。
 - Roundline の針と扇形・円環、ValueRemainder、StartAngle と RotationAngle、ControlAngle・ControlStart・ControlLength と各 Shift
 - `TransformationMatrix` の 6 要素でメーターを拡大縮小・反転・傾斜・移動できます。描画はスキン左上を基準とし、レイアウトと通常のクリック判定には変換前の座標を使います。Shape のクリック判定はメーター内の図形座標に行列を適用します。
 - String の `Angle` はラジアンで指定します。文字揃えに応じて上辺の左端・中央・右端を中心に文字だけが回転します。

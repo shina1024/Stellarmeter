@@ -1,4 +1,5 @@
 mod draw;
+mod images;
 use super::{Fill, color};
 use crate::{formula::number, ini::Options, measure::Readings, vector::Drawing};
 use anyhow::{Context, Result, bail, ensure};
@@ -21,6 +22,7 @@ enum GraphKind {
     },
     Histogram {
         overlap: Fill,
+        images: images::Images,
     },
 }
 
@@ -96,6 +98,7 @@ impl Graph {
         let kind = if hist {
             GraphKind::Histogram {
                 overlap: Fill::solid(color(opts, "bothcolor", 0xffff00ff)?),
+                images: images::Images::load(opts, count)?,
             }
         } else {
             let join = match opts
@@ -127,6 +130,13 @@ impl Graph {
             flip: enabled("flip"),
             drawing: Arc::default(),
         })
+    }
+
+    pub fn image_size(&self) -> Option<(f32, f32)> {
+        match &self.kind {
+            GraphKind::Histogram { images, .. } => images.size(),
+            GraphKind::Lines { .. } => None,
+        }
     }
 
     pub fn discard_latest(&mut self) {
@@ -184,7 +194,10 @@ impl Graph {
                 }
                 self.lines(&mut drawing, w, h, stroke)?;
             }
-            GraphKind::Histogram { overlap } => self.histogram(&mut drawing, w, h, *overlap)?,
+            GraphKind::Histogram { overlap, images } => {
+                self.histogram(&mut drawing, w, h, *overlap, images)?;
+                drawing.cache_texture()?;
+            }
         }
         self.drawing = Arc::new(drawing);
         Ok(())

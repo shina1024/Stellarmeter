@@ -57,6 +57,7 @@ impl Widget {
                     .filter_map(|layer| match &layer.meter.kind {
                         Kind::Image(pic) => pic.image.as_ref(),
                         Kind::Shape(shape) => shape.texture.as_ref().map(|t| &t.image),
+                        Kind::Graph(graph) => graph.drawing.texture.as_ref().map(|t| &t.image),
                         Kind::Rotator(hand) => hand.image.as_ref(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
                         Kind::Button(button) => Some(button.image()),
@@ -87,7 +88,14 @@ fn paint(fill: crate::meter::Fill) -> Background {
     )
 }
 
-fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
+fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> AnyElement {
+    if let Some(texture) = &drawing.texture {
+        return img(texture.image.clone())
+            .absolute()
+            .left(px(texture.x))
+            .top(px(texture.y))
+            .into_any_element();
+    }
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -113,6 +121,7 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> impl IntoElement {
         },
     )
     .size_full()
+    .into_any_element()
 }
 
 impl Widget {
@@ -194,16 +203,7 @@ impl Widget {
                     }
                 }
                 Kind::Shape(drawing) => {
-                    if let Some(texture) = &drawing.texture {
-                        layer = layer.child(
-                            img(texture.image.clone())
-                                .absolute()
-                                .left(px(texture.x))
-                                .top(px(texture.y)),
-                        );
-                    } else {
-                        layer = layer.child(vector(drawing.clone()));
-                    }
+                    layer = layer.child(vector(drawing.clone()));
                 }
                 Kind::Image(pic) => {
                     let fit = match pic.fit {

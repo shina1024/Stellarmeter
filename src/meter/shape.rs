@@ -218,7 +218,7 @@ pub fn parse(
         *h = drawing.height.max(1.);
     }
     drawing.cache_hitboxes(matrix)?;
-    drawing.cache_gradients()?;
+    drawing.cache_texture()?;
     Ok(drawing)
 }
 

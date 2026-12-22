@@ -40,6 +40,16 @@ impl Mesh {
                 &solid
             }
             Brush::Gradient(paint) => paint.as_ref(),
+            Brush::Image(image) => {
+                solid.shader = tiny_skia::Pattern::new(
+                    image.as_ref().as_ref(),
+                    tiny_skia::SpreadMode::Pad,
+                    tiny_skia::FilterQuality::Nearest,
+                    1.,
+                    Transform::identity(),
+                );
+                &solid
+            }
         };
         pixels.fill_path(&path, paint, FillRule::Winding, transform, None);
     }
@@ -82,11 +92,11 @@ impl Drawing {
         Ok((into_rgba(pixels)?, x, y))
     }
 
-    pub fn cache_gradients(&mut self) -> Result<()> {
+    pub fn cache_texture(&mut self) -> Result<()> {
         if self
             .meshes
             .iter()
-            .any(|mesh| matches!(mesh.brush, Brush::Gradient(_)))
+            .any(|mesh| !matches!(mesh.brush, Brush::Color(_)))
         {
             let (pixels, x, y) = self.rasterize()?;
             self.texture = Some(Texture {

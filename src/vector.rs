@@ -17,6 +17,7 @@ use lyon::{
 pub enum Brush {
     Color(Fill),
     Gradient(Box<tiny_skia::Paint<'static>>),
+    Image(std::sync::Arc<tiny_skia::Pixmap>),
 }
 
 impl From<Fill> for Brush {
@@ -29,7 +30,7 @@ impl Brush {
     fn visible(&self) -> bool {
         match self {
             Self::Color(fill) => (fill.start | fill.end) & 255 != 0,
-            Self::Gradient(_) => true,
+            Self::Gradient(_) | Self::Image(_) => true,
         }
     }
 

@@ -90,11 +90,13 @@ impl Meter {
                 }
                 Kind::String(label)
             }
-            kind @ ("line" | "histogram") => Kind::Graph(Box::new(graph::Graph::parse(
-                opts,
-                values,
-                kind == "histogram",
-            )?)),
+            kind @ ("line" | "histogram") => {
+                let graph = graph::Graph::parse(opts, values, kind == "histogram")?;
+                if let Some(size) = graph.image_size() {
+                    (w, h) = size;
+                }
+                Kind::Graph(Box::new(graph))
+            }
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
             "button" => Kind::Button(button::Button::parse(opts, &mut w, &mut h)?),
             "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse(

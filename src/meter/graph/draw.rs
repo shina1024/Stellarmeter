@@ -66,7 +66,14 @@ impl Graph {
         Ok(())
     }
 
-    pub(super) fn histogram(&self, out: &mut Drawing, w: f32, h: f32, overlap: Fill) -> Result<()> {
+    pub(super) fn histogram(
+        &self,
+        out: &mut Drawing,
+        w: f32,
+        h: f32,
+        overlap: Fill,
+        images: &super::images::Images,
+    ) -> Result<()> {
         let mut primary = VertexBuffers::new();
         let mut secondary = VertexBuffers::new();
         let mut both = VertexBuffers::new();
@@ -97,10 +104,10 @@ impl Graph {
             bar(&mut secondary, shared, b)?;
             bar(&mut both, 0., shared)?;
         }
-        out.push(self.series[0].ink, primary);
+        out.push(images.brush(0, self.series[0].ink), primary);
         if let Some(series) = self.series.get(1) {
-            out.push(series.ink, secondary);
-            out.push(overlap, both);
+            out.push(images.brush(1, series.ink), secondary);
+            out.push(images.brush(2, overlap), both);
         }
         Ok(())
     }
