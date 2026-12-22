@@ -7,9 +7,18 @@ use anyhow::{Context, Result, ensure};
 use setting::{Case, Setting};
 use std::{collections::BTreeMap, ops::Range};
 
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub color: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
     pub color: Option<u32>,
+    pub gradient: Option<(usize, usize)>,
+    pub shadows: Vec<usize>,
     pub face: Option<String>,
     pub size: Option<f32>,
     pub weight: Option<u16>,
@@ -70,6 +79,36 @@ impl Inline {
         })
     }
 
+    pub fn at(&self, index: usize) -> Option<&Style> {
+        self.spans
+            .get(self.spans.partition_point(|span| span.range.end <= index))
+            .map(|span| &span.style)
+    }
+
+    pub fn painted(&self) -> bool {
+        self.spans
+            .iter()
+            .any(|span| span.style.gradient.is_some() || !span.style.shadows.is_empty())
+    }
+
+    pub fn gradient(&self, index: usize) -> Option<&crate::meter::gradient::Ramp> {
+        if let Setting::Gradient(ramp) = &self.rules.get(index)?.setting {
+            Some(ramp)
+        } else {
+            None
+        }
+    }
+
+    pub fn shadows(&self) -> impl Iterator<Item = (usize, &Shadow)> {
+        self.rules.iter().enumerate().filter_map(|(i, rule)| {
+            if let Setting::Shadow(shadow) = &rule.setting {
+                Some((i, shadow))
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn format(&mut self, text: String) -> Result<(String, bool)> {
         if self.rules.is_empty() || text.is_empty() {
             let changed = !self.spans.is_empty();
@@ -77,8 +116,8 @@ impl Inline {
             return Ok((text, changed));
         }
         let mut styles = BTreeMap::from([(0, Style::default()), (text.len(), Style::default())]);
-        for rule in &self.rules {
-            rule.apply(&text, &mut styles)?;
+        for (i, rule) in self.rules.iter().enumerate() {
+            rule.apply(&text, &mut styles, i)?;
         }
         let mut spans = Vec::<Span>::new();
         let mut output = String::with_capacity(text.len());
@@ -106,7 +145,7 @@ impl Inline {
 }
 
 impl Rule {
-    fn apply(&self, text: &str, styles: &mut BTreeMap<usize, Style>) -> Result<()> {
+    fn apply(&self, text: &str, styles: &mut BTreeMap<usize, Style>, rule: usize) -> Result<()> {
         let mut apply = |range: Range<usize>| -> Result<()> {
             if range.is_empty() {
                 return Ok(());
@@ -123,7 +162,7 @@ impl Rule {
             }
             let start = range.start;
             for (_, style) in styles.range_mut(range) {
-                self.setting.apply(style, start);
+                self.setting.apply(style, start, rule);
             }
             Ok(())
         };

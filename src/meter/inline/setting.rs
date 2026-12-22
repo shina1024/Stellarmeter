@@ -1,4 +1,5 @@
-use super::{Slant, Style};
+use super::{Shadow, Slant, Style};
+use crate::meter::gradient::Ramp;
 use crate::{formula::number, meter::fill::color_value};
 use anyhow::{Context, Result, ensure};
 
@@ -12,6 +13,8 @@ pub(super) enum Case {
 
 pub(super) enum Setting {
     Color(u32),
+    Gradient(Ramp),
+    Shadow(Shadow),
     Size(f32),
     Face(String),
     Weight(u16),
@@ -30,6 +33,20 @@ impl Setting {
         let value = fields.next().unwrap_or_default();
         let result = match key.as_str() {
             "color" => Self::Color(color_value(value)?),
+            "gradientcolor" | "gradientcolor1" => {
+                Self::Gradient(Ramp::parse(value, fields, key.ends_with('1'))?)
+            }
+            "shadow" => {
+                let x = number(value)? as f32;
+                let y = number(fields.next().context("missing Shadow Y offset")?)? as f32;
+                let blur = number(fields.next().context("missing Shadow blur")?)? as f32;
+                let color = color_value(fields.next().context("missing Shadow color")?)?;
+                ensure!(
+                    x.abs() <= 16384. && y.abs() <= 16384. && (0.0..=250.0).contains(&blur),
+                    "invalid Shadow parameters"
+                );
+                Self::Shadow(Shadow { x, y, blur, color })
+            }
             "size" => {
                 let size = number(value)? as f32;
                 ensure!(size > 0. && size <= 12288., "invalid inline font size");
@@ -81,9 +98,18 @@ impl Setting {
         Ok(Some(result))
     }
 
-    pub fn apply(&self, style: &mut Style, start: usize) {
+    pub fn apply(&self, style: &mut Style, start: usize, rule: usize) {
         match self {
             Self::Color(c) => style.color = Some(*c),
+            Self::Gradient(_) => {
+                style.gradient = Some((rule, start));
+                style.color = None;
+            }
+            Self::Shadow(_) => {
+                if style.shadows.last() != Some(&rule) {
+                    style.shadows.push(rule);
+                }
+            }
             Self::Face(face) => style.face = Some(face.clone()),
             Self::Size(size) => style.size = Some(*size),
             Self::Weight(w) => style.weight = Some(*w),

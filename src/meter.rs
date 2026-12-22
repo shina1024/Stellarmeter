@@ -11,6 +11,7 @@ mod numeric;
 use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;
+mod gradient;
 mod graph;
 pub mod inline;
 pub use fill::{Fill, color, components, edges};

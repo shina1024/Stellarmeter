@@ -115,3 +115,58 @@ fn invalid_settings_and_byte_splitting_patterns_report_errors() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn gradient_captures_restart_and_overlapping_formatting_keeps_the_original_range() -> Result<()> {
+    let mut style = inline(&[
+        ("GradientColor | 180 | FFA264 ; 0 | 73DDCE ; 1", "(blue)"),
+        ("Underline", "lu"),
+        ("Color | 546088", "e"),
+    ])?;
+    let (text, changed) = style.format("blue / blue".into())?;
+    assert!(changed && style.painted());
+    let key = style.at(0).unwrap().gradient;
+    assert_eq!(key, Some((0, 0)));
+    assert_eq!(style.at(1).unwrap().gradient, key);
+    assert!(style.at(1).unwrap().underline);
+    assert_eq!(style.at(3).unwrap().color, Some(0x546088ff));
+    assert_eq!(style.at(4).unwrap().gradient, None);
+    assert_eq!(style.at(7).unwrap().gradient, Some((0, 7)));
+    assert!(!style.format(text)?.1);
+    assert!(style.format("plain".into())?.1);
+    assert!(!style.painted());
+    Ok(())
+}
+
+#[test]
+fn multiple_shadows_follow_captures_through_case_expansion() -> Result<()> {
+    let mut style = inline(&[
+        ("Case | Upper", "ß"),
+        ("Shadow | 3 | -2 | 1.5 | 100,80,60,128", "(ß)"),
+        ("Shadow | 0 | 3 | 0 | 447799", "ßa"),
+    ])?;
+    let (text, _) = style.format("ßa".into())?;
+    assert_eq!(text, "SSa");
+    assert_eq!(style.at(0).unwrap().shadows, [1, 2]);
+    assert_eq!(style.at(1).unwrap().shadows, [1, 2]);
+    assert_eq!(style.at(2).unwrap().shadows, [2]);
+    let shadow = style.shadows().next().unwrap().1;
+    assert_eq!(
+        (shadow.x, shadow.y, shadow.blur, shadow.color),
+        (3., -2., 1.5, 0x64503c80)
+    );
+    Ok(())
+}
+
+#[test]
+fn malformed_inline_paints_report_the_setting_name() {
+    for setting in [
+        "GradientColor | 0 | FF0000 ; 1",
+        "GradientColor1 | 90 | Bad ; 0 | FFFFFF ; 1",
+        "Shadow | 0 | 0 | -1 | FFFFFF",
+        "Shadow | 0 | 2",
+    ] {
+        let err = inline(&[(setting, "")]).err().unwrap();
+        assert!(err.to_string().contains("InlineSetting"));
+    }
+}

@@ -31,8 +31,9 @@ pub(super) fn parse(opts: &Options) -> Result<Transform> {
 }
 
 impl Meter {
-    pub fn transformed(&self) -> bool {
-        !self.matrix.is_identity() || matches!(&self.kind, Kind::String(label) if label.angle!=0.)
+    pub fn needs_texture(&self) -> bool {
+        !self.matrix.is_identity()
+            || matches!(&self.kind, Kind::String(label) if label.angle!=0. || label.inline.painted())
     }
 
     pub fn content_matrix(&self) -> Transform {

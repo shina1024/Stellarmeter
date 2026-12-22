@@ -30,6 +30,7 @@ struct Piece {
 
 #[derive(Default)]
 pub(super) struct Row {
+    start: usize,
     pieces: Vec<Piece>,
     pub width: f32,
     ascent: f32,
@@ -38,7 +39,10 @@ pub(super) struct Row {
 
 impl Layout<'_> {
     pub fn shape(&self, text: &str, start: usize, elided: bool) -> Row {
-        let mut row = Row::default();
+        let mut row = Row {
+            start,
+            ..Row::default()
+        };
         let spans = &self.label.inline.spans;
         let fallback = Style::default();
         let mut runs = Vec::new();

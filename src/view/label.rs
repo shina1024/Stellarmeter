@@ -1,4 +1,5 @@
 mod row;
+mod shadow;
 mod spacing;
 mod wrapping;
 use crate::meter::{Label, TextEffect, Vertical};
@@ -104,6 +105,22 @@ struct Pass {
     origin: Point<Pixels>,
     width: f32,
     rows: Vec<Row>,
+}
+
+impl Pass {
+    fn rasterize(
+        &self,
+        canvas: &mut row::Canvas,
+        align: crate::meter::Align,
+        at: Point<Pixels>,
+    ) -> anyhow::Result<()> {
+        let mut origin = at + self.origin;
+        for line in &self.rows {
+            line.rasterize(origin, align, self.width, canvas)?;
+            origin.y += px(line.height());
+        }
+        Ok(())
+    }
 }
 
 fn passes(
@@ -240,13 +257,18 @@ fn draw_text(
         target,
         clip: clip.as_ref(),
         matrix,
+        inline: None,
+        shadow: None,
     };
-    for pass in passes(painter.window, label, text, (w, h), painter.accurate, true) {
-        let mut origin = point(px(x), px(y)) + pass.origin;
-        for line in pass.rows {
-            line.rasterize(origin, label.align, pass.width, &mut canvas)?;
-            origin.y += px(line.height());
+    let passes = passes(painter.window, label, text, (w, h), painter.accurate, true);
+    let at = point(px(x), px(y));
+    if let Some((text, effects)) = passes.split_last() {
+        shadow::draw(&mut canvas, label, text, at)?;
+        for effect in effects {
+            effect.rasterize(&mut canvas, label.align, at)?;
         }
+        canvas.inline = Some(&label.inline);
+        text.rasterize(&mut canvas, label.align, at)?;
     }
     Ok(())
 }

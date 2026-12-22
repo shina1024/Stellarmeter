@@ -91,7 +91,7 @@ impl Widget {
         let needed = |layer: &Layer| {
             !layer.hidden
                 && layer.container.is_none()
-                && (!layer.children.is_empty() || layer.meter.transformed())
+                && (!layer.children.is_empty() || layer.meter.needs_texture())
         };
         self.composites
             .0

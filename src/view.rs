@@ -130,7 +130,7 @@ impl Widget {
                 continue;
             }
             let meter = &state.meter;
-            if !state.children.is_empty() || meter.transformed() {
+            if !state.children.is_empty() || meter.needs_texture() {
                 if let Some(texture) = self.composites.texture(index) {
                     root = root.child(
                         img(texture.image.clone())

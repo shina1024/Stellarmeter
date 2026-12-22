@@ -123,7 +123,7 @@ cargo run -- --check examples/Agenda.ini
 - `[\9733]` と `[\x2605]` のような文字参照で記号を表示できます。`[\[#Glyph]]` や `[\[&Code]]` のように変数や Measure から文字コードを取得することもできます。
 - String の W・H は省略した軸ごとに文字列を実測します。StringAlign の上下左右・中央揃え、空白区切りの単語の均等割り付け（Justify）、相対座標 r / R に対応します。ClipString=1 / 2 は文字幅に応じて改行し、収まらない部分に省略記号を付けます。ClipString=2 では ClipStringW・ClipStringH で上限を指定できます。
 - 既定の文字組みでは文字間と左右・下部の余白を加味し、`AccurateText=1` でその余白を外します。文字幅の実測値は折り返しと相対配置にも使用します。
-- String の `InlineSetting` と `InlinePattern` は番号付き指定と正規表現のキャプチャに対応します。Color、Face、Size、Weight、Case、CharacterSpacing、Italic、Oblique、Underline、Strikethrough、Typography、None を組み合わせられます。OpenType 機能の効果はフォントによって異なります。部分的な Shadow、GradientColor、Stretch は未対応です。
+- String の `InlineSetting` と `InlinePattern` は番号付き指定と正規表現のキャプチャに対応します。Color、GradientColor、GradientColor1、Shadow、Face、Size、Weight、Case、CharacterSpacing、Italic、Oblique、Underline、Strikethrough、Typography、None を組み合わせられます。OpenType 機能の効果はフォントによって異なります。グラデーションは一致した範囲ごと、折り返しや改行では行ごとに描きます。Shadow は色、透明度、位置とぼかしを指定できます。Stretch は未対応です。
 - String の Prefix、Postfix、TrailingSpaces、FontWeight と、StringEffect の Shadow・Border、FontEffectColor を扱います。フォントによって字形や改行位置が Rainmeter と異なる場合があります。
 - `@Resources\Fonts` 直下の TTF / OTF と、旧式の `LocalFont`・`LocalFont2` などで指定したフォントは、`FontFace` にファミリー名を指定して使えます。Windows にはインストールせず、プレビューを含む同じプロセスの全スキンで共有します。ファイルはローカルの 64 MiB 以下のものが対象です。読み込み済みのファイルを差し替えた場合はアプリを再起動してください。
 - 初回に表示範囲を決め、`DynamicWindowSize=1` で更新時にもウィンドウを伸縮します。`SkinWidth` と `SkinHeight` を指定した軸は固定します。

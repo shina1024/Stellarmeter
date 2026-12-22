@@ -23,7 +23,14 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
             Rect::from_ltrb(left, top, right, bottom)?
         }
         Kind::String(label) => {
-            Rect::from_xywh(x, y, w, h)?.outset(label.size * 0.5 + 2., label.size * 0.5 + 2.)?
+            let pad = label.size * 0.5 + 2.;
+            let (dx, dy) = label.inline.shadows().fold((pad, pad), |(x, y), (_, s)| {
+                (
+                    x.max(s.x.abs() + s.blur * 3. + 2.),
+                    y.max(s.y.abs() + s.blur * 3. + 2.),
+                )
+            });
+            Rect::from_xywh(x, y, w, h)?.outset(dx, dy)?
         }
         Kind::Rotator(hand) if hand.image.is_some() => {
             let size = hand.image.as_ref()?.size(0);
