@@ -309,6 +309,110 @@ fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
 }
 
 #[test]
+fn default_update_divider_applies_to_measures_and_meters_until_overridden() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Rainmeter]
+DefaultUpdateDivider=2
+[Slow]
+Measure=Calc
+Formula=Counter
+[Fast]
+Measure=Calc
+Formula=Counter
+UpdateDivider=1
+[SlowLabel]
+Meter=String
+MeasureName=Slow
+Text=%1
+[FastLabel]
+Meter=String
+MeasureName=Fast
+UpdateDivider=1
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    for (slow, fast) in [(1., 1.), (1., 2.), (3., 3.)] {
+        skin.tick(morning())?;
+        assert_eq!(skin.measures.values["slow"].value, slow);
+        assert_eq!(skin.measures.values["fast"].value, fast);
+        assert_eq!(layer(&skin, "slowlabel").text, slow.to_string());
+        assert_eq!(layer(&skin, "fastlabel").text, fast.to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn invisible_updates_skip_then_advance_dividers_and_visibility_actions_see_the_new_state()
+-> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Rainmeter]
+Update=1000 | Invisible 2000
+OnVisibilityChangeAction=[!SetVariable Visibility "[$SkinVisible]"]
+DefaultUpdateDivider=2
+[Count]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Count
+Text=%1
+UpdateDivider=1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let start = std::time::Instant::now();
+    assert!(skin.tick_scheduled(morning(), start)?.is_some());
+    assert_eq!(skin.measures.values["count"].value, 1.);
+    assert_eq!(skin.ini.variable("$skinvisible"), Some("1"));
+
+    let change = skin.set_visibility(crate::skin::Visibility::Hidden);
+    assert!(!change.action);
+    assert!(!change.resume);
+    assert_eq!(skin.ini.variable("$skinvisible"), Some("0"));
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(1000))?
+            .is_none()
+    );
+    assert_eq!(skin.measures.values["count"].value, 1.);
+
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(2000))?
+            .is_some()
+    );
+    assert_eq!(skin.measures.values["count"].value, 2.);
+    assert_eq!(layer(&skin, "label").text, "2");
+
+    let change = skin.set_visibility(crate::skin::Visibility::Visible);
+    assert!(change.action);
+    assert!(!change.resume);
+    skin.window_event(WindowEvent::VisibilityChanged, morning())?;
+    assert_eq!(skin.ini.variable("visibility"), Some("1"));
+
+    let change = skin.set_visibility(crate::skin::Visibility::Hidden);
+    assert!(change.action);
+    skin.window_event(WindowEvent::VisibilityChanged, morning())?;
+    assert_eq!(skin.ini.variable("visibility"), Some("0"));
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(2500))?
+            .is_none()
+    );
+
+    let change = skin.set_visibility(crate::skin::Visibility::Visible);
+    assert!(change.action);
+    assert!(change.resume);
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(2501))?
+            .is_some()
+    );
+    assert_eq!(skin.measures.values["count"].value, 3.);
+    assert_eq!(layer(&skin, "label").text, "3");
+    skin.window_event(WindowEvent::VisibilityChanged, morning())?;
+    assert_eq!(skin.ini.variable("visibility"), Some("1"));
+    Ok(())
+}
+
+#[test]
 fn media_key_measure_and_send_key_bang_emit_key_effects() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"

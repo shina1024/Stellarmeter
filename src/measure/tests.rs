@@ -10,7 +10,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         ("updatedivider".into(), "2".into()),
     ]);
     let mut measure = Measure::parse(&opts)?;
-    let mut schedule = Schedule::parse(&opts)?;
+    let mut schedule = Schedule::parse_with_default(&opts, 1)?;
     let mut reading = Reading::default();
     let mut frame = Frame {
         displays: &Default::default(),

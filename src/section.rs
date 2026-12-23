@@ -10,6 +10,7 @@ pub struct Section {
     pub name: String,
     pub options: Options,
     pub schedule: Schedule,
+    default_divider: i32,
     pub dirty: bool,
     pub references_geometry: bool,
 }
@@ -17,10 +18,12 @@ pub struct Section {
 impl Section {
     pub fn new(ini: &Ini, name: &str, values: &Readings) -> Result<Self> {
         let (options, references_geometry) = resolved(ini, name, values)?;
+        let default_divider = default_update_divider(ini)?;
         Ok(Self {
             name: name.into(),
-            schedule: Schedule::parse(&options)?,
+            schedule: Schedule::parse_with_default(&options, default_divider)?,
             options,
+            default_divider,
             dirty: false,
             references_geometry,
         })
@@ -42,7 +45,7 @@ impl Section {
             return Ok(None);
         }
         let parsed = parse(&options).with_context(|| format!("[{}]", self.name))?;
-        let mut schedule = Schedule::parse(&options)?;
+        let mut schedule = Schedule::parse_with_default(&options, self.default_divider)?;
         schedule.reset();
         self.schedule = schedule;
         self.options = options;
@@ -76,6 +79,10 @@ impl Section {
             self.schedule.due()
         }
     }
+
+    pub fn advance(&mut self, skipped: u64) {
+        self.schedule.advance(skipped);
+    }
 }
 
 #[derive(Clone)]
@@ -91,8 +98,10 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let divider = opts.get("updatedivider").map_or(Ok(1), |v| v.parse())?;
+    pub fn parse_with_default(opts: &Options, default_divider: i32) -> Result<Self> {
+        let divider = opts
+            .get("updatedivider")
+            .map_or(Ok(default_divider), |v| v.parse())?;
         ensure!(divider != 0, "UpdateDivider must be nonzero");
         Ok(Self {
             divider,
@@ -117,6 +126,31 @@ impl Schedule {
             }
         }
     }
+
+    pub fn advance(&mut self, skipped: u64) {
+        if self.divider > 0
+            && let Some(remaining) = self.remaining
+        {
+            let divider = self.divider as u64;
+            self.remaining = Some(((remaining as u64 + skipped % divider) % divider) as u32);
+        }
+    }
+}
+
+fn default_update_divider(ini: &Ini) -> Result<i32> {
+    let Some(raw) = ini
+        .section("rainmeter")
+        .ok()
+        .and_then(|options| options.get("defaultupdatedivider"))
+    else {
+        return Ok(1);
+    };
+    let divider: i32 = ini
+        .expand(raw, "rainmeter")?
+        .parse()
+        .context("DefaultUpdateDivider")?;
+    ensure!(divider != 0, "DefaultUpdateDivider must be nonzero");
+    Ok(divider)
 }
 
 fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)> {

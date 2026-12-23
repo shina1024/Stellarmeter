@@ -1,5 +1,6 @@
 mod dispatch;
 mod lifecycle;
+mod system;
 
 use crate::{Widget, background, cli::Flags, desktop, skin::Skin, system_locale};
 use anyhow::{Context as _, Result};
@@ -23,6 +24,7 @@ fn quit_if_idle(cx: &mut App) {
 
 pub fn install(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
+    system::install(cx);
     cx.set_global(Opening::default());
     cx.set_global(dispatch::Dispatcher::default());
     cx.on_window_closed(|cx, _| quit_if_idle(cx)).detach();
@@ -148,7 +150,12 @@ impl Widget {
             cx.new(|cx| {
                 match desktop::setup(window, &self.path, &mut self.presentation, position) {
                     Ok(file) => {
-                        cx.observe_window_bounds(window, move |this: &mut Widget, window, _| {
+                        let mut scale = window.scale_factor();
+                        cx.observe_window_bounds(window, move |this: &mut Widget, window, cx| {
+                            if scale != window.scale_factor() {
+                                scale = window.scale_factor();
+                                cx.defer(system::refresh_displays);
+                            }
                             let position = desktop::bounds(window).and_then(|previous| {
                                 let mut area = this
                                     .presentation

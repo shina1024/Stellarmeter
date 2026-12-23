@@ -172,8 +172,30 @@ impl Ini {
         Ok(merged)
     }
 
+    pub fn update_displays(
+        &mut self,
+        displays: &crate::displays::Displays,
+        window: crate::displays::Area,
+    ) -> bool {
+        if &self.displays == displays {
+            return false;
+        }
+        let mut previous = Options::new();
+        self.displays.populate(&mut previous);
+        self.builtins.retain(|name, _| !previous.contains_key(name));
+        self.displays = displays.clone();
+        self.displays.populate(&mut self.builtins);
+        self.window_position(window);
+        true
+    }
+
     pub fn window_position(&mut self, area: crate::displays::Area) {
         self.displays.position(&mut self.builtins, area);
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        self.builtins
+            .insert("$skinvisible".into(), u8::from(visible).to_string());
     }
 
     pub fn extent(&mut self, width: f32, height: f32) {

@@ -7,6 +7,9 @@ pub enum WindowEvent {
     Focus,
     Unfocus,
     Close,
+    Wake,
+    DisplayChanged,
+    VisibilityChanged,
 }
 
 impl Skin {
@@ -15,6 +18,9 @@ impl Skin {
             WindowEvent::Focus => "onfocusaction",
             WindowEvent::Unfocus => "onunfocusaction",
             WindowEvent::Close => "oncloseaction",
+            WindowEvent::Wake => "onwakeaction",
+            WindowEvent::DisplayChanged => "ondisplaymetricschangeaction",
+            WindowEvent::VisibilityChanged => "onvisibilitychangeaction",
         };
         let mut work = Work::default();
         if let Some(action) = self.config.get(key) {

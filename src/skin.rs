@@ -4,7 +4,7 @@ mod layout;
 use crate::{
     ini::{Ini, Options},
     layer::Layer,
-    measure::Measures,
+    measure::{Clock, Measures},
     meter::{Bevel, Fill, components, edges},
     section::Section,
 };
@@ -12,13 +12,38 @@ use anyhow::{Context, Result, ensure};
 pub use context::ContextEntry;
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    Unknown,
+    Visible,
+    Occluded,
+    Hidden,
+}
+
+impl Visibility {
+    pub fn visible(self) -> bool {
+        !matches!(self, Self::Occluded | Self::Hidden)
+    }
+}
+
+pub struct VisibilityChange {
+    pub action: bool,
+    pub resume: bool,
+    pub shown: bool,
+}
 
 pub struct Skin {
     pub initialized: bool,
     pub focused: Option<usize>,
     pub update: Option<Duration>,
+    pub invisible_update: Option<Duration>,
+    pub visibility: Visibility,
+    skipped_updates: u64,
+    last_update: Option<Instant>,
     pub transition_update: u32,
     pub background: Option<PathBuf>,
     pub fill: Fill,
@@ -47,8 +72,8 @@ impl Skin {
     }
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
         let config = context::resolve_config(&ini)?;
-        let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
-        let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
+        let (update, invisible_update) =
+            parse_update(config.get("update").map(String::as_str).unwrap_or("1000"))?;
         let transition_update = config
             .get("transitionupdate")
             .map_or(Ok(100.), |value| crate::formula::number(value))?
@@ -99,11 +124,16 @@ impl Skin {
             layers.push(layer);
         }
         ensure!(!layers.is_empty(), "empty skin");
+        ini.set_visible(true);
         let mut skin = Self {
             frame,
             initialized: false,
             focused: None,
             update,
+            invisible_update,
+            visibility: Visibility::Unknown,
+            skipped_updates: 0,
+            last_update: None,
             transition_update,
             background,
             fill,
@@ -139,6 +169,55 @@ impl Skin {
         self.config = context::resolve_config(&self.ini)?;
         Ok(())
     }
+
+    pub fn tick_scheduled(
+        &mut self,
+        clock: Clock,
+        now: Instant,
+    ) -> Result<Option<crate::runtime::Effects>> {
+        if let Some(invisible) = self.invisible_update
+            && !self.visibility.visible()
+            && (invisible.is_zero()
+                || self
+                    .last_update
+                    .is_some_and(|last| now.saturating_duration_since(last) < invisible))
+        {
+            self.skipped_updates += 1;
+            return Ok(None);
+        }
+        if self.invisible_update.is_some() {
+            self.last_update = Some(now);
+        }
+        self.tick(clock).map(Some)
+    }
+
+    pub fn set_visibility(&mut self, visibility: Visibility) -> VisibilityChange {
+        let previous = self.visibility;
+        self.visibility = visibility;
+        self.ini.set_visible(visibility.visible());
+        VisibilityChange {
+            action: previous != Visibility::Unknown
+                && visibility != Visibility::Unknown
+                && previous != visibility,
+            resume: !previous.visible() && visibility.visible() && self.skipped_updates > 0,
+            shown: !previous.visible() && visibility.visible(),
+        }
+    }
+
+    pub(crate) fn advance_skipped(&mut self) {
+        if self.skipped_updates == 0 {
+            return;
+        }
+        let skipped = std::mem::take(&mut self.skipped_updates);
+        for section in self
+            .layers
+            .iter_mut()
+            .map(|layer| &mut layer.section)
+            .chain(self.measures.sections())
+        {
+            section.advance(skipped);
+        }
+    }
 }
 
 fn parse_drag_margins(opts: &Options) -> Result<[i32; 4]> {
@@ -163,6 +242,36 @@ fn parse_drag_margins(opts: &Options) -> Result<[i32; 4]> {
         "expected four values in DragMargins"
     );
     Ok(result)
+}
+
+fn parse_update(raw: &str) -> Result<(Option<Duration>, Option<Duration>)> {
+    let delimiter = raw.match_indices('|').find_map(|(index, _)| {
+        let rest = raw[index + 1..].trim_start();
+        rest.get(.."invisible".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("invisible"))
+            .then_some(index)
+    });
+    let (update, invisible) = match delimiter {
+        Some(index) => (&raw[..index], Some(&raw[index + 1..])),
+        None => (raw, None),
+    };
+    let value = crate::formula::number(update.trim()).context("Invalid Update")?;
+    let update = (value >= 0.).then(|| Duration::from_millis(value.max(16.) as u64));
+    let invisible = invisible
+        .map(|rest| -> Result<Duration> {
+            let rest = rest.trim_start();
+            let tail = rest
+                .get("invisible".len()..)
+                .filter(|_| {
+                    rest.get(.."invisible".len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("invisible"))
+                })
+                .context("Invalid Update: expected Invisible")?;
+            let value = crate::formula::number(tail.trim()).context("Invalid Invisible update")?;
+            Ok(Duration::from_millis(value.max(0.) as u64))
+        })
+        .transpose()?;
+    Ok((update, invisible))
 }
 
 #[cfg(test)]
@@ -248,6 +357,29 @@ mod tests {
     fn bad_format_fails_before_the_first_frame() -> Result<()> {
         let ini = Ini::parse(b"[Time]\nMeasure=Time\nFormat=%Q\n[Text]\nMeasureName=Time")?;
         assert!(Measures::parse(&ini).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn update_option_parses_invisible_interval_and_rejects_invalid_forms() -> Result<()> {
+        let parse = |raw: &str| {
+            let ini = Ini::parse(
+                format!("[Rainmeter]\nUpdate={raw}\n[Text]\nMeter=String\n").as_bytes(),
+            )?;
+            Skin::from_ini(ini, Path::new("."))
+        };
+        let skin = parse("1000 | Invisible (60*1000)")?;
+        assert_eq!(skin.update, Some(Duration::from_millis(1000)));
+        assert_eq!(skin.invisible_update, Some(Duration::from_millis(60000)));
+        let skin = parse("-1")?;
+        assert!(skin.update.is_none());
+        assert!(skin.invisible_update.is_none());
+        let skin = parse("1000 | Invisible 0")?;
+        assert_eq!(skin.invisible_update, Some(Duration::ZERO));
+        let skin = parse("(1000|2000)")?;
+        assert_eq!(skin.update, Some(Duration::from_millis(2040)));
+        assert!(parse("1000 | Visible 500").is_err());
+        assert!(parse("1000 | Invisible").is_err());
         Ok(())
     }
 }

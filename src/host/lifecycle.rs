@@ -87,10 +87,36 @@ impl Widget {
         }
     }
 
-    fn window_event(&mut self, event: WindowEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn window_event(
+        &mut self,
+        event: WindowEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.skin.window_event(event, self.clock()) {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("[{}] {event:?}: {error:#}", self.path.display()),
+        }
+    }
+
+    pub(super) fn visibility_changed(
+        &mut self,
+        state: crate::skin::Visibility,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing || !self.skin.initialized {
+            return;
+        }
+        let change = self.skin.set_visibility(state);
+        if change.resume {
+            self.refresh(window, cx);
+        }
+        if change.shown {
+            cx.notify();
+        }
+        if change.action && !self.closing {
+            self.window_event(WindowEvent::VisibilityChanged, window, cx);
         }
     }
 

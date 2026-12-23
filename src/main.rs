@@ -70,8 +70,10 @@ impl Widget {
         if self.closing {
             return;
         }
-        match self.skin.tick(self.clock()) {
-            Ok(effects) => self.apply_effects(effects, window, cx),
+        let clock = self.clock();
+        match self.skin.tick_scheduled(clock, std::time::Instant::now()) {
+            Ok(Some(effects)) => self.apply_effects(effects, window, cx),
+            Ok(None) => {}
             Err(error) => eprintln!("Update failed: {error:#}"),
         }
     }

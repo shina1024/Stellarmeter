@@ -63,7 +63,7 @@ impl Area {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Monitor {
     pub number: usize,
     pub name: String,
@@ -73,7 +73,7 @@ pub struct Monitor {
     pub factor: f32,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Displays(Vec<Monitor>);
 
 impl Displays {

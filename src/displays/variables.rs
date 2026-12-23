@@ -119,6 +119,32 @@ mod tests {
     }
 
     #[test]
+    fn display_changes_replace_old_indices_and_keep_the_current_skin_position() {
+        let mut ini = crate::ini::Ini::default();
+        let initial = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let area = Area {
+            x: 60,
+            y: 40,
+            w: 200,
+            h: 120,
+        };
+        assert!(ini.update_displays(&initial, area));
+        assert_eq!(ini.variable("$displaynumber"), Some("2"));
+        assert_eq!(ini.variable("$display2w"), Some("1600"));
+        let mut only = display(0, 1, true);
+        only.factor = 2.;
+        let next = Displays(vec![only]);
+        assert!(ini.update_displays(&next, area));
+        assert_eq!(ini.variable("$displaycount"), Some("1"));
+        assert_eq!(ini.variable("$display2w"), None);
+        assert_eq!(ini.variable("screenareawidth@2"), None);
+        assert_eq!(ini.variable("$displayw"), Some("800"));
+        assert_eq!(ini.variable("$skinx"), Some("30"));
+        assert_eq!(ini.variable("$skinphysicalx"), Some("60"));
+        assert!(!ini.update_displays(&next, area));
+    }
+
+    #[test]
     fn keep_on_screen_allows_monitor_seams_and_clamps_only_overflow() {
         let displays = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut area = Area {

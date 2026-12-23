@@ -228,6 +228,7 @@ impl Work {
 
 impl Skin {
     pub fn tick(&mut self, clock: Clock) -> Result<Effects> {
+        self.advance_skipped();
         let mut work = Work::default();
         let initial = !self.initialized;
         if initial && let Some(command) = self.config.get("onrefreshaction") {

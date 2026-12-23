@@ -45,3 +45,29 @@ fn quit_targets_application_and_deactivate_targets_only_the_current_skin() -> Re
     assert!(deactivate.close && deactivate.host.is_empty());
     Ok(())
 }
+#[test]
+fn system_events_run_even_when_periodic_updates_are_disabled() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Rainmeter]
+Update=-1
+OnWakeAction=[!SetVariable State awake]
+OnDisplayMetricsChangeAction=[!SetVariable State "[$DisplayCount]"]
+[Title]
+Meter=String
+Text=Status"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert!(skin.update.is_none());
+    assert!(skin.ini.variable("state").is_none());
+    skin.window_event(WindowEvent::Wake, morning())?;
+    assert_eq!(skin.ini.variable("state"), Some("awake"));
+    let displays = crate::displays::Displays::load()?;
+    skin.ini.update_displays(&displays, Default::default());
+    skin.window_event(WindowEvent::DisplayChanged, morning())?;
+    assert_eq!(
+        skin.ini.variable("state"),
+        Some(displays.count().to_string().as_str())
+    );
+    Ok(())
+}
