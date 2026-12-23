@@ -21,6 +21,13 @@ pub struct Effects {
 impl Skin {
     fn apply(&mut self, bang: Bang, work: &mut Work) -> Result<()> {
         match bang {
+            Bang::Audio(name, action) => {
+                if let Some(updates) = self.measures.audio_action(&name, action)? {
+                    work.publish(self, &updates)?;
+                } else {
+                    anyhow::bail!("audio bang requires an Audio measure [{name}]");
+                }
+            }
             Bang::TextEdit(name, command) => self.edit_command(&name, command, work)?,
             Bang::Host(command) => work.effects.host.push(command),
             Bang::Window(action) => work.effects.window.push(action),
@@ -119,6 +126,10 @@ impl Skin {
                     return Ok(());
                 }
                 if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(&name)? {
+                    return Ok(());
+                }
+                if let Some(updates) = self.measures.audio_command(&name, &action)? {
+                    work.publish(self, &updates)?;
                     return Ok(());
                 }
                 if self.measures.is_input(&name) {

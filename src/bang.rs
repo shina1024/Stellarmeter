@@ -1,3 +1,4 @@
+mod audio;
 mod routing;
 mod textedit;
 mod window;
@@ -28,6 +29,7 @@ pub enum Bang {
     Close,
     Open(Vec<String>),
     Command(String, String),
+    Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
 }
 
@@ -79,6 +81,27 @@ pub fn split(input: &str) -> Result<Vec<&str>> {
         rest = rest[end + 1..].trim_start();
     }
     Ok(actions)
+}
+
+fn bang_integer(raw: &str) -> Result<(i32, bool)> {
+    let mut rest = raw.trim_start();
+    let negative = rest.starts_with('-');
+    let signed = negative || rest.starts_with('+');
+    if signed {
+        rest = &rest[1..];
+    }
+    ensure!(
+        !(signed && (rest.starts_with('+') || rest.starts_with('-'))),
+        "invalid integer {raw}"
+    );
+    let value = crate::formula::number(rest)?;
+    let value = if negative { -value } else { value };
+    let value = value.trunc();
+    ensure!(
+        (i32::MIN as f64..=i32::MAX as f64).contains(&value),
+        "invalid integer {raw}"
+    );
+    Ok((value as i32, signed))
 }
 
 fn tokens(mut rest: &str) -> Result<Vec<&str>> {
@@ -182,6 +205,9 @@ impl Bang {
     }
 
     fn local(command: &str, args: &[&str], current: &str) -> Result<Self> {
+        if let Some(verb) = command.strip_prefix("audio:") {
+            return audio::parse(verb, args, current);
+        }
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
         }
@@ -328,6 +354,35 @@ mod tests {
         let query: Vec<_> = url.query_pairs().collect();
         assert_eq!(query.len(), 1);
         assert_eq!(query[0].1, entry);
+        Ok(())
+    }
+
+    #[test]
+    fn bang_integer_matches_rainmeter_relative_and_formula_rules() -> Result<()> {
+        assert_eq!(bang_integer("50")?, (50, false));
+        assert_eq!(bang_integer("+10")?, (10, true));
+        assert_eq!(bang_integer("-10")?, (-10, true));
+        assert_eq!(bang_integer("-(7 / 2)")?, (-3, true));
+        assert_eq!(bang_integer("(-7 / 2)")?, (-3, false));
+        assert_eq!(bang_integer("((2 + 3) * 2)")?, (10, false));
+        assert_eq!(bang_integer("2147483647")?, (i32::MAX, false));
+        assert_eq!(bang_integer("-2147483648")?, (i32::MIN, true));
+        for invalid in [
+            "",
+            "+",
+            "--1",
+            "+-1",
+            "12tail",
+            "(2 +)",
+            "1e9999",
+            "nan",
+            "inf",
+            "2147483648",
+            "(-2147483649)",
+            "(2147483647 + 1)",
+        ] {
+            assert!(bang_integer(invalid).is_err(), "{invalid}");
+        }
         Ok(())
     }
 }

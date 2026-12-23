@@ -156,3 +156,39 @@ fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn audio_measure_accepts_modern_and_legacy_plugins() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Modern]
+Measure=Audio
+[Legacy]
+Measure=Plugin
+Plugin=Win7AudioPlugin.dll
+[LegacyShort]
+Measure=Plugin
+Plugin=Plugins\Win7Audio.dll
+"#,
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    for name in ["modern", "legacy", "legacyshort"] {
+        let reading = &measures.values[name];
+        assert!(
+            reading.value >= -1. && reading.value <= 100.,
+            "{name}: {}",
+            reading.value
+        );
+        assert_eq!(reading.max, 100., "{name}");
+        assert!(reading.text.is_some(), "{name}");
+    }
+    Ok(())
+}

@@ -92,6 +92,22 @@ fn measure_update_does_not_bypass_meter_update() -> Result<()> {
 }
 
 #[test]
+fn audio_bang_requires_an_audio_measure() -> Result<()> {
+    let mut skin = example()?;
+    let error = skin
+        .execute("!Audio:Mute Amount", "amount", morning())
+        .err()
+        .expect("expected audio bang error");
+    assert!(error.to_string().contains("Audio measure"));
+    let error = skin
+        .execute("!Audio:ToggleMute", "amount", morning())
+        .err()
+        .expect("expected audio bang error");
+    assert!(error.to_string().contains("Audio measure"));
+    Ok(())
+}
+
+#[test]
 fn changed_option_precedes_style_until_cleared() -> Result<()> {
     let mut skin = example()?;
     skin.execute(

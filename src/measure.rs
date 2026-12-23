@@ -1,4 +1,6 @@
+mod audio;
 mod average;
+pub use audio::AudioAction;
 mod events;
 pub(crate) mod files;
 mod looping;
@@ -32,6 +34,7 @@ use storage::Storage;
 
 enum Source {
     ActionTimer,
+    Audio(audio::Audio),
     Loop(looping::Loop),
     Process(String),
     Cpu(Cpu),
@@ -105,6 +108,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
         "quoteplugin" | "quote" => Ok("quote".to_owned()),
+        "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "folderinfo" | "fileview" => Ok(name.to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
             Ok(name.to_owned())
@@ -116,6 +120,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 impl Measure {
     fn parse(opts: &Options) -> Result<Self> {
         let source = match measure_type(opts)?.as_str() {
+            "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
             "cpu" => {
                 let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
                 ensure!(n >= 0. && n.fract() == 0., "invalid Processor");
@@ -187,6 +192,7 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer => (0., 1.),
+            Source::Audio(audio) => audio.read(&mut text)?,
             Source::Loop(counter) => (counter.read(), 1.),
             Source::Process(name) => (
                 if frame.sample.process_running(name)? {

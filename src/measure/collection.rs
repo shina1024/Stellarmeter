@@ -1,3 +1,4 @@
+mod audio;
 mod files;
 pub use files::FileCommand;
 mod scripts;
@@ -116,6 +117,7 @@ impl Measures {
                     (Source::Input(next), Source::Input(previous)) => {
                         *next = std::mem::take(previous)
                     }
+                    (Source::Audio(next), Source::Audio(previous)) => next.inherit(previous),
                     (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
                     (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
                     (Source::Loop(next), Source::Loop(previous))
