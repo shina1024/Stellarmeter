@@ -1,20 +1,29 @@
+mod advanced_cpu;
 mod audio;
 mod average;
 pub use audio::AudioAction;
+mod coretemp;
 mod events;
 pub(crate) mod files;
 mod looping;
 mod network;
+mod pdh;
+mod perfmon;
 mod power;
 mod registry;
+mod resmon;
 mod script;
 pub use script::Command as ScriptCommand;
+mod shared_memory;
+mod speedfan;
 mod string;
 mod substitute;
 mod sysinfo;
 mod time;
 mod uptime;
+mod usage_monitor;
 mod web;
+mod wifistatus;
 pub use network::Traffic;
 use network::{Direction, Network};
 use substitute::Substitutions;
@@ -34,7 +43,9 @@ use storage::Storage;
 
 enum Source {
     ActionTimer,
+    AdvancedCPU(advanced_cpu::AdvancedCPU),
     Audio(audio::Audio),
+    CoreTemp(coretemp::CoreTemp),
     Loop(looping::Loop),
     Process(String),
     Cpu(Cpu),
@@ -44,15 +55,20 @@ enum Source {
     Uptime(uptime::Uptime),
     SysInfo(sysinfo::SysInfo),
     Registry(registry::Registry),
+    ResMon(resmon::ResMon),
     Script(Box<script::Script>),
+    SpeedFan(speedfan::SpeedFan),
     Power(power::Power),
     Ram,
     Swap,
     Network(Network),
+    PerfMon(perfmon::PerfMon),
     Web(Box<Web>),
     Storage(Storage),
     Calc(calc::Calc),
     Time(time::Time),
+    UsageMonitor(usage_monitor::UsageMonitor),
+    WifiStatus(wifistatus::WifiStatus),
 }
 
 #[derive(Default)]
@@ -107,7 +123,14 @@ pub fn measure_type(opts: &Options) -> Result<String> {
     let name = file.strip_suffix(".dll").unwrap_or(&file);
     match name {
         "powerplugin" | "power" => Ok("power".to_owned()),
+        "advancedcpu" | "advancedcpuplugin" => Ok("advancedcpu".to_owned()),
+        "coretemp" | "coretempplugin" => Ok("coretemp".to_owned()),
         "quoteplugin" | "quote" => Ok("quote".to_owned()),
+        "perfmonplugin" | "perfmon" => Ok("perfmon".to_owned()),
+        "resmon" | "resmonplugin" => Ok("resmon".to_owned()),
+        "usagemonitor" | "usagemonitorplugin" => Ok("usagemonitor".to_owned()),
+        "speedfan" | "speedfanplugin" => Ok("speedfan".to_owned()),
+        "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "folderinfo" | "fileview" => Ok(name.to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
@@ -120,7 +143,9 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 impl Measure {
     fn parse(opts: &Options) -> Result<Self> {
         let source = match measure_type(opts)?.as_str() {
+            "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
+            "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts)?),
             "cpu" => {
                 let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
                 ensure!(n >= 0. && n.fract() == 0., "invalid Processor");
@@ -133,6 +158,7 @@ impl Measure {
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
+            "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
                 opts.get("processname")
@@ -141,7 +167,11 @@ impl Measure {
             ),
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "registry" => Source::Registry(registry::Registry::parse(opts)?),
+            "resmon" => Source::ResMon(resmon::ResMon::parse(opts)?),
+            "usagemonitor" => Source::UsageMonitor(usage_monitor::UsageMonitor::parse(opts)?),
+            "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts)?),
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
+            "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram,
             "swapmemory" => Source::Swap,
@@ -192,7 +222,18 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer => (0., 1.),
+            Source::AdvancedCPU(cpu) => {
+                let (value, total, next_text) = cpu.read();
+                text = next_text;
+                (value, total)
+            }
             Source::Audio(audio) => audio.read(&mut text)?,
+            Source::CoreTemp(core) => {
+                let (value, total, next_text) = core.read();
+                text = next_text;
+                (value, total)
+            }
+            Source::PerfMon(perfmon) => perfmon.read()?,
             Source::Loop(counter) => (counter.read(), 1.),
             Source::Process(name) => (
                 if frame.sample.process_running(name)? {
@@ -206,6 +247,7 @@ impl Measure {
                 text = script.value.1.take();
                 (script.value.0, 1.)
             }
+            Source::SpeedFan(fan) => (fan.read(), 1.),
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
             Source::Web(web) => {
                 web.tick();
@@ -219,6 +261,13 @@ impl Measure {
                 text = value;
                 (number, 1.)
             }
+            Source::ResMon(resmon) => (resmon.read(), 1.),
+            Source::UsageMonitor(monitor) => {
+                let (value, total, output) = monitor.read();
+                text = output;
+                (value, total)
+            }
+            Source::WifiStatus(wifi) => wifi.read(&mut text)?,
             Source::Power(power) => power.read(&mut frame.sample, &mut text)?,
             Source::Text(value) => {
                 text = Some(value.value.clone());

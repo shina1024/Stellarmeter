@@ -117,6 +117,9 @@ impl Measures {
                     (Source::Input(next), Source::Input(previous)) => {
                         *next = std::mem::take(previous)
                     }
+                    (Source::AdvancedCPU(next), Source::AdvancedCPU(previous)) => {
+                        next.inherit(previous)
+                    }
                     (Source::Audio(next), Source::Audio(previous)) => next.inherit(previous),
                     (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
                     (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
@@ -127,6 +130,10 @@ impl Measures {
                     }
                     (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
                     (Source::Web(next), Source::Web(previous)) => next.inherit(previous),
+                    (Source::PerfMon(next), Source::PerfMon(previous)) => next.inherit(previous),
+                    (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
+                        next.inherit(previous)
+                    }
                     _ => {}
                 }
                 *measure = new;

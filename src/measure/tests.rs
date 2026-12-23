@@ -158,6 +158,236 @@ fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Resu
 }
 
 #[test]
+fn perfmon_measure_reads_counters_and_legacy_plugin() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Processes]
+Measure=PerfMon
+PerfMonObject=System
+PerfMonCounter=Processes
+PerfMonDifference=0
+[Legacy]
+Measure=Plugin
+Plugin=PerfMon.dll
+PerfMonObject=System
+PerfMonCounter=Context Switches/sec
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert!(measures.values["processes"].value > 0.);
+    assert_eq!(measures.values["legacy"].value, 0.);
+    measures.update(&ini, clock, None)?;
+    assert!(measures.values["legacy"].value > 0.);
+    Ok(())
+}
+
+#[test]
+fn perfmon_measure_keeps_its_sample_when_another_dynamic_option_changes() -> Result<()> {
+    let mut ini = Ini::parse(
+        b"
+[Variables]
+Floor=0
+[Counter]
+Measure=PerfMon
+PerfMonObject=System
+PerfMonCounter=Context Switches/sec
+MinValue=#Floor#
+DynamicVariables=1
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["counter"].value, 0.);
+    ini.section_mut("variables")
+        .insert("floor".into(), "1".into());
+    measures.update(&ini, clock, None)?;
+    assert!(measures.values["counter"].value > 0.);
+    Ok(())
+}
+
+#[test]
+fn advanced_cpu_measure_reads_processes_and_legacy_plugin() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Sum]
+Measure=AdvancedCPU
+CPUExclude=Idle
+[Legacy]
+Measure=Plugin
+Plugin=AdvancedCPU.dll
+TopProcess=2
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["sum"].value, 0.);
+    std::thread::sleep(std::time::Duration::from_millis(550));
+    measures.update(&ini, clock, None)?;
+    assert!(measures.values["sum"].value > 0.);
+    assert!(measures.values["legacy"].value > 0.);
+    assert!(
+        measures.values["legacy"]
+            .text
+            .as_deref()
+            .is_some_and(|name| !name.is_empty())
+    );
+    Ok(())
+}
+
+#[test]
+fn resmon_measure_reads_windows_and_current_process_handles() -> Result<()> {
+    let process = std::env::current_exe()?
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let ini = Ini::parse(
+        format!(
+            "
+[Windows]
+Measure=ResMon
+ResCountType=WINDOW
+[Handles]
+Measure=Plugin
+Plugin=ResMon.dll
+ResCountType=HANDLE
+ProcessName={process}
+"
+        )
+        .as_bytes(),
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    assert!(measures.values["windows"].value > 0.);
+    assert!(measures.values["handles"].value > 0.);
+    Ok(())
+}
+
+#[test]
+fn usage_monitor_measure_reads_system_counter_and_legacy_plugin() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Modern]
+Measure=UsageMonitor
+Category=System
+Counter=Processes
+Index=0
+[Legacy]
+Measure=Plugin
+Plugin=UsageMonitor.dll
+Category=System
+Counter=Processes
+Index=Count
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    assert!(measures.values["modern"].value > 0.);
+    assert_eq!(measures.values["modern"].text.as_deref(), Some("Total"));
+    assert_eq!(measures.values["legacy"].text.as_deref(), Some("Count"));
+    Ok(())
+}
+
+#[test]
+fn wifi_status_measure_accepts_modern_and_legacy_plugin() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Ssid]
+Measure=WifiStatus
+WiFiInfoType=SSID
+[Quality]
+Measure=WifiStatus
+WiFiInfoType=QUALITY
+[Networks]
+Measure=Plugin
+Plugin=WifiStatus.dll
+WiFiInfoType=LIST
+WiFiListStyle=7
+WiFiListLimit=3
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    for name in ["ssid", "quality", "networks"] {
+        assert!(measures.values[name].value >= 0., "{name}");
+        assert!(measures.values[name].value.is_finite(), "{name}");
+    }
+    assert_eq!(measures.values["quality"].max, 100.);
+    Ok(())
+}
+
+#[test]
+fn core_temp_and_speed_fan_measures_accept_modern_and_legacy_plugins() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Core]
+Measure=CoreTemp
+CoreTempType=MaxTemperature
+[LegacyCore]
+Measure=Plugin
+Plugin=CoreTemp.dll
+CoreTempType=Vid
+[Fan]
+Measure=SpeedFan
+SpeedFanType=FAN
+SpeedFanNumber=1
+[LegacyFan]
+Measure=Plugin
+Plugin=SpeedFanPlugin.dll
+SpeedFanType=TEMPERATURE
+SpeedFanScale=F
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    for name in ["core", "legacycore", "fan", "legacyfan"] {
+        assert!(measures.values[name].value.is_finite(), "{name}");
+    }
+    assert!(measures.values["legacycore"].text.is_some());
+    Ok(())
+}
+#[test]
 fn audio_measure_accepts_modern_and_legacy_plugins() -> Result<()> {
     let ini = Ini::parse(
         br#"
