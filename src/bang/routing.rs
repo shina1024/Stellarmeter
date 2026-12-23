@@ -43,11 +43,13 @@ fn local_arity(name: &str) -> Option<usize> {
         | "togglepausemeasure"
         | "updatemeter"
         | "updatemeasure"
+        | "sendkey"
         | "loop:reset"
         | "webparser:refetch"
         | "webparser:clearresults" => 1,
         "commandmeasure" | "setvariable" => 2,
         "setoption" | "movemeter" => 3,
+        "windowmessage:send" => 4,
         _ => return super::window::arity(name),
     })
 }

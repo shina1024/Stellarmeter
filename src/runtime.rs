@@ -15,6 +15,8 @@ pub struct Effects {
     pub timers: Vec<crate::timer::Request>,
     pub open: Vec<Vec<String>>,
     pub writes: Vec<crate::persist::Change>,
+    pub keys: Vec<crate::desktop::keys::Key>,
+    pub window_messages: Vec<crate::measure::window::SendRequest>,
     pub editor: Option<Box<crate::editor::Prompt>>,
 }
 
@@ -128,6 +130,14 @@ impl Skin {
                 if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(&name)? {
                     return Ok(());
                 }
+                if let Some(key) = self.measures.media_key_command(&name, &action)? {
+                    work.effects.keys.push(key);
+                    return Ok(());
+                }
+                if let Some(request) = self.measures.window_message_command(&name, &action)? {
+                    work.effects.window_messages.push(request);
+                    return Ok(());
+                }
                 if let Some(updates) = self.measures.audio_command(&name, &action)? {
                     work.publish(self, &updates)?;
                     return Ok(());
@@ -158,6 +168,7 @@ impl Skin {
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
+            Bang::SendKey(key) => work.effects.keys.push(key),
         }
 
         Ok(())

@@ -18,6 +18,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         locale: Locale::en_US,
         counter: 0,
         sample: Sample::default(),
+        allow_launch: false,
     };
     for (free, expected) in [(75, 0.25), (50, 0.25), (25, 0.75)] {
         frame.sample = Sample {
@@ -155,6 +156,114 @@ fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Resu
         assert_eq!(measures.values["avg"].fraction, expected / 10.);
     }
     Ok(())
+}
+
+#[test]
+fn media_key_accepts_builtin_and_legacy_plugin_forms_and_maps_commands() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Modern]
+Measure=MediaKey
+[Legacy]
+Measure=Plugin
+Plugin=MediaKey.dll
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    assert_eq!(measures.values["modern"].value, 0.);
+    assert_eq!(measures.values["legacy"].value, 0.);
+    for (command, expected) in [
+        ("NextTrack", crate::desktop::keys::Key::MediaNextTrack),
+        ("PrevTrack", crate::desktop::keys::Key::MediaPrevTrack),
+        ("Stop", crate::desktop::keys::Key::MediaStop),
+        ("PlayPause", crate::desktop::keys::Key::MediaPlayPause),
+        ("VolumeMute", crate::desktop::keys::Key::VolumeMute),
+        ("VolumeDown", crate::desktop::keys::Key::VolumeDown),
+        ("VolumeUp", crate::desktop::keys::Key::VolumeUp),
+    ] {
+        assert_eq!(
+            measures.media_key_command("modern", command)?,
+            Some(expected)
+        );
+        assert_eq!(
+            measures.media_key_command("legacy", &command.to_ascii_lowercase())?,
+            Some(expected)
+        );
+    }
+    assert!(measures.media_key_command("modern", "unknown").is_err());
+    assert_eq!(measures.media_key_command("missing", "PlayPause")?, None);
+    Ok(())
+}
+
+#[test]
+fn window_message_reads_titles_and_gates_messages() -> Result<()> {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WM_GETTEXTLENGTH, WS_POPUP,
+        },
+        core::HSTRING,
+    };
+    let title = "Stellarmeter WindowMessage Test";
+    let class = HSTRING::from("STATIC");
+    let window_title = HSTRING::from(title);
+    // SAFETY: both strings are NUL-terminated and the created window is destroyed before returning.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            &class,
+            &window_title,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )?
+    };
+    let result = (|| -> Result<()> {
+        let mut opts = Options::from([
+            ("measure".into(), "WindowMessage".into()),
+            ("windowclass".into(), "STATIC".into()),
+            ("windowname".into(), title.into()),
+        ]);
+        let window = window::WindowMessage::parse(&opts)?;
+        let mut text = None;
+        let (value, _) = window.read(false, &mut text)?;
+        assert_eq!(value, 0.);
+        assert_eq!(text.as_deref(), Some(title));
+
+        opts.insert("windowmessage".into(), format!("{WM_GETTEXTLENGTH} 0 0"));
+        let window = window::WindowMessage::parse(&opts)?;
+        let mut text = None;
+        let (blocked, _) = window.read(false, &mut text)?;
+        assert_eq!(blocked, 0.);
+        assert!(text.is_none());
+        let (sent, _) = window.read(true, &mut text)?;
+        assert_eq!(sent, title.encode_utf16().count() as f64);
+        assert!(text.is_none());
+
+        window.send_request(0, 0, 0).send()?;
+        let missing = window::WindowMessage::parse(&Options::from([
+            ("measure".into(), "WindowMessage".into()),
+            ("windowclass".into(), "StellarmeterMissingClass".into()),
+        ]))?;
+        assert!(missing.send_request(0, 0, 0).send().is_err());
+        Ok(())
+    })();
+    // SAFETY: hwnd was created by this test and is no longer used.
+    unsafe { DestroyWindow(hwnd)? };
+    result
 }
 
 #[test]

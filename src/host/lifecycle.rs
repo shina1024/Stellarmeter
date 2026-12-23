@@ -25,6 +25,20 @@ impl Widget {
                 eprintln!("Launch: {error:#}");
             }
         }
+        for key in effects.keys.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("Key action blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = crate::desktop::keys::send(key) {
+                eprintln!("SendKey: {error:#}");
+            }
+        }
+        for request in effects.window_messages.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("Window message blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = request.send() {
+                eprintln!("WindowMessage: {error:#}");
+            }
+        }
     }
     pub fn apply_effects(
         &mut self,

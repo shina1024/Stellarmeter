@@ -31,6 +31,7 @@ pub enum Bang {
     Command(String, String),
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
+    SendKey(crate::desktop::keys::Key),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +82,15 @@ pub fn split(input: &str) -> Result<Vec<&str>> {
         rest = rest[end + 1..].trim_start();
     }
     Ok(actions)
+}
+
+fn bang_uint(raw: &str) -> Result<u32> {
+    let value = crate::formula::number(raw)?.trunc();
+    ensure!(
+        (0.0..=u32::MAX as f64).contains(&value),
+        "invalid unsigned integer {raw}"
+    );
+    Ok(value as u32)
 }
 
 fn bang_integer(raw: &str) -> Result<(i32, bool)> {
@@ -290,6 +300,16 @@ impl Bang {
             }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
+            ("sendkey", [key]) => Self::SendKey(crate::desktop::keys::Key::parse(key)?),
+            ("windowmessage:send", [name, message, wparam, lparam]) => Self::Command(
+                name.to_ascii_lowercase(),
+                format!(
+                    "SendMessage {} {} {}",
+                    bang_uint(message)?,
+                    bang_uint(wparam)?,
+                    bang_uint(lparam)?
+                ),
+            ),
             ("runcommand:run" | "runcommand:close" | "runcommand:kill", [] | [_]) => {
                 let action = match name {
                     "runcommand:run" => "Run",
@@ -367,6 +387,20 @@ mod tests {
         let query: Vec<_> = url.query_pairs().collect();
         assert_eq!(query.len(), 1);
         assert_eq!(query[0].1, entry);
+        Ok(())
+    }
+
+    #[test]
+    fn send_key_accepts_media_and_volume_keys() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let Bang::SendKey(key) = Bang::parse("!SendKey MediaPlayPause", "test", &values, &ini)?
+        else {
+            bail!("expected send key")
+        };
+        assert_eq!(key, crate::desktop::keys::Key::MediaPlayPause);
+        assert!(Bang::parse("!SendKey Nope", "test", &values, &ini).is_err());
+        assert!(Bang::parse("!SendKey", "test", &values, &ini).is_err());
         Ok(())
     }
 

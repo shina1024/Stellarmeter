@@ -309,6 +309,91 @@ fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
 }
 
 #[test]
+fn media_key_measure_and_send_key_bang_emit_key_effects() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+[Media]
+Measure=MediaKey
+[Legacy]
+Measure=Plugin
+Plugin=MediaKey.dll
+[Display]
+Meter=String
+Text=Media
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let effects = skin.execute(
+        "[!CommandMeasure Media NextTrack][!SendKey VolumeUp]",
+        "media",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.keys,
+        [
+            crate::desktop::keys::Key::MediaNextTrack,
+            crate::desktop::keys::Key::VolumeUp,
+        ]
+    );
+    let effects = skin.execute("[!CommandMeasure Legacy playpause]", "legacy", morning())?;
+    assert_eq!(effects.keys, [crate::desktop::keys::Key::MediaPlayPause]);
+    Ok(())
+}
+
+#[test]
+fn window_message_commands_emit_send_requests() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+[Target]
+Measure=WindowMessage
+WindowClass=StellarmeterMissingClass
+WindowMessage=1024 0 104
+[Legacy]
+Measure=Plugin
+Plugin=WindowMessagePlugin.dll
+WindowClass=StellarmeterMissingClass
+[Display]
+Meter=String
+Text=Window
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let effects = skin.execute(
+        r#"[!CommandMeasure Target "SendMessage 1024 5 6"][!WindowMessage:Send Legacy 1024 7 8]"#,
+        "target",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.window_messages,
+        [
+            crate::measure::window::SendRequest {
+                class: "StellarmeterMissingClass".into(),
+                name: String::new(),
+                message: 1024,
+                wparam: 5,
+                lparam: 6,
+            },
+            crate::measure::window::SendRequest {
+                class: "StellarmeterMissingClass".into(),
+                name: String::new(),
+                message: 1024,
+                wparam: 7,
+                lparam: 8,
+            },
+        ]
+    );
+    assert!(
+        skin.execute("!WindowMessage:Send Target 1024 5", "target", morning())
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn run_command_commands_start_jobs_and_report_values() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"

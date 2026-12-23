@@ -108,6 +108,7 @@ impl Measures {
             locale: pass.clock.locale,
             counter: self.counter,
             sample: pass.sample,
+            allow_launch: self.allow_launch,
         };
         for (section, measure) in self.entries.iter_mut().skip(pass.index) {
             pass.index += 1;
@@ -272,5 +273,52 @@ impl Measures {
             (section.name == name && matches!(measure.source, Source::ActionTimer))
                 .then_some(section)
         })
+    }
+
+    pub fn media_key_command(
+        &self,
+        name: &str,
+        action: &str,
+    ) -> Result<Option<crate::desktop::keys::Key>> {
+        let Some((_, measure)) = self
+            .entries
+            .iter()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(None);
+        };
+        if !matches!(measure.source, Source::MediaKey) {
+            return Ok(None);
+        }
+        Ok(Some(crate::desktop::keys::Key::command(action)?))
+    }
+
+    pub fn window_message_command(
+        &self,
+        name: &str,
+        action: &str,
+    ) -> Result<Option<crate::measure::window::SendRequest>> {
+        let Some((_, measure)) = self
+            .entries
+            .iter()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(None);
+        };
+        let Source::WindowMessage(window) = &measure.source else {
+            return Ok(None);
+        };
+        let action = action.trim_start();
+        let Some((verb, rest)) = action.split_once(char::is_whitespace) else {
+            anyhow::bail!("unknown bang");
+        };
+        let verb = verb.to_ascii_lowercase();
+        if verb.is_empty() || !"sendmessage".starts_with(&verb) {
+            anyhow::bail!("unknown bang");
+        }
+        let Some((message, wparam, lparam)) = crate::measure::window::parse_triple(rest) else {
+            anyhow::bail!("incorrect number of arguments for bang");
+        };
+        Ok(Some(window.send_request(message, wparam, lparam)))
     }
 }

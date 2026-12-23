@@ -28,6 +28,7 @@ mod uptime;
 mod usage_monitor;
 mod web;
 mod wifistatus;
+pub mod window;
 pub use network::Traffic;
 use network::{Direction, Network};
 use substitute::Substitutions;
@@ -50,6 +51,8 @@ enum Source {
     AdvancedCPU(advanced_cpu::AdvancedCPU),
     Audio(audio::Audio),
     CoreTemp(coretemp::CoreTemp),
+    MediaKey,
+    WindowMessage(window::WindowMessage),
     Ping(ping::Ping),
     Loop(looping::Loop),
     Process(String),
@@ -100,6 +103,7 @@ struct Frame<'a> {
     locale: Locale,
     counter: u64,
     sample: Sample,
+    allow_launch: bool,
 }
 
 struct Measure {
@@ -132,6 +136,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "advancedcpu" | "advancedcpuplugin" => Ok("advancedcpu".to_owned()),
         "coretemp" | "coretempplugin" => Ok("coretemp".to_owned()),
         "quoteplugin" | "quote" => Ok("quote".to_owned()),
+        "windowmessageplugin" | "windowmessage" => Ok("windowmessage".to_owned()),
         "pingplugin" | "ping" => Ok("ping".to_owned()),
         "perfmonplugin" | "perfmon" => Ok("perfmon".to_owned()),
         "runcommandplugin" | "runcommand" => Ok("runcommand".to_owned()),
@@ -141,9 +146,8 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "folderinfo" | "fileview" => Ok(name.to_owned()),
-        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process" => {
-            Ok(name.to_owned())
-        }
+        "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
+        | "mediakey" => Ok(name.to_owned()),
         _ => bail!("unsupported plugin {path}"),
     }
 }
@@ -166,6 +170,8 @@ impl Measure {
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
+            "mediakey" => Source::MediaKey,
+            "windowmessage" => Source::WindowMessage(window::WindowMessage::parse(opts)?),
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
@@ -231,7 +237,7 @@ impl Measure {
     fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
-            Source::ActionTimer => (0., 1.),
+            Source::ActionTimer | Source::MediaKey => (0., 1.),
             Source::AdvancedCPU(cpu) => {
                 let (value, total, next_text) = cpu.read();
                 text = next_text;
@@ -243,6 +249,7 @@ impl Measure {
                 text = next_text;
                 (value, total)
             }
+            Source::WindowMessage(window) => window.read(frame.allow_launch, &mut text)?,
             Source::Ping(ping) => {
                 ping.tick();
                 (ping.value, 1.)

@@ -1,5 +1,6 @@
 mod tooltip;
 pub use tooltip::Tooltips;
+pub(crate) mod keys;
 mod presentation;
 use anyhow::{Context, Result, bail};
 use gpui::Window;
