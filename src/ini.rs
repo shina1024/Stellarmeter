@@ -148,10 +148,19 @@ impl Ini {
         if merged.get("meter").is_some_and(|kind| {
             matches!(
                 kind.to_ascii_lowercase().as_str(),
-                "image" | "rotator" | "button" | "bitmap" | "histogram" | "bar"
+                "image" | "rotator" | "button" | "bitmap" | "histogram" | "bar" | "svg"
             )
         }) && let Some(dir) = self.builtins.get("currentpath")
         {
+            if merged["meter"].eq_ignore_ascii_case("svg") {
+                if let Some(name) = merged.get_mut("svgimage") {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with('<') {
+                        *name = Path::new(dir).join(trimmed).to_string_lossy().into_owned();
+                    }
+                }
+                return Ok(merged);
+            }
             if !self.syntax_v2
                 && merged["meter"].eq_ignore_ascii_case("image")
                 && !merged.contains_key("imagepath")

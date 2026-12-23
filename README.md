@@ -29,6 +29,7 @@ cargo run -- examples/Pulse.ini
 cargo run -- examples/Day.ini
 cargo run -- examples/Agenda.ini
 cargo run -- examples/Horizon.ini
+cargo run -- examples/Svg.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- examples/Media.ini
@@ -54,6 +55,8 @@ Day.ini は時刻から一日の経過率を計算します。割合の行かバ
 Agenda.ini は文字列の長さに合わせて表示範囲を変える例です。本文または下段の案内を左クリックすると完了表示に、右クリックすると元に戻ります。
 
 Horizon.ini は空に多色の LinearGradient、太陽と光に RadialGradient を使った夕景の時計です。時刻の左クリックで秒も表示し、右クリックで元に戻します。
+
+Svg.ini はファイルとインラインの SVG を表示します。紋章またはバッジを左クリックするとアクセント色がオレンジに変わり、中クリックで元のミント色に戻ります。
 
 Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーをクリックして値を変えます。5 に達すると IfCondition で色と見出しを切り替えます。
 
@@ -141,6 +144,7 @@ cargo run -- --check examples/Agenda.ini
 - Shape のマウス操作は線と塗りの形状で判定します。透明色の塗りは操作でき、Exclude で開けた穴は背後のメーターに操作が届きます。W と H を超えた部分も描画と判定の対象です。
 - Image の単色・グラデーション塗り、ImageName と ImagePath、MeasureName から得たファイル名、複数の Measure を組み合わせる `ImageName=%1-%2.png`
 - PNG、JPEG、BMP、GIF（先頭フレーム）、TIFF、WebP、ICO。拡張子を省くと PNG を使います。表示と `--check` は同じ画像処理を使用します。
+- SVG は `SVGImage` にファイルパスまたはインラインの SVG コードを指定し、`PreserveAspectRatio` の 0（伸縮）、1（全体を収める）、2（切り抜いて埋める）と、`Attribute`・`Attribute2` 以降の `セレクター | 属性 | 値` による上書きに対応します。セレクターは `svg`、`*`、要素の `id` を指定できます。W と H を省略した軸は SVG の縦横比から決めます。base64 で埋め込んだ PNG・JPEG・GIF・WebP を描画し、外部画像と `<text>`・フィルター・マスクは Rainmeter と同じく描画しません。SVG ファイルは 16 MiB 以下です。
 - ImageCrop の5種類の基準点、ImageFlip、ImageRotate、UseExifOrientation、Greyscale、ImageTint、ImageAlpha、ColorMatrix1～5
 - PreserveAspectRatio、Tile、ScaleMargins、MaskImageName と MaskImagePath。マスクと元画像のアルファを合成し、マスクの縦横比に合わせて元画像の中央を切り抜きます。回転や拡大の境界に Rainmeter 本体とわずかな色の差があります。
 - Rotator の ImageName、OffsetX・OffsetY、StartAngle、RotationAngle と ValueRemainder。Measure の割合または時刻などの余りから画像の回転角度を計算します。

@@ -4,6 +4,7 @@ mod inputtext;
 mod lifecycle;
 mod scripts;
 mod strings;
+mod svg;
 mod textedit;
 mod web;
 use super::*;

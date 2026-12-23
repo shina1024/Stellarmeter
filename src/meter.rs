@@ -11,6 +11,7 @@ mod shape;
 mod strip;
 pub use picture::{Fit, Picture};
 mod numeric;
+mod svg;
 pub mod tooltip;
 use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
@@ -60,6 +61,7 @@ pub enum Kind {
     Bar(bar::Bar),
     Solid,
     Image(Box<Picture>),
+    Svg(Box<svg::Svg>),
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
@@ -123,6 +125,7 @@ impl Meter {
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(
                 opts, &mut w, &mut h, matrix,
             )?)),
+            "svg" => Kind::Svg(Box::new(svg::Svg::parse(opts, &mut w, &mut h)?)),
             "bar" => Kind::Bar(bar::Bar::parse(opts, values, &mut w, &mut h)?),
             "image" => {
                 let dynamic_name = opts.contains_key("imagename") && get("dynamicvariables") == "1";

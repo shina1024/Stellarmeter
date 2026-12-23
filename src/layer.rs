@@ -128,6 +128,7 @@ impl Layer {
                     changed = true;
                 }
             }
+            Kind::Svg(svg) => changed |= svg.update(&self.section.options, bounds)?,
             Kind::Solid | Kind::Shape(_) | Kind::Button(_) => {}
         }
         if changed {

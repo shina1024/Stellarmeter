@@ -13,6 +13,8 @@ i_overlay = "9.4"
 lyon = "1"
 mlua = { version = "0.12.3", features = ["lua51", "vendored", "anyhow"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
+resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }
+roxmltree = "0.21.3"
 windows = { version = "0.101.0", features = [
     "Foundation",
     "Foundation_Collections",

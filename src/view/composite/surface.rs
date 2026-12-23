@@ -182,6 +182,11 @@ impl Painter<'_> {
                     image(target, frame, rect, Some(&pic.fit), matrix)?;
                 }
             }
+            Kind::Svg(svg) => {
+                if let Some(frame) = &svg.image {
+                    image(target, frame, rect, Some(&Fit::Fill), matrix)?;
+                }
+            }
             Kind::Rotator(r) => {
                 if let Some(frame) = &r.image {
                     image(

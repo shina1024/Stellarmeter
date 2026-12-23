@@ -62,6 +62,7 @@ impl Widget {
                         Kind::Rotator(hand) => hand.image.as_ref(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
                         Kind::Button(button) => Some(button.image()),
+                        Kind::Svg(svg) => svg.image.as_ref(),
                         _ => None,
                     }),
             )
@@ -274,6 +275,11 @@ impl Widget {
                     };
                     if let Some(image) = &pic.image {
                         layer = layer.child(img(image.clone()).size_full().object_fit(fit));
+                    }
+                }
+                Kind::Svg(svg) => {
+                    if let Some(image) = &svg.image {
+                        layer = layer.child(img(image.clone()).size_full());
                     }
                 }
                 Kind::Bar(bar) => {

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="46" fill="#172836" stroke="#75E0C1" stroke-width="4"/>
+  <path id="wave" d="M18 56 C32 34 47 72 62 50 S78 32 86 48" fill="none" stroke="#75E0C1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle id="dot" cx="50" cy="50" r="9" fill="#FFCB78"/>
+</svg>
