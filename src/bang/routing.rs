@@ -10,6 +10,7 @@ pub enum HostAction {
     },
     Send(Target, Box<Bang>),
     RefreshApp,
+    Quit,
 }
 
 fn config(value: &str) -> Target {
@@ -72,6 +73,7 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
             }));
         }
         ("skin:unload", [target]) => return Ok(deliver(config(target), Bang::Close)),
+        ("quit", []) => return Ok(Bang::Host(HostAction::Quit)),
         ("refreshapp", []) => return Ok(Bang::Host(HostAction::RefreshApp)),
         (
             "setvariablegroup"

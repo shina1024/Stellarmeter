@@ -99,7 +99,7 @@ impl Manager {
             return Ok(());
         };
         if let Some(handle) = self.active.get(&entry.path).copied() {
-            handle.update(cx, |_, window, _| window.remove_window())?;
+            handle.update(cx, Widget::close)?;
         } else {
             let widget = Widget::load(entry.path.clone(), self.flags)?;
             let origin = self.origin(window, &widget, cx);

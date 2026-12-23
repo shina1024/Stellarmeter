@@ -2,6 +2,7 @@ mod driver;
 mod textedit;
 use crate::{bang::Bang, formula::number, skin::Skin};
 use anyhow::{Result, ensure};
+pub use driver::WindowEvent;
 use driver::Work;
 
 #[derive(Default)]

@@ -1,0 +1,47 @@
+use super::*;
+use crate::{bang::HostAction, ini::Ini};
+
+#[test]
+fn dismisses_textedit_before_window_unfocus_and_uses_live_state_on_close() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Rainmeter]
+AccurateText=1
+OnFocusAction=[!SetVariable Active 1]
+OnUnfocusAction=[!SetVariable Active 0][!SetVariable Last "[#Dismissed]"]
+OnCloseAction=[!SetVariable Closed "[#Last]"][!SetVariable Last "From close" Other]
+[Entry]
+Meter=TextEdit
+InitialText=hello
+W=100
+H=20
+OnDismissAction=[!SetVariable Dismissed "[$Input]"]"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert!(skin.ini.variable("closed").is_none());
+    skin.window_event(WindowEvent::Focus, morning())?;
+    assert_eq!(skin.ini.variable("active"), Some("1"));
+    skin.execute("[!TextEdit:Focus Entry]", "rainmeter", morning())?;
+    skin.window_event(WindowEvent::Unfocus, morning())?;
+    assert_eq!(skin.focused, None);
+    assert_eq!(skin.ini.variable("active"), Some("0"));
+    assert_eq!(skin.ini.variable("last"), Some("hello"));
+    assert!(skin.execute("[!Refresh]", "rainmeter", morning())?.refresh);
+    assert!(skin.ini.variable("closed").is_none());
+    let effects = skin.window_event(WindowEvent::Close, morning())?;
+    assert_eq!(skin.ini.variable("closed"), Some("hello"));
+    assert!(
+        matches!(effects.host.as_slice(),[HostAction::Send(Target::Name(name),_)] if name=="Other")
+    );
+    Ok(())
+}
+
+#[test]
+fn quit_targets_application_and_deactivate_targets_only_the_current_skin() -> Result<()> {
+    let mut skin = example()?;
+    let quit = skin.execute("[!Quit]", "panel", morning())?;
+    assert!(matches!(quit.host.as_slice(), [HostAction::Quit]));
+    let deactivate = skin.execute("[!DeactivateConfig]", "panel", morning())?;
+    assert!(deactivate.close && deactivate.host.is_empty());
+    Ok(())
+}

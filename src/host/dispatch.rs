@@ -27,6 +27,7 @@ pub(super) struct Dispatcher {
     refreshed: HashSet<PathBuf>,
     count: usize,
     rescan: bool,
+    quitting: bool,
 }
 
 impl Global for Dispatcher {}
@@ -52,6 +53,9 @@ impl Widget {
             bounds,
         };
         let bus = cx.global_mut::<Dispatcher>();
+        if bus.quitting {
+            return;
+        }
         let idle = bus.count == 0;
         for action in actions {
             if bus.count >= LIMIT {
@@ -86,6 +90,17 @@ fn dispatch(cx: &mut App) {
             toggle,
         } => activate(&source, config, file.as_deref(), toggle, cx),
         HostAction::Send(target, command) => send(target, *command, cx),
+        HostAction::Quit => {
+            bus.quitting = true;
+            bus.queue.clear();
+            for handle in windows(&Target::All, cx) {
+                if let Err(error) = handle.update(cx, Widget::close) {
+                    eprintln!("Closing skin: {error:#}");
+                }
+            }
+            cx.quit();
+            return;
+        }
         HostAction::RefreshApp => {
             bus.rescan = true;
             send(Target::All, Bang::Refresh, cx)
@@ -216,7 +231,7 @@ fn same_file(left: &Path, right: &Path) -> bool {
 
 fn close(handles: Vec<WindowHandle<Widget>>, cx: &mut App) -> Result<()> {
     for handle in handles {
-        handle.update(cx, |_, window, _| window.remove_window())?;
+        handle.update(cx, Widget::close)?;
     }
     Ok(())
 }

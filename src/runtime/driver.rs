@@ -1,4 +1,5 @@
 mod batch;
+mod window;
 use super::Effects;
 use crate::{
     bang::{self, Bang},
@@ -7,6 +8,7 @@ use crate::{
     skin::Skin,
 };
 use anyhow::{Context, Result, ensure};
+pub use window::WindowEvent;
 
 enum Step {
     Batch(crate::editor::Batch),

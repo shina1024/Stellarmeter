@@ -1,4 +1,5 @@
 mod dispatch;
+mod lifecycle;
 
 use crate::{Widget, background, cli::Flags, desktop, skin::Skin, system_locale};
 use anyhow::{Context as _, Result};
@@ -96,6 +97,8 @@ impl Widget {
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
         Ok(Self {
             skin,
+            closing: false,
+            active: false,
             path,
             flags,
             presentation: desktop::Presentation::new(flags),
@@ -168,20 +171,24 @@ impl Widget {
                         cx.defer_in(window, |_, window, _| window.remove_window());
                     }
                 }
-                cx.observe_window_activation(window, |this: &mut Widget, window, cx| {
-                    if !window.is_window_active() {
-                        this.cancel_buttons(cx);
-                        this.dismiss_editor(window, cx);
-                        this.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
+                let widget = cx.weak_entity();
+                window.on_window_should_close(cx, move |window, cx| {
+                    if let Some(entity) = widget.upgrade() {
+                        entity.update(cx, |this, cx| this.unload(window, cx));
                     }
-                })
-                .detach();
+                    true
+                });
+                cx.observe_window_activation(window, Widget::activation_changed)
+                    .detach();
 
                 if let Ok(area) = desktop::bounds(window) {
                     self.skin.ini.window_position(area);
                 }
                 self.start_timer(window, cx);
-                cx.defer_in(window, Widget::refresh);
+                cx.defer_in(window, |this, window, cx| {
+                    this.refresh(window, cx);
+                    this.activation_changed(window, cx);
+                });
                 self
             })
         });

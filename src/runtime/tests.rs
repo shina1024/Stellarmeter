@@ -1,6 +1,7 @@
 mod conditions;
 mod files;
 mod inputtext;
+mod lifecycle;
 mod scripts;
 mod strings;
 mod textedit;

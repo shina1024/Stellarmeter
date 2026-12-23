@@ -1,0 +1,123 @@
+use crate::{Widget, runtime::WindowEvent};
+use gpui::{Context, Window};
+
+impl Widget {
+    fn external_effects(
+        &self,
+        effects: &mut crate::runtime::Effects,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !effects.writes.is_empty() {
+            if self.flags.allow_write {
+                crate::persist::save(&self.skin.ini, std::mem::take(&mut effects.writes));
+            } else {
+                eprintln!("File write blocked. Enable --allow-write for trusted skins.");
+            }
+        }
+        if !effects.host.is_empty() {
+            self.post(std::mem::take(&mut effects.host), window.bounds(), cx);
+        }
+        for args in effects.open.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
+                eprintln!("Launch: {error:#}");
+            }
+        }
+    }
+    pub fn apply_effects(
+        &mut self,
+        mut effects: crate::runtime::Effects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.external_effects(&mut effects, window, cx);
+        if self.closing {
+            return;
+        }
+        if effects.close {
+            self.close(window, cx);
+            return;
+        }
+        for action in effects.window {
+            if let Err(error) = self.apply_window(action, window, cx) {
+                eprintln!("Window: {error:#}");
+            }
+        }
+        for request in effects.timers {
+            self.schedule(request, window, cx);
+        }
+        if let Some(prompt) = effects.editor
+            && let Err(error) = self.begin_edit(*prompt, window, cx)
+        {
+            eprintln!("InputText: {error:#}");
+        }
+        if effects.refresh
+            && let Err(error) = self.reload(window, cx)
+        {
+            eprintln!("Refresh: {error:#}");
+        }
+        self.sync_field_focus(window, cx);
+        self.fetch(window, cx);
+        if effects.redraw || self.skin.first_layout() {
+            if let Err(error) = self.update_layout(window) {
+                eprintln!("Layout: {error:#}");
+            }
+            cx.notify();
+        } else {
+            self.sync_tooltips(window);
+        }
+    }
+
+    fn window_event(&mut self, event: WindowEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.skin.window_event(event, self.clock()) {
+            Ok(effects) => self.apply_effects(effects, window, cx),
+            Err(error) => eprintln!("[{}] {event:?}: {error:#}", self.path.display()),
+        }
+    }
+
+    pub(super) fn activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = window.is_window_active();
+        if self.closing || !self.skin.initialized || self.active == active {
+            return;
+        }
+        self.active = active;
+        if !active {
+            self.cancel_buttons(cx);
+            self.dismiss_editor(window, cx);
+            if self.closing {
+                return;
+            }
+        }
+        self.window_event(
+            if active {
+                WindowEvent::Focus
+            } else {
+                WindowEvent::Unfocus
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn unload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        self.timer = None;
+        self.timers.clear();
+        self.jobs.clear();
+        self.fields = Default::default();
+        self.tooltips = Default::default();
+        if self.skin.initialized {
+            self.window_event(WindowEvent::Close, window, cx);
+        }
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.unload(window, cx);
+        window.remove_window();
+    }
+}

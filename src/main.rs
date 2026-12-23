@@ -39,6 +39,8 @@ use std::{path::PathBuf, sync::Arc};
 
 struct Widget {
     skin: Skin,
+    closing: bool,
+    active: bool,
     path: PathBuf,
     locale: Locale,
     background: Option<Arc<RenderImage>>,
@@ -63,6 +65,9 @@ impl Widget {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         match self.skin.tick(self.clock()) {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("Update failed: {error:#}"),

@@ -209,62 +209,6 @@ impl Widget {
             Err(error) => eprintln!("[{name}] action: {error:#}"),
         }
     }
-    pub fn apply_effects(
-        &mut self,
-        effects: crate::runtime::Effects,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !effects.writes.is_empty() {
-            if self.flags.allow_write {
-                crate::persist::save(&self.skin.ini, effects.writes);
-            } else {
-                eprintln!("File write blocked. Enable --allow-write for trusted skins.");
-            }
-        }
-        if !effects.host.is_empty() {
-            self.post(effects.host, window.bounds(), cx);
-        }
-        if effects.close {
-            window.remove_window();
-            return;
-        }
-        for action in effects.window {
-            if let Err(error) = self.apply_window(action, window, cx) {
-                eprintln!("Window: {error:#}");
-            }
-        }
-        for request in effects.timers {
-            self.schedule(request, window, cx);
-        }
-        for args in effects.open {
-            if !self.flags.allow_launch {
-                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
-                eprintln!("Launch: {error:#}");
-            }
-        }
-        if let Some(prompt) = effects.editor
-            && let Err(error) = self.begin_edit(*prompt, window, cx)
-        {
-            eprintln!("InputText: {error:#}");
-        }
-        if effects.refresh
-            && let Err(error) = self.reload(window, cx)
-        {
-            eprintln!("Refresh: {error:#}");
-        }
-        self.sync_field_focus(window, cx);
-        self.fetch(window, cx);
-        if effects.redraw || self.skin.first_layout() {
-            if let Err(error) = self.update_layout(window) {
-                eprintln!("Layout: {error:#}");
-            }
-            cx.notify();
-        } else {
-            self.sync_tooltips(window);
-        }
-    }
 }
 
 pub fn bind(
