@@ -31,6 +31,7 @@ cargo run -- examples/Agenda.ini
 cargo run -- examples/Horizon.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
+cargo run -- examples/Media.ini
 cargo run -- examples/Studio/Controls/Controls.ini
 cargo run -- examples/Stopwatch.ini
 cargo run -- --allow-script examples/Calendar.ini
@@ -58,6 +59,8 @@ Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーを�
 
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
+Media.ini は Windows の現在のメディアセッションから曲名、アーティスト、アルバム、再生位置、長さ、状態を表示します。Previous、Play / Pause、Next の各ボタンで再生を操作できます。Windows のメディアセッションを使うため、再生中のアプリがない場合は空の表示になります。
+
 Studio の Controls.ini は操作パネルと時計を一緒に開きます。Load / unload で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。Fade は表示・非表示の切り替え、Dim は半透明化、Restore は通常表示への復帰です。色見本を押すと時計の色が変わります。
 
 Stopwatch.ini は Rotator の秒針、Bitmap の数字、Button の操作を組み合わせたストップウォッチです。左のボタンで計測を開始・一時停止・再開し、右のボタンでリセットします。数字は分と秒で、100 分経つと 00 分に戻ります。画像は `examples/@Resources/Stopwatch` にあります。
@@ -72,8 +75,8 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
-- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
-- `--allow-web` は WebParser に HTTP・HTTPS での取得を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
+- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
+- `--allow-web` は WebParser に HTTP・HTTPS での取得と、Ping による ICMP の疎通確認を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
 - `--allow-write` は `!WriteKeyValue` による設定ファイルの更新と、FileView の `IconPath` へのアイコン保存を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
@@ -155,9 +158,19 @@ cargo run -- --check examples/Agenda.ini
 - `Quote` は `PathName` に指定されたテキストから `Separator` 区切りの文字列を、フォルダーからはファイルのフルパスを無作為に選びます。`Subfolders`、`FileFilter=*.jpg;*.png`、旧式の `Plugin=QuotePlugin.dll` にも対応します。末尾の改行で空の項目が選ばれることがあります。
 - ファイルとフォルダーは通常表示・プレビューではバックグラウンドで読み、`--check` では完了まで待ちます。ローカルパスが対象で、再解析ポイントをたどりません。1回の走査は25万項目、Quote のテキストファイルは8 MiB が上限です。
 - Registry は Windows レジストリを読み取り専用で開きます。`RegHKey` は HKCU（既定）、HKLM、HKCR、HKCC、HKU と各正式名に対応します。`RegKey` と `RegValue` で文字列・複数文字列・DWORD・QWORD・バイナリを取得でき、`RegValue` を省くと既定値を読みます。`OutputType=SubKeyList` / `ValueList`、`OutputDelimiter`、`NumberConversionFormat=Locale` にも対応します。HKEY_PERFORMANCE_DATA と HKEY_DYN_DATA は未対応です。
+- ResMon は `ResCountType` に `GDI`（既定）、`USER`、`HANDLE`、`WINDOW` を指定し、GUI リソース、ハンドル、ウィンドウの数を取得します。`ProcessName` を指定すると対象を実行ファイル名で絞り込めます。従来の `Measure=Plugin` + `Plugin=ResMon.dll` も使えます。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
+- AdvancedCPU は `CPUInclude`、`CPUExclude` にプロセス名をセミコロン区切りで指定し、プロセスの CPU 使用時間を集計します。`TopProcess=1` で最も CPU を使うプロセスの値、`TopProcess=2` でそのプロセス名を返します。`Idle` は未使用 CPU のプレースホルダーなので、通常は `CPUExclude=Idle` を指定します。従来の `Measure=Plugin` + `Plugin=AdvancedCPU.dll` も使えます。
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
+- Ping は `DestAddress` に指定したホストへ ICMP で疎通確認し、応答時間をミリ秒で返します。`UpdateRate`（既定 32）、`Timeout`（既定 30000 ミリ秒）、`TimeoutValue`（既定 30000）、`FinishAction` に対応し、従来の `Measure=Plugin` + `Plugin=PingPlugin.dll` も使えます。通信には `--allow-web` が必要です。
+- PerfMon は `PerfMonObject`、`PerfMonCounter`、`PerfMonInstance` で Windows のパフォーマンスカウンターを読み取ります。`PerfMonDifference` は既定で 1 となり、前回値との差分を返します。インスタンスを省略した場合は、単一インスタンスのカウンターを先に試し、失敗すれば最初のインスタンスを使います。従来の `Measure=Plugin` + `Plugin=PerfMon.dll` も使えます。
+- UsageMonitor は `Category` と `Counter`、または `Alias`（CPU、RAM、RAMSHARED、IO、IOREAD、IOWRITE、GPU、VRAM、VRAMSHARED）でパフォーマンスカウンターを読み取ります。`Name` で単一インスタンス、`Index` で合計（Sum / 0）、平均（Average / -1）、件数（Count）、使用量順の順位（1 以降）を選べます。`Blacklist`（既定 `_Total|Idle`）、`Whitelist`、`Rollup`（既定 1）、`Percent`、`RawValue`、`PIDToName` に対応し、従来の `Measure=Plugin` + `Plugin=UsageMonitor.dll` も使えます。
+- WifiStatus は `WiFiInfoType` に `SSID`、`ENCRYPTION`、`AUTH`、`LIST`、`PHY`、`QUALITY`、`TXRATE`、`RXRATE` を指定し、現在の接続情報や周辺ネットワーク一覧を取得します。`WiFiIntfID`、`WiFiListStyle`（0～7）、`WiFiListLimit`（既定 5）と、従来の `Measure=Plugin` + `Plugin=WifiStatus.dll` に対応します。WLAN AutoConfig サービスが停止している場合やアダプターがない場合は 0 を返します。
+- CoreTemp は `CoreTempType` に `Temperature`、`MaxTemperature`、`TjMax`、`Load`、`Vid`、`CpuSpeed`、`BusSpeed`、`BusMultiplier`、`CpuName`、`CoreSpeed`、`CoreBusMultiplier`、`Tdp`、`Power` を指定し、Core Temp の共有メモリから値を読み取ります。`CoreTempIndex` と、従来の `Measure=Plugin` + `Plugin=CoreTemp.dll` に対応します。
+- SpeedFan は `SpeedFanType` に `Temperature`、`Fan`、`Voltage`、`SpeedFanScale` に `C`、`F`、`K`、`SpeedFanNumber` を指定し、SpeedFan の共有メモリから値を読み取ります。従来の `Measure=Plugin` + `Plugin=SpeedFanPlugin.dll` に対応します。
+- Audio はデフォルト出力デバイスのマスター音量を 0～100 で返し、ミュート時は -1 を返します。文字列はデフォルト出力デバイス名です。`Measure=Plugin` + `Plugin=Win7AudioPlugin.dll`（`Win7Audio.dll` も可）に対応します。`!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` と、`!CommandMeasure` の `ToggleNext`、`TogglePrevious`、`SetOutputIndex`、`SetVolume`、`ChangeVolume`、`Mute`、`Unmute`、`ToggleMute` を扱います。
+- NowPlaying は `PlayerName=Windows` または `Spotify` で Windows のメディアセッション（SMTC）から曲情報を取得します。`PlayerType` に Title、Artist、Album、Genre、Number、Cover、Duration、Position、Progress、State、Status、Repeat、Shuffle を指定でき、子メジャーは `PlayerName=[親メジャー]` で参照します。Duration と Position は `MM:SS`（`DisableLeadingZero=1` で `M:SS`）を返し、`TrackChangeAction` に対応します。`!NowPlaying:Play` などの Bang と `!CommandMeasure` で Play、Pause、PlayPause、Stop、Next、Previous、SetPosition、SetShuffle、SetRepeat を操作できます。SMTC の制限により File、Year、Rating、Volume、Lyrics と、Windows・Spotify 以外のレガシープレイヤーは未対応です。`Measure=Plugin` + `Plugin=NowPlaying.dll` も同じ実装で扱います。
 - WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。取得上限は 4 MiB、タイムアウトは 12 秒です。
 - JSON の取得には `JSONPointer` が使えます。`JSONPointer=1` で取得結果を子に渡し、`URL=[親Measure名]` と `JSONPointer=/items/0/name` で配列の先頭要素の名前を選択できます。子のポインターは親が選択した値を起点とし、キー名の大文字・小文字を区別します。`RegExp` を併記した場合は正規表現が優先されます。
 - String Measure のテキストと先頭の数値の読み取り、NumberConversionFormat=Locale。表示用の Substitute を適用する前の数値を Calc で参照できます。
@@ -167,6 +180,9 @@ cargo run -- --check examples/Agenda.ini
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
 - Loop の StartValue・EndValue・Increment・LoopCount。終点を超える場合は終点で止まり、指定回数に達するまで繰り返します。`[!Loop:Reset Count]` または `[!CommandMeasure Count Reset]` で開始値に戻せます。
 - Process は `ProcessName=example.exe` のように実行ファイル名を指定します。実行中は 1、停止中は -1 を返します。従来の `Measure=Plugin` と `Plugin=Process.dll` の組み合わせも使えます。
+- MediaKey は `Measure=MediaKey`（従来の `Measure=Plugin` + `Plugin=MediaKey.dll` も可）で、`!CommandMeasure` の `NextTrack`、`PrevTrack`、`Stop`、`PlayPause`、`VolumeMute`、`VolumeDown`、`VolumeUp` によりメディアキーと音量キーを送信します。送信には `--allow-launch` が必要です。
+- RunCommand は `Measure=RunCommand`（従来の `Measure=Plugin` + `Plugin=RunCommand.dll` も可）で、`Program`（既定は `"%COMSPEC%" /U /C`）、`Parameter`、`FinishAction`、`OutputFile`、`OutputType`（UTF16・UTF8・ANSI）、`StartInFolder`、`Timeout`（既定 -1 で無制限）、`State`（HIDE・SHOW・MINIMIZE・MAXIMIZE）に対応します。標準出力と標準エラーをまとめて取得し、`\r` を除いた文字列を返します。`OutputFile` と `StartInFolder` の相対パスはスキンフォルダー基準で、出力ファイルは Rainmeter と同じく UTF16・UTF8 では BOM 付き、改行は CRLF で保存します。出力は 64 MiB まで保持します。`!CommandMeasure 名前 "Run"`・`"Close"`・`"Kill"` と `!RunCommand:Run 名前` などで操作でき、実行には `--allow-launch` が必要です。`--check` と管理画面のプレビューでは実行しません。
+- WindowMessage は `WindowName` と `WindowClass` で対象ウィンドウを探し、`WindowMessage` を省略するとタイトルを文字列として返します。`WindowMessage=メッセージ wParam lParam` を指定すると `SendMessage` の戻り値を数値で返します。`!WindowMessage:Send 名前 メッセージ wParam lParam` と `!CommandMeasure 名前 "SendMessage メッセージ wParam lParam"` は `PostMessage` で送信します。従来の `Measure=Plugin` + `Plugin=WindowMessagePlugin.dll` も使えます。メッセージの送信には `--allow-launch` が必要です。
 - Calc の `Random` は LowBound から HighBound までの整数を返します。既定では読み込み時に固定し、UpdateRandom=1 で更新ごとに抽選します。UniqueRandom=1 では上下限の差が 65,535 以下なら、一巡するまで同じ値を返しません。
 - MinValue、MaxValue、InvertMeasure、NumOfDecimals、位置とサイズの数式、16進数の色指定
 - CPU は Measure ごとの初回測定を基準にし、2回目以降に使用率を表示します。`AverageSize` で直近の更新値の移動平均を取り、初回はその値で計算期間を埋めます。SWAP は Windows のコミット上限と残量から計算します。
@@ -176,13 +192,20 @@ cargo run -- --check examples/Agenda.ini
 - `IfCondition`、`IfTrueAction`、`IfFalseAction` と、文字列を対象にする `IfMatch`、`IfMatchAction`、`IfNotMatchAction` を処理します。2 以降の番号付き条件も使用できます。
 - 既定では真偽が切り替わるときに実行します。`IfConditionMode=1`、`IfMatchMode=1` は毎回実行します。`IfEqualValue`、`IfAboveValue`、`IfBelowValue` と対応する Action も使用できます。
 - Measure の `OnChangeAction` は初回以降の値の変化で実行します。`OnUpdateAction` は Measure、Meter、スキンに指定できます。`OnRefreshAction` は読み込み直後の更新の最後に実行します。
+- [Rainmeter] の `DefaultUpdateDivider` は `UpdateDivider` を省略した Measure と Meter に適用します。負の値では読み込み時の 1 回だけ更新し、個別の `UpdateDivider` が優先されます。
 - [Rainmeter] の `OnFocusAction` と `OnUnfocusAction` はスキンウィンドウのフォーカス取得・喪失時に実行します。フォーカスを失った場合、編集中の TextEdit の解除処理が先に実行されます。
 - `OnCloseAction` はスキンを閉じる際に一度実行します。再読み込みや管理画面のプレビューでは実行しません。書き込みと外部起動には通常と同じ許可が必要です。スキンを閉じるとタイマーも終了するため、終了処理の保存は `!Delay` の前に行ってください。
+- [Rainmeter] の `OnWakeAction` はスリープ・休止からの復帰時に実行します。復帰時は先にモニター構成を読み直します。定期更新を止めているスキンでも実行します。
+- [Rainmeter] の `OnDisplayMetricsChangeAction` はモニターの着脱、解像度、DPI などの表示メトリクスが変わったときに実行します。画面・作業領域と `$DisplayW` などの組み込み変数を更新し、`KeepOnScreen=1` ならスキンを画面内へ移動します。定期更新を止めているスキンでも実行します。
+- [Rainmeter] の `OnVisibilityChangeAction` はスキンが表示・完全に覆われた状態・非表示の間で変わったときに実行します。最初の状態を確定したときは実行しません。`[$SkinVisible]` は完全に覆われているか非表示のとき 0、それ以外は 1 を返します。
+- `Update` に `| Invisible (60000)` を付けると、スキンが完全に覆われているか非表示の間の更新間隔を指定できます。`Invisible 0` は自動更新を止めます。スキップした更新の分だけ `UpdateDivider` を進め、表示に戻ったときは必要なら即座に更新します。
 - WebParser は取得後に `FinishAction` を実行します。接続に失敗すると前回の値を維持し、`OnConnectErrorAction` を実行します。解析失敗時には `ErrorString` と `OnRegExpErrorAction` を使い、後者が未指定の場合は `FinishAction` を実行します。
 - `[!WebParser:Refetch Feed][!UpdateMeasure Feed]` は次の定期取得を待たずに再取得します。`!WebParser:ClearResults Feed` は Feed と直属の子の結果をクリアします。従来の `!CommandMeasure` の `Update`、`Reset` も使えます。
 - 1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
 
 ## 操作
+
+右クリックでスキンのコンテキストメニューを開きます。Open folder、Custom skin actions、Variants、Edit skin、Refresh skin、Unload skin、Rainmeter の各項目を表示し、[Rainmeter] の `ContextTitle` と `ContextAction` を最大25件まで追加できます。`ContextTitle` が3件を超える場合はサブメニューになり、ハイフンだけのタイトルは区切り線になります。`!SkinCustomMenu` はカスタム項目だけのメニューを開きます。`DragMargins` はドラッグ領域を四辺の内側・外側の値で指定します。`BackgroundMode=2` では `BevelType`、`BevelColor`、`BevelColor2` による2ピクセルのベベルを描画します。
 
 `ToolTipText` を指定したメーターにポインターを置くと Windows 標準のツールチップを表示します。`%1`、`%2` などのメジャー値と `#CRLF#` による改行、ToolTipTitle、ToolTipIcon（Info・Warning・Error・Question・Shield・ico ファイル）、ToolTipWidth、ToolTipType（1 で吹き出し）、ToolTipHidden に対応します。メーター側の ToolTipHidden は [Rainmeter] の既定値を上書きします。Day.ini の進捗表示で試せます。
 
@@ -194,8 +217,13 @@ cargo run -- --check examples/Agenda.ini
 - `!WriteKeyValue` で既存の設定ファイルの値を変更できます。起動時に `--allow-write` を付けた信頼できるスキンだけが対象です。プレビューと `--check` は書き込みません。
 - 例として `[!WriteKeyValue Variables Accent 80E6CA "#@#Settings.inc"][!Refresh]` は色を保存してスキンを読み直します。ファイル名を省くと現在のスキンの INI に書き込みます。対象は `#SKINSPATH#` または `#SETTINGSPATH#` 内の 16 MiB 以下のローカルファイルです。元の文字コードに変換できない場合は書き込みを中止します。
 - `!EnableMeasure`、`!DisableMeasure`、`!ToggleMeasure`、`!PauseMeasure`、`!UnpauseMeasure`、`!TogglePauseMeasure`
+- `!SendKey` は `MediaNextTrack`、`MediaPrevTrack`、`MediaStop`、`MediaPlayPause`、`VolumeMute`、`VolumeDown`、`VolumeUp` のメディアキー・音量キーを送信します。送信には `--allow-launch` が必要です。
+- `!WindowMessage:Send MeasureName Message WParam LParam` は WindowMessage メジャーの対象ウィンドウへメッセージを送信します。送信には `--allow-launch` が必要です。
+- `!RunCommand:Run MeasureName`、`!RunCommand:Close MeasureName`、`!RunCommand:Kill MeasureName` は RunCommand を操作します。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
+- `!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` は Audio メジャーを操作します。対象のメジャー名を省略すると現在のセクションを対象にします。`!Audio:SetVolume +10` のような相対音量と数式に対応し、`!Audio:SetVolume` はミュート状態を維持します。`!Audio:SetOutputIndex` の相対指定は出力デバイスを循環します。
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）
+- `!SkinCustomMenu` でスキンのカスタムコンテキストメニューを開きます。
 
 `DynamicVariables=1` のセクションは更新時に変数を読み直します。
 連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
