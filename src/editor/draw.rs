@@ -3,6 +3,24 @@ use crate::Widget;
 use gpui::{Context, prelude::*, *};
 
 impl Editor {
+    pub(super) fn display_index(&self, byte: usize) -> usize {
+        if self.password {
+            self.buffer.utf16(0..byte).end
+        } else {
+            byte
+        }
+    }
+
+    pub(super) fn buffer_index(&self, offset: usize) -> usize {
+        if self.password {
+            self.buffer.bytes(0..offset).end
+        } else {
+            self.buffer
+                .text
+                .floor_char_boundary(offset.min(self.buffer.text.len()))
+        }
+    }
+
     pub fn draw(
         &mut self,
         window: &mut Window,
@@ -12,34 +30,47 @@ impl Editor {
         if self.bold {
             font.weight = FontWeight::BOLD;
         }
+        if self.italic {
+            font.style = FontStyle::Italic;
+        }
+        let display = if self.password {
+            "*".repeat(self.buffer.text.encode_utf16().count())
+        } else {
+            self.buffer.text.clone()
+        };
         let color: Hsla = rgba(self.foreground).into();
         let run = TextRun {
             font,
-            len: self.buffer.text.len(),
+            len: display.len(),
             color,
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(
-            self.buffer.text.clone().into(),
-            self.font_size,
-            &[run],
-            None,
-        );
-        let caret = line.x_for_index(self.buffer.caret);
+        let line = window
+            .text_system()
+            .shape_line(display.into(), self.font_size, &[run], None);
+        let caret = line.x_for_index(self.display_index(self.buffer.caret));
         let inset = px(2.);
         let right = (self.width - inset * 2. - px(1.)).max(px(0.));
         self.scroll = (caret - right)
-            .max(self.scroll.min(caret))
+            .max(self.scroll.max(px(0.)).min(caret))
             .min((line.width - right).max(px(0.)));
+        if line.width < right {
+            self.scroll = -(right - line.width) * self.alignment;
+        }
         let range = self.buffer.selection();
-        let (start, end) = (line.x_for_index(range.start), line.x_for_index(range.end));
-        let mark = self
-            .buffer
-            .marked
-            .as_ref()
-            .map(|span| (line.x_for_index(span.start), line.x_for_index(span.end)));
+        let (start, end) = (
+            line.x_for_index(self.display_index(range.start)),
+            line.x_for_index(self.display_index(range.end)),
+        );
+        let mark = self.buffer.marked.as_ref().map(|span| {
+            (
+                line.x_for_index(self.display_index(span.start)),
+                line.x_for_index(self.display_index(span.end)),
+            )
+        });
+        let selection_color = rgba(0x3388ff00 | ((self.background & 255) * 176 / 255));
         let scroll = self.scroll;
         self.layout = Some(line.clone());
         let focus = self.focus.clone();
@@ -68,7 +99,9 @@ impl Editor {
                         let offset = layout.closest_index_for_x(
                             event.position.x - editor.x - px(2.) + editor.scroll,
                         );
-                        editor.buffer.move_caret(offset, event.modifiers.shift);
+                        editor
+                            .buffer
+                            .move_caret(editor.buffer_index(offset), event.modifiers.shift);
                         cx.notify();
                     }
                 }),
@@ -86,7 +119,7 @@ impl Editor {
                         if start != end {
                             window.paint_quad(fill(
                                 rect(start, end, bounds.top(), height),
-                                rgba(0x3388ffb0),
+                                selection_color,
                             ));
                         }
                         if let Err(error) = line.paint(

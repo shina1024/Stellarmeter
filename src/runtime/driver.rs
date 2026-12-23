@@ -1,3 +1,4 @@
+mod batch;
 use super::Effects;
 use crate::{
     bang::{self, Bang},
@@ -8,6 +9,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 enum Step {
+    Batch(crate::editor::Batch),
     Action(String, Vec<String>, crate::bang::Input),
     Script(Box<Bang>),
     Initialize(usize),
@@ -153,6 +155,7 @@ impl Work {
     fn run(mut self, skin: &mut Skin, clock: Clock) -> Result<Effects> {
         while let Some(step) = self.pending.pop() {
             match step {
+                Step::Batch(batch) => self.advance_batch(batch, skin)?,
                 Step::Initialize(start) => {
                     if let Some(init) = skin.measures.initialize_scripts(&skin.ini, start)? {
                         self.pending.push(Step::Initialize(init.next));

@@ -244,8 +244,8 @@ impl Widget {
                 eprintln!("Launch: {error:#}");
             }
         }
-        if let Some((input, batch)) = effects.editor
-            && let Err(error) = self.begin_edit(input, &batch, window, cx)
+        if let Some(prompt) = effects.editor
+            && let Err(error) = self.begin_edit(*prompt, window, cx)
         {
             eprintln!("InputText: {error:#}");
         }

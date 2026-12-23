@@ -22,6 +22,9 @@ impl EntityInputHandler for Widget {
         let b = self.input_buffer()?;
         let bytes = b.bytes(range);
         *adjusted = Some(b.utf16(bytes.clone()));
+        if self.editor.as_ref().is_some_and(|editor| editor.password) {
+            return Some("*".repeat(b.text[bytes].encode_utf16().count()));
+        }
         if self.editor.is_none() && self.active_field().is_some_and(|field| field.password) {
             return Some("●".repeat(b.text[bytes].encode_utf16().count()));
         }
@@ -106,10 +109,16 @@ impl EntityInputHandler for Widget {
         let editor = self.editor.as_ref()?;
         let bytes = editor.buffer.bytes(range);
         let layout = editor.layout.as_ref()?;
-        let x = bounds.left() - editor.scroll;
+        let x = bounds.left() + gpui::px(2.) - editor.scroll;
         Some(Bounds::from_corners(
-            point(x + layout.x_for_index(bytes.start), bounds.top()),
-            point(x + layout.x_for_index(bytes.end), bounds.bottom()),
+            point(
+                x + layout.x_for_index(editor.display_index(bytes.start)),
+                bounds.top(),
+            ),
+            point(
+                x + layout.x_for_index(editor.display_index(bytes.end)),
+                bounds.bottom(),
+            ),
         ))
     }
 
@@ -128,11 +137,8 @@ impl EntityInputHandler for Widget {
         let index = editor
             .layout
             .as_ref()?
-            .closest_index_for_x(point.x - editor.x + editor.scroll);
-        let index = editor
-            .buffer
-            .text
-            .floor_char_boundary(index.min(editor.buffer.text.len()));
+            .closest_index_for_x(point.x - editor.x - gpui::px(2.) + editor.scroll);
+        let index = editor.buffer_index(index);
         Some(editor.buffer.utf16(0..index).end)
     }
 }

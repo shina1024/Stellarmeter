@@ -14,7 +14,7 @@ pub struct Effects {
     pub timers: Vec<crate::timer::Request>,
     pub open: Vec<Vec<String>>,
     pub writes: Vec<crate::persist::Change>,
-    pub editor: Option<(String, String)>,
+    pub editor: Option<Box<crate::editor::Prompt>>,
 }
 
 impl Skin {
@@ -121,7 +121,7 @@ impl Skin {
                     return Ok(());
                 }
                 if self.measures.is_input(&name) {
-                    work.effects.editor = Some((name, action));
+                    work.batch(crate::editor::Batch::new(self, name, &action)?);
                 } else if let Some(section) = self.measures.action_timer(&name) {
                     work.effects
                         .timers
