@@ -331,7 +331,7 @@ impl Render for Widget {
             )
             .into_any_element()
         } else {
-            root.into_any_element()
+            input::bind_context(root, cx).into_any_element()
         }
     }
 }

@@ -18,6 +18,7 @@ pub struct Effects {
     pub keys: Vec<crate::desktop::keys::Key>,
     pub window_messages: Vec<crate::measure::window::SendRequest>,
     pub editor: Option<Box<crate::editor::Prompt>>,
+    pub context_menu: Option<crate::desktop::menu::Kind>,
 }
 
 impl Skin {
@@ -47,6 +48,10 @@ impl Skin {
                     !matches!(key.as_str(), "measure" | "meter"),
                     "cannot change section type"
                 );
+                if matches!(&target, crate::section::Target::Name(name) if name.eq_ignore_ascii_case("rainmeter"))
+                {
+                    self.set_rainmeter_option(&key, &value)?;
+                }
                 let sections = self
                     .layers
                     .iter_mut()
@@ -172,6 +177,9 @@ impl Skin {
             }
             Bang::Open(args) => work.effects.open.push(args),
             Bang::SendKey(key) => work.effects.keys.push(key),
+            Bang::SkinCustomMenu => {
+                work.effects.context_menu = Some(crate::desktop::menu::Kind::Custom);
+            }
         }
 
         Ok(())

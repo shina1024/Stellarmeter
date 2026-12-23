@@ -1,6 +1,7 @@
 mod tooltip;
 pub use tooltip::Tooltips;
 pub(crate) mod keys;
+pub(crate) mod menu;
 mod presentation;
 use anyhow::{Context, Result, bail};
 use gpui::Window;
@@ -21,7 +22,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-fn handle(window: &Window) -> Result<HWND> {
+pub(crate) fn handle(window: &Window) -> Result<HWND> {
     let RawWindowHandle::Win32(raw) = HasWindowHandle::window_handle(window)?.as_raw() else {
         bail!("Windows required")
     };

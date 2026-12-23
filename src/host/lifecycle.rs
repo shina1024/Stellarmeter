@@ -72,6 +72,9 @@ impl Widget {
         {
             eprintln!("Refresh: {error:#}");
         }
+        if let Some(kind) = effects.context_menu {
+            crate::desktop::menu::show_skin_menu(self, kind, window, cx);
+        }
         self.sync_field_focus(window, cx);
         self.fetch(window, cx);
         if effects.redraw || self.skin.first_layout() {

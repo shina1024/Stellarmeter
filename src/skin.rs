@@ -1,4 +1,5 @@
 mod containment;
+mod context;
 mod layout;
 use crate::{
     ini::{Ini, Options},
@@ -8,6 +9,7 @@ use crate::{
     section::Section,
 };
 use anyhow::{Context, Result, ensure};
+pub use context::ContextEntry;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -42,12 +44,7 @@ impl Skin {
         Self::from_ini(ini, root)
     }
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
-        let mut config = ini.resolve("rainmeter")?;
-        for (key, value) in &mut config {
-            if !key.ends_with("action") && value.contains("[$") {
-                *value = crate::section::expand(value, &Default::default(), &ini);
-            }
-        }
+        let config = context::resolve_config(&ini)?;
         let update = config.get("update").map_or(Ok(1000_i32), |v| v.parse())?;
         let update = (update >= 0).then(|| Duration::from_millis(update.max(16) as u64));
         let transition_update = config
@@ -116,6 +113,21 @@ impl Skin {
         skin.link_meters()?;
         skin.fit()?;
         Ok(skin)
+    }
+
+    pub fn context_entries(&self) -> Result<Vec<ContextEntry>> {
+        context::context_entries(&self.ini)
+    }
+
+    pub fn set_rainmeter_option(&mut self, key: &str, value: &str) -> Result<()> {
+        let options = self.ini.section_mut("rainmeter");
+        if value.is_empty() {
+            options.remove(key);
+        } else {
+            options.insert(key.into(), value.into());
+        }
+        self.config = context::resolve_config(&self.ini)?;
+        Ok(())
     }
 }
 

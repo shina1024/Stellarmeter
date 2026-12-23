@@ -32,6 +32,7 @@ pub enum Bang {
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
+    SkinCustomMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +319,7 @@ impl Bang {
             }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
+            ("skincustommenu", []) => Self::SkinCustomMenu,
             ("sendkey", [key]) => Self::SendKey(crate::desktop::keys::Key::parse(key)?),
             ("windowmessage:send", [name, message, wparam, lparam]) => Self::Command(
                 name.to_ascii_lowercase(),

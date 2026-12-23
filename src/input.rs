@@ -112,13 +112,28 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dispatch(
-            index,
-            &format!("{}mouseupaction", button_name(e.button)),
-            e.position,
-            window,
-            cx,
-        );
+        let right = e.button == MouseButton::Right;
+        let bypass = right && e.modifiers.control;
+        let executed = if bypass {
+            false
+        } else {
+            self.dispatch(
+                index,
+                &format!("{}mouseupaction", button_name(e.button)),
+                e.position,
+                window,
+                cx,
+            )
+        };
+        if right && (bypass || (!executed && !self.has_right_click_action(index))) {
+            cx.stop_propagation();
+            crate::desktop::menu::show_skin_menu(
+                self,
+                crate::desktop::menu::Kind::Skin,
+                window,
+                cx,
+            );
+        }
     }
 
     fn scroll(
@@ -167,7 +182,7 @@ impl Widget {
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
         let layer = index.and_then(|i| self.skin.layers.get(i));
         let (name, options, bounds) =
@@ -178,7 +193,7 @@ impl Widget {
                     layer.bounds(),
                 )
             } else if hover && index.is_some() {
-                return;
+                return false;
             } else {
                 (
                     "rainmeter",
@@ -187,7 +202,7 @@ impl Widget {
                 )
             };
         let Some(raw) = options.get(event).filter(|s| !s.is_empty()) else {
-            return;
+            return false;
         };
         let command = mouse::expand(raw, position, bounds);
         let name = name.to_owned();
@@ -195,6 +210,23 @@ impl Widget {
             cx.stop_propagation();
         }
         self.run_action(&name, &command, window, cx);
+        true
+    }
+
+    fn has_right_click_action(&self, index: Option<usize>) -> bool {
+        let has = |options: &Options| {
+            [
+                "rightmouseupaction",
+                "rightmousedownaction",
+                "rightmousedoubleclickaction",
+            ]
+            .iter()
+            .any(|key| options.get(*key).is_some_and(|value| !value.is_empty()))
+        };
+        index
+            .and_then(|index| self.skin.layers.get(index))
+            .is_some_and(|layer| has(&layer.section.options))
+            || has(&self.skin.config)
     }
 
     pub fn run_action(
@@ -276,4 +308,22 @@ pub fn bind(
         );
     }
     element
+}
+
+pub fn bind_context(element: Div, cx: &mut Context<Widget>) -> gpui::Stateful<Div> {
+    element.id("skin-menu").on_mouse_up(
+        MouseButton::Right,
+        cx.listener(|this, e: &MouseUpEvent, window, cx| {
+            if !e.modifiers.control && this.has_right_click_action(None) {
+                return;
+            }
+            cx.stop_propagation();
+            crate::desktop::menu::show_skin_menu(
+                this,
+                crate::desktop::menu::Kind::Skin,
+                window,
+                cx,
+            );
+        }),
+    )
 }
