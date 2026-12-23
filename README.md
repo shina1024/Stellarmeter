@@ -146,7 +146,8 @@ cargo run -- --check examples/Agenda.ini
 - メーターの Padding、`BackgroundMode=2` の単色背景、SolidColor と SolidColor2 によるグラデーション、GradientAngle、`BackgroundMode=3` と BackgroundMargins による背景画像の分割伸縮
 - `#SCREENAREAWIDTH#`、`#WORKAREAHEIGHT#` などの画面・作業領域の変数と `@N` での画面指定、プライマリー・仮想デスクトップ、`#CURRENTCONFIGWIDTH#`・`#CURRENTCONFIGHEIGHT#`、`[$DisplayW]`・`[$SkinW]` など。モニター構成はスキン読み込み時に取得します。
 - Power の ACLine、Status、Status2、Percent、Lifetime と Format、MHz、Hz。従来の `Measure=Plugin` と `Plugin=PowerPlugin.dll` も利用できます。
-- SysInfo の画面数・解像度・作業領域、PC 名・ユーザー名、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン。ネットワーク情報など一部の SysInfoType は未対応です。
+- [SysInfo](https://docs.rainmeter.net/manual/measures/sysinfo/) は画面数・解像度・作業領域、PC 名・ユーザー名・SID、Windows のバージョンと製品名・ビット数、ページサイズ、アイドル時間、タイムゾーン、ログオン・スリープ・復帰時刻を取得します。
+- ネットワーク関連の SysInfoType では、ホスト名・ドメイン・ワークグループ・DNS、アダプター情報、MAC・IPv4 アドレス、サブネットマスク、IPv4 / IPv6 ゲートウェイ、LAN・インターネット接続状態を取得します。アダプターは `SysInfoData` に Best（既定）、インデックス、名前、別名を指定して選びます。接続判定には Windows のネットワーク全体の状態を使用します。
 - `FileView` は `Path=[親Measure名]` を使って、ファイル名、種類、サイズ、日時、フルパス、フォルダー別の件数・容量を参照できます。`Recursive`、`SortType`、拡張子・ワイルドカードの絞り込み、`Count`・`Index`・`IgnoreCount`、`FinishAction` に対応します。`Path` が空の親はドライブ一覧を返します。
 - `Type=Icon` は Windows のシステムアイコンを `SystemImage:番号,サイズ` として Image メーターに渡します。Small、Medium、Large、ExtraLarge に対応します。拡張子とフォルダーの種類に対応するアイコンを使用します。実行ファイルごとの独自アイコンには未対応です。`IconPath` に `.ico` ファイルを指定し、`--allow-write` を付けると保存したファイルのフルパスを返します。許可がない場合やプレビューではファイルを作らず、メモリ内のアイコンを使用します。
 - `!CommandMeasure` の `Update`、`PageUp`・`PageDown`、`IndexUp`・`IndexDown`、`PreviousFolder`、`FollowPath`、`Open` で FileView を操作できます。ファイルを開くには `--allow-launch` が必要です。シェルのコンテキストメニューとプロパティ表示は未対応です。

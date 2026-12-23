@@ -206,7 +206,7 @@ impl Measure {
                 return self.web_reading();
             }
             Source::Storage(storage) => storage.read(&mut frame.sample.bin, &mut text)?,
-            Source::SysInfo(info) => (info.read(frame.displays, &mut text)?, 1.),
+            Source::SysInfo(info) => (info.read(frame.displays, &mut text, &mut frame.sample)?, 1.),
             Source::File(_) => return self.file_reading(values),
             Source::Registry(registry) => {
                 let (number, value) = registry.read();

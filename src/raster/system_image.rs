@@ -1,18 +1,15 @@
+use crate::com::Com;
 use anyhow::{Context, Result, ensure};
 use image::RgbaImage;
 use std::{path::Path, sync::Mutex};
 use windows::{
     Win32::{
-        Foundation::RPC_E_CHANGED_MODE,
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
             WICConvertBitmapSource,
         },
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
-        System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-            CoUninitialize,
-        },
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::{
             Controls::{IImageList, ILD_TRANSPARENT},
             Shell::{
@@ -26,27 +23,6 @@ use windows::{
 };
 
 static SHELL_IMAGES: Mutex<()> = Mutex::new(());
-
-struct Com;
-
-impl Com {
-    fn enter() -> Result<Option<Self>> {
-        // SAFETY: No reserved argument. A different existing apartment needs no matching release.
-        let status = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        if status == RPC_E_CHANGED_MODE {
-            return Ok(None);
-        }
-        status.ok()?;
-        Ok(Some(Self))
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        // SAFETY: This guard stays on the calling thread and balances one successful initialization.
-        unsafe { CoUninitialize() }
-    }
-}
 
 pub fn size(value: &str) -> u32 {
     match value.to_ascii_lowercase().as_str() {

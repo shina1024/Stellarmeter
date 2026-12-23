@@ -1,4 +1,6 @@
 mod native;
+mod session;
+mod system_network;
 
 use crate::{displays::Displays, ini::Options};
 use anyhow::{Context, Result, bail};
@@ -10,6 +12,10 @@ pub enum SysInfo {
     Display(String, Option<usize>),
     Zone(String),
     Idle,
+    PowerEvent { logon: u64, wake: bool },
+    Adapter(super::network::Adapter),
+    Connectivity(i32),
+    NetworkName(String),
 }
 
 impl SysInfo {
@@ -21,7 +27,18 @@ impl SysInfo {
         let environment = |key| Self::Text(env::var(key).unwrap_or_default());
         Ok(match kind.as_str() {
             "user_name" => environment("USERNAME"),
-            "computer_name" | "host_name" => environment("COMPUTERNAME"),
+            "user_sid" => Self::Text(session::sid()?),
+            "user_logontime" | "user_logon_time" => {
+                Self::Constant(session::seconds(session::logon().unwrap_or_default()))
+            }
+            "last_sleep_time" | "last_wake_time" => Self::PowerEvent {
+                logon: session::logon().unwrap_or_default(),
+                wake: kind == "last_wake_time",
+            },
+            "computer_name" => environment("COMPUTERNAME"),
+            "host_name" | "domain_name" | "dns_server" => Self::NetworkName(kind),
+            "domain_workgroup" => Self::Text(system_network::workgroup()),
+            _ if let Some(mask) = system_network::mask(&kind) => Self::Connectivity(mask),
             "os_version" | "os_product_name" => {
                 Self::Text(native::version(kind == "os_product_name")?)
             }
@@ -54,11 +71,16 @@ impl SysInfo {
             | "timezone_standard_name"
             | "timezone_daylight_bias"
             | "timezone_daylight_name" => Self::Zone(kind),
-            _ => bail!("unsupported SysInfoType {kind}"),
+            _ => Self::Adapter(super::network::Adapter::parse(&kind, opts)?),
         })
     }
 
-    pub fn read(&self, displays: &Displays, text: &mut Option<String>) -> Result<f64> {
+    pub fn read(
+        &self,
+        displays: &Displays,
+        text: &mut Option<String>,
+        sample: &mut crate::metrics::Sample,
+    ) -> Result<f64> {
         let mut label = |s: String| {
             *text = Some(s);
             0.
@@ -66,7 +88,16 @@ impl SysInfo {
         Ok(match self {
             Self::Text(value) => label(value.clone()),
             Self::Constant(value) => *value,
+            Self::Adapter(adapter) => adapter.read(&mut sample.traffic, text)?,
+            Self::NetworkName(name) => label(system_network::parameter(name)),
+            Self::Connectivity(mask) => {
+                let flags = *sample
+                    .connectivity
+                    .get_or_insert_with(system_network::connectivity);
+                if flags & mask != 0 { 1. } else { -1. }
+            }
             Self::Idle => native::idle()?,
+            Self::PowerEvent { logon, wake } => session::power_time(*logon, *wake),
             Self::Display(key, number) => {
                 if key == "num_monitors" {
                     return Ok(displays.count() as f64);
@@ -120,7 +151,9 @@ impl SysInfo {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+#[cfg(test)]
+mod display_tests {
     use super::*;
     use crate::{
         ini::Ini,

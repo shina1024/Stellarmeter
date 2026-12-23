@@ -7,6 +7,7 @@ pub use cpu::Cpu;
 
 #[derive(Default)]
 pub struct Sample {
+    pub connectivity: Option<i32>,
     pub traffic: Option<crate::measure::Traffic>,
     pub cpu: cpu::Times,
     pub power: power::PowerSample,

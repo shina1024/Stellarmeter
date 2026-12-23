@@ -1,4 +1,7 @@
+mod adapter;
+mod addresses;
 use crate::{formula::number, ini::Options};
+pub(super) use adapter::Adapter;
 use anyhow::{Result, bail, ensure};
 use std::{
     ptr::{self, NonNull},
@@ -6,7 +9,8 @@ use std::{
 };
 use windows::Win32::NetworkManagement::{
     IpHelper::{
-        FreeMibTable, GetBestInterface, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, MIB_IF_TABLE2,
+        FreeMibTable, GetBestInterface, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, MIB_IF_ROW2,
+        MIB_IF_TABLE2,
     },
     Ndis::IfOperStatusUp,
 };
@@ -38,17 +42,36 @@ pub struct Network {
 pub struct Traffic {
     when: Instant,
     best: u32,
-    interfaces: Vec<Interface>,
+    interfaces: Vec<MIB_IF_ROW2>,
+    addresses: std::cell::OnceCell<addresses::Addresses>,
 }
 
-struct Interface {
-    index: u32,
-    alias: String,
-    description: String,
-    received: u64,
-    sent: u64,
-    rx_speed: u64,
-    tx_speed: u64,
+fn wide(data: &[u16]) -> String {
+    String::from_utf16_lossy(&data[..data.iter().position(|&v| v == 0).unwrap_or(data.len())])
+}
+
+impl Select {
+    fn parse(value: &str) -> Self {
+        match value {
+            "0" => Self::All,
+            s if s.eq_ignore_ascii_case("best") || s.is_empty() => Self::Best,
+            s => s
+                .parse()
+                .map(Self::Index)
+                .unwrap_or_else(|_| Self::Name(s.into())),
+        }
+    }
+    fn matches(&self, row: &MIB_IF_ROW2, best: u32) -> bool {
+        match self {
+            Self::Best => row.InterfaceIndex == best,
+            Self::Index(index) => row.InterfaceIndex == *index,
+            Self::All => true,
+            Self::Name(name) => {
+                name.eq_ignore_ascii_case(&wide(&row.Alias))
+                    || name.eq_ignore_ascii_case(&wide(&row.Description))
+            }
+        }
+    }
 }
 
 struct Table(NonNull<MIB_IF_TABLE2>);
@@ -63,14 +86,16 @@ impl Drop for Table {
 }
 
 impl Traffic {
+    fn snapshot(slot: &mut Option<Self>) -> Result<&Self> {
+        Ok(match slot {
+            Some(traffic) => traffic,
+            None => slot.insert(Self::load()?),
+        })
+    }
+
     fn load() -> Result<Self> {
         let mut raw = ptr::null_mut();
         let mut best = 0;
-        let wide = |data: &[u16]| {
-            String::from_utf16_lossy(
-                &data[..data.iter().position(|&v| v == 0).unwrap_or(data.len())],
-            )
-        };
         // SAFETY: the system allocates NumEntries consecutive rows at Table.
         // The guard frees that buffer only after all selected fields have been copied.
         unsafe {
@@ -84,24 +109,13 @@ impl Traffic {
                     .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(),
                 (*source).NumEntries as usize,
             );
-            let interfaces = rows
-                .iter()
-                .filter(|r| r.OperStatus == IfOperStatusUp && r.Type != IF_TYPE_SOFTWARE_LOOPBACK)
-                .map(|r| Interface {
-                    index: r.InterfaceIndex,
-                    alias: wide(&r.Alias),
-                    description: wide(&r.Description),
-                    received: r.InOctets,
-                    sent: r.OutOctets,
-                    rx_speed: r.ReceiveLinkSpeed,
-                    tx_speed: r.TransmitLinkSpeed,
-                })
-                .collect();
+            let interfaces = rows.to_vec();
             GetBestInterface(0, &mut best);
             Ok(Self {
                 when: Instant::now(),
                 best,
                 interfaces,
+                addresses: Default::default(),
             })
         }
     }
@@ -109,14 +123,7 @@ impl Traffic {
 
 impl Network {
     pub fn parse(opts: &Options, direction: Direction) -> Result<Self> {
-        let interface = match opts.get("interface").map(String::as_str).unwrap_or("Best") {
-            "0" => Select::All,
-            s if s.eq_ignore_ascii_case("best") => Select::Best,
-            s => match s.parse() {
-                Ok(index) => Select::Index(index),
-                Err(_) => Select::Name(s.to_owned()),
-            },
-        };
+        let interface = Select::parse(opts.get("interface").map_or("Best", String::as_str));
         let key = match direction {
             Direction::In => "netinspeed",
             Direction::Out => "netoutspeed",
@@ -144,23 +151,15 @@ impl Network {
     }
 
     pub fn read(&mut self, snapshot: &mut Option<Traffic>) -> Result<(f64, f64)> {
-        let traffic = if let Some(t) = snapshot {
-            t
-        } else {
-            snapshot.insert(Traffic::load()?)
-        };
+        let traffic = Traffic::snapshot(snapshot)?;
         let mut octets = 0u64;
         let mut bandwidth = 0u64;
         for row in &traffic.interfaces {
-            let selected = match &self.interface {
-                Select::Best => row.index == traffic.best || traffic.best == 0,
-                Select::Index(i) => row.index == *i,
-                Select::All => true,
-                Select::Name(s) => {
-                    s.eq_ignore_ascii_case(&row.alias) || s.eq_ignore_ascii_case(&row.description)
-                }
-            };
-            if !selected {
+            if row.OperStatus != IfOperStatusUp || row.Type == IF_TYPE_SOFTWARE_LOOPBACK {
+                continue;
+            }
+            let fallback = matches!(self.interface, Select::Best) && traffic.best == 0;
+            if !fallback && !self.interface.matches(row, traffic.best) {
                 continue;
             }
             let combine = |rx: u64, tx: u64| match self.direction {
@@ -168,8 +167,9 @@ impl Network {
                 Direction::Out => tx,
                 Direction::Total => rx.saturating_add(tx),
             };
-            octets = octets.saturating_add(combine(row.received, row.sent));
-            bandwidth = bandwidth.saturating_add(combine(row.rx_speed, row.tx_speed));
+            octets = octets.saturating_add(combine(row.InOctets, row.OutOctets));
+            bandwidth =
+                bandwidth.saturating_add(combine(row.ReceiveLinkSpeed, row.TransmitLinkSpeed));
         }
         let mut rate = 0.;
         if let Some((start, last)) = self.previous.replace((traffic.when, octets)) {
@@ -204,14 +204,15 @@ mod tests {
             let mut sample = Some(Traffic {
                 when: start + Duration::from_secs(secs),
                 best: 3,
-                interfaces: vec![Interface {
-                    index: 3,
-                    alias: String::new(),
-                    description: String::new(),
-                    received: bytes,
-                    sent: 1,
-                    rx_speed: 100,
-                    tx_speed: 100,
+                addresses: Default::default(),
+                interfaces: vec![MIB_IF_ROW2 {
+                    InterfaceIndex: 3,
+                    OperStatus: IfOperStatusUp,
+                    InOctets: bytes,
+                    OutOctets: 1,
+                    ReceiveLinkSpeed: 100,
+                    TransmitLinkSpeed: 100,
+                    ..Default::default()
                 }],
             });
             assert_eq!(net.read(&mut sample)?, (expected, 1000.));

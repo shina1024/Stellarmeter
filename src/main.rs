@@ -2,6 +2,7 @@ mod background;
 mod bang;
 mod check;
 mod cli;
+mod com;
 mod config;
 mod desktop;
 mod displays;
