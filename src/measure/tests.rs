@@ -38,6 +38,48 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
 }
 
 #[test]
+fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
+    let mut frame = Frame {
+        displays: &Default::default(),
+        now: Local::now(),
+        locale: Locale::en_US,
+        counter: 0,
+        sample: Sample {
+            memory: Some(MEMORYSTATUSEX {
+                ullTotalPhys: 100,
+                ullAvailPhys: 75,
+                ullTotalPageFile: 200,
+                ullAvailPageFile: 150,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        allow_launch: false,
+    };
+    for (kind, total, expected) in [
+        ("PhysicalMemory", false, (25., 100.)),
+        ("PhysicalMemory", true, (100., 100.)),
+        ("SwapMemory", false, (50., 200.)),
+        ("SwapMemory", true, (200., 200.)),
+        ("Memory", false, (75., 300.)),
+        ("Memory", true, (300., 300.)),
+    ] {
+        let mut opts = Options::from([("measure".into(), kind.into())]);
+        if total {
+            opts.insert("total".into(), "1".into());
+        }
+        let mut measure = Measure::parse(&opts)?;
+        let reading = measure.read(&mut frame, &Readings::new())?;
+        assert_eq!(
+            (reading.value, reading.max),
+            expected,
+            "{kind} Total={total}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn measures_use_declaration_order_previous_values_and_dividers() -> Result<()> {
     let ini = Ini::parse(
         b"

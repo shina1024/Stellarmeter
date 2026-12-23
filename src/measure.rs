@@ -69,8 +69,9 @@ enum Source {
     Script(Box<script::Script>),
     SpeedFan(speedfan::SpeedFan),
     Power(power::Power),
-    Ram,
-    Swap,
+    Ram { total: bool },
+    Swap { total: bool },
+    Memory { total: bool },
     Network(Network),
     PerfMon(perfmon::PerfMon),
     NowPlaying(nowplaying::NowPlaying),
@@ -193,8 +194,15 @@ impl Measure {
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
             "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
-            "physicalmemory" => Source::Ram,
-            "swapmemory" => Source::Swap,
+            "physicalmemory" => Source::Ram {
+                total: opts.get("total").is_some_and(|value| value == "1"),
+            },
+            "swapmemory" => Source::Swap {
+                total: opts.get("total").is_some_and(|value| value == "1"),
+            },
+            "memory" => Source::Memory {
+                total: opts.get("total").is_some_and(|value| value == "1"),
+            },
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
             "netout" => Source::Network(Network::parse(opts, Direction::Out)?),
             "nettotal" => Source::Network(Network::parse(opts, Direction::Total)?),
@@ -323,14 +331,8 @@ impl Measure {
                 )
             }
             Source::Cpu(cpu) => (cpu.read(&mut frame.sample.cpu)?, 100.),
-            Source::Ram | Source::Swap => {
-                let status = frame.sample.memory()?;
-                let (total, available) = if matches!(self.source, Source::Ram) {
-                    (status.ullTotalPhys, status.ullAvailPhys)
-                } else {
-                    (status.ullTotalPageFile, status.ullAvailPageFile)
-                };
-                (total.saturating_sub(available) as f64, total as f64)
+            Source::Ram { .. } | Source::Swap { .. } | Source::Memory { .. } => {
+                memory_reading(frame.sample.memory()?, &self.source)
             }
             Source::Calc(calc) => (calc.read(values, frame.counter)?, 1.),
             Source::Time(timer) => {
@@ -392,6 +394,28 @@ impl Measure {
             substitutions: self.substitutions.clone(),
         })
     }
+}
+
+fn memory_reading(
+    status: &windows::Win32::System::SystemInformation::MEMORYSTATUSEX,
+    source: &Source,
+) -> (f64, f64) {
+    let physical_total = status.ullTotalPhys;
+    let physical_used = physical_total.saturating_sub(status.ullAvailPhys);
+    let commit_total = status.ullTotalPageFile;
+    let commit_used = commit_total.saturating_sub(status.ullAvailPageFile);
+    let (total, used, total_only) = match source {
+        Source::Ram { total } => (physical_total, physical_used, *total),
+        Source::Swap { total } => (commit_total, commit_used, *total),
+        Source::Memory { total } => (
+            physical_total.saturating_add(commit_total),
+            physical_used.saturating_add(commit_used),
+            *total,
+        ),
+        _ => unreachable!("memory source"),
+    };
+    let value = if total_only { total } else { used };
+    (value as f64, total as f64)
 }
 
 #[cfg(test)]
