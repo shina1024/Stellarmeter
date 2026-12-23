@@ -18,6 +18,7 @@ pub mod inline;
 pub use fill::{Fill, color, components, edges};
 mod label;
 mod matrix;
+pub mod textedit;
 pub use label::{Align, Label, TextEffect, Vertical};
 
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
@@ -42,6 +43,7 @@ pub struct Meter {
     pub padding: [f32; 4],
     pub matrix: tiny_skia::Transform,
     pub kind: Kind,
+    pub edit: Option<Box<textedit::Field>>,
 }
 
 pub enum Kind {
@@ -76,9 +78,21 @@ impl Meter {
         let mut w = number(get("w"))? as f32;
         let mut h = number(get("h"))? as f32;
         let matrix = matrix::parse(opts)?;
+        let mut edit = None;
         let kind = match get("meter").to_ascii_lowercase().as_str() {
-            "string" => {
-                let label = Label::parse(opts, values)?;
+            variant @ ("string" | "textedit") => {
+                let mut text_opts;
+                let opts = if variant == "textedit" {
+                    text_opts = opts.clone();
+                    text_opts.retain(|key, _| !key.starts_with("measurename"));
+                    &text_opts
+                } else {
+                    opts
+                };
+                let mut label = Label::parse(opts, values)?;
+                if variant == "textedit" {
+                    edit = Some(Box::new(textedit::Field::parse(opts, values, &mut label)?));
+                }
                 if label.auto_width {
                     w = 1.;
                 }
@@ -133,12 +147,20 @@ impl Meter {
             w,
             h,
             kind,
+            edit,
             padding,
             fill: Fill::parse(opts, 0)?,
             matrix,
         };
         meter.place(opts, prev.map(|m| (m, false)), None)?;
         Ok(meter)
+    }
+
+    pub fn display_label<'a>(&'a self, label: &'a Label) -> &'a Label {
+        self.edit
+            .as_ref()
+            .and_then(|field| field.placeholder())
+            .unwrap_or(label)
     }
 
     pub fn content_size(&self) -> (f32, f32) {

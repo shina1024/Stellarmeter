@@ -25,6 +25,7 @@ mod raster;
 mod runtime;
 mod section;
 mod skin;
+mod textedit;
 mod timer;
 mod vector;
 mod view;
@@ -47,6 +48,7 @@ struct Widget {
     flags: cli::Flags,
     presentation: desktop::Presentation,
     editor: Option<editor::Editor>,
+    fields: textedit::Fields,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
 }
 
@@ -91,6 +93,7 @@ impl Widget {
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
         self.editor = None;
+        self.fields = Default::default();
         self.skin = skin;
         self.composites = Default::default();
         self.jobs.clear();

@@ -19,6 +19,7 @@ cargo build --release --locked
 ```powershell
 cargo run
 cargo run -- examples/Clock.ini
+cargo run -- examples/Notes.ini
 cargo run -- examples/WorldClock.ini
 cargo run -- examples/Files.ini
 cargo run -- examples/Drive.ini
@@ -219,6 +220,14 @@ cargo run -- --check examples/Agenda.ini
 InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の ExecuteBatch、単一行の入力、InputLimit、InputNumber、FocusDismiss、OnDismissAction に対応します。Password と複数の入力欄を順に表示するバッチには未対応です。
 
 任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
+
+### TextEdit メーター
+
+`cargo run -- examples/Notes.ini` でメモを入力できます。Shift+Enter で改行し、Enter または Pin で下の読み取り専用欄に表示します。メモはスキンを閉じると消えます。
+
+`Meter=TextEdit` の編集には `[Rainmeter]` の `AccurateText=1` または `SyntaxVersion=2` が必要です。単一行・複数行、プレースホルダー、選択、コピー・貼り付け、元に戻す・やり直し、文字数制限、入力フィルターと正規表現の部分一致に対応します。`Password=1` は表示をマスクし、コピーと切り取りを抑止します。スキンのアクションには実際の値を渡すので、信頼できるスキンで使用してください。
+
+`!TextEdit:` に続けて Focus、Submit、Dismiss、Clear、Reset、SetText、Select、SelectAll、ScrollByLine、ResetScroll を指定できます。OnFocusAction、OnSubmitAction、OnDismissAction から `[$Input]` と `[$Input:Match0]` ～ `[$Input:Match10]` を参照できます。
 
 ## Lua スクリプト
 

@@ -31,6 +31,7 @@ impl Widget {
     pub fn schedule(&mut self, request: Request, window: &Window, cx: &mut Context<Self>) {
         self.timers.sequence = self.timers.sequence.wrapping_add(1);
         let id = self.timers.sequence;
+        let mut input = None;
         let (key, section, steps) = match request {
             Request::Stop(list) => {
                 self.timers.running.remove(&Key::List(list));
@@ -50,11 +51,15 @@ impl Widget {
                 section,
                 delay,
                 action,
-            } => (
-                Key::Delay(id),
-                section,
-                vec![Step::Wait(delay), Step::Inline(action)],
-            ),
+                input: captured,
+            } => {
+                input = captured;
+                (
+                    Key::Delay(id),
+                    section,
+                    vec![Step::Wait(delay), Step::Inline(action)],
+                )
+            }
         };
         if self.timers.running.len() >= 1024 {
             eprintln!("Too many pending skin timers");
@@ -97,7 +102,21 @@ impl Widget {
                                 .cloned()
                         };
                         if let Some(command) = command {
-                            widget.run_action(&section, &command, window, cx);
+                            if input.is_some() {
+                                match widget.skin.execute_input(
+                                    &command,
+                                    &section,
+                                    widget.clock(),
+                                    input.clone(),
+                                ) {
+                                    Ok(effects) => widget.apply_effects(effects, window, cx),
+                                    Err(error) => {
+                                        eprintln!("[{section}] delayed action: {error:#}")
+                                    }
+                                }
+                            } else {
+                                widget.run_action(&section, &command, window, cx);
+                            }
                         }
                         widget.timers.owns(&owner, id)
                     });

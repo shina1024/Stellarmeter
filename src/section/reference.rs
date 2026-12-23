@@ -13,6 +13,20 @@ pub(super) fn expand_option(
     ini: &Ini,
     geometry: &mut bool,
 ) -> String {
+    expand_with(input, values, ini, geometry, None)
+}
+
+pub fn expand_input(input: &str, values: &Readings, ini: &Ini, field: Option<&[String]>) -> String {
+    expand_with(input, values, ini, &mut false, field)
+}
+
+fn expand_with(
+    input: &str,
+    values: &Readings,
+    ini: &Ini,
+    geometry: &mut bool,
+    field: Option<&[String]>,
+) -> String {
     if !input.contains('[') {
         return input.to_owned();
     }
@@ -28,7 +42,18 @@ pub(super) fn expand_option(
             && let Some(at) = positions.pop()
         {
             let name = &out[at + 1..];
-            if let Some(v) = resolve(name, values, ini, geometry) {
+            let capture = field.and_then(|values| {
+                let key = name.to_ascii_lowercase();
+                let index = if key == "$input" {
+                    Some(0)
+                } else {
+                    key.strip_prefix("$input:match")
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .filter(|n| *n <= 10)
+                };
+                index.map(|i| values.get(i).cloned().unwrap_or_default())
+            });
+            if let Some(v) = capture.or_else(|| resolve(name, values, ini, geometry)) {
                 if at.saturating_add(v.len()) > 8 * 1024 * 1024 {
                     return input.to_owned();
                 }

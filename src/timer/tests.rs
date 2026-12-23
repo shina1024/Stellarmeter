@@ -105,6 +105,7 @@ OnUpdateAction=[!SetVariable Value 1][!Delay 5][!SetVariable Value 2][!Delay 50]
             section,
             delay,
             action,
+            ..
         },
     ] = effects.timers.as_slice()
     else {
@@ -119,6 +120,7 @@ OnUpdateAction=[!SetVariable Value 1][!Delay 5][!SetVariable Value 2][!Delay 50]
             section,
             delay,
             action,
+            ..
         },
     ] = effects.timers.as_slice()
     else {

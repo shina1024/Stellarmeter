@@ -33,6 +33,7 @@ pub struct Label {
     case: String,
     pub italic: bool,
     pub wrap: bool,
+    pub editable: bool,
     pub align: Align,
     pub angle: f32,
     pub justify: bool,
@@ -134,6 +135,7 @@ impl Label {
             numeric: NumericFormat::parse(opts)?,
             case: get("stringcase").to_ascii_lowercase(),
             italic: style.contains("italic"),
+            editable: get("meter").eq_ignore_ascii_case("textedit"),
             wrap: matches!(get("clipstring"), "1" | "2"),
             align,
             angle: opts

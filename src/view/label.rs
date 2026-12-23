@@ -1,3 +1,4 @@
+pub(crate) mod edit;
 mod row;
 mod shadow;
 mod spacing;
@@ -56,7 +57,11 @@ impl Layout<'_> {
                         .get(positions.partition_point(|p| p.0 < i))
                         .map_or(advance, |p| p.1)
                 };
-                let dots = self.shape("…", start, true).width;
+                let dots = if self.label.editable {
+                    None
+                } else {
+                    Some(self.shape("…", start, true).width)
+                };
                 let mut wrapped = Vec::new();
                 wrapping::paragraph(raw, limit, rows - out.len(), dots, x, &mut wrapped);
                 for part in wrapped {

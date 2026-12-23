@@ -102,6 +102,11 @@ impl Skin {
                 && let Kind::String(label) = &meter.kind
                 && (label.auto_width || label.auto_height)
             {
+                let label = meter
+                    .edit
+                    .as_ref()
+                    .and_then(|e| e.placeholder())
+                    .unwrap_or(label);
                 let [left, top, right, bottom] = meter.padding;
                 let inset = 2. * label.inset(accurate);
                 let width = if label.auto_width {

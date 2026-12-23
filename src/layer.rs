@@ -50,6 +50,28 @@ impl Layer {
         [m.x as i32, m.y as i32, w, h]
     }
 
+    fn sync_text(&mut self, values: &Readings) -> Result<bool> {
+        let Kind::String(label) = &mut self.meter.kind else {
+            return Ok(false);
+        };
+        let (text, restyled) = match &self.meter.edit {
+            Some(field) if field.placeholder().is_some() => (field.display(), false),
+            Some(field) => label.inline.format(field.display())?,
+            None => label.inline.format(label.text(values)?)?,
+        };
+        let changed = restyled || text != self.text;
+        if changed {
+            self.text = text;
+        }
+        Ok(changed)
+    }
+
+    pub fn edited(&mut self, values: &Readings) -> Result<()> {
+        self.needs_layout |= self.sync_text(values)?;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
     pub fn refresh(
         &mut self,
         ini: &Ini,
@@ -72,6 +94,9 @@ impl Layer {
             {
                 next.inherit_input(old);
             }
+            if let (Some(next), Some(old)) = (&mut new.edit, &mut self.meter.edit) {
+                next.inherit(old);
+            }
             self.meter = new;
             self.hidden = self.section.enabled("hidden");
             changed = true;
@@ -87,14 +112,7 @@ impl Layer {
             Kind::Roundline(line) => changed |= line.update(values, bounds)?,
             Kind::Rotator(hand) => changed |= hand.update(values, bounds)?,
             Kind::Bitmap(bitmap) => changed |= bitmap.update(values)?,
-            Kind::String(label) => {
-                let text = label.text(values)?;
-                let (text, restyled) = label.inline.format(text)?;
-                if restyled || text != self.text {
-                    self.text = text;
-                    changed = true;
-                }
-            }
+            Kind::String(_) => changed |= self.sync_text(values)?,
             Kind::Bar(bar) => {
                 let next = values[&bar.key].fraction as f32;
                 if self.fraction != next {

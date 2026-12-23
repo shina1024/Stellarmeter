@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 enum Step {
-    Action(String, Vec<String>),
+    Action(String, Vec<String>, crate::bang::Input),
     Script(Box<Bang>),
     Initialize(usize),
     Start(Option<Target>),
@@ -50,6 +50,15 @@ impl Work {
     }
 
     fn action(&mut self, name: &str, raw: &str) -> Result<()> {
+        self.action_input(name, raw, None)
+    }
+
+    pub(super) fn action_input(
+        &mut self,
+        name: &str,
+        raw: &str,
+        input: crate::bang::Input,
+    ) -> Result<()> {
         if raw.is_empty() {
             return Ok(());
         }
@@ -58,12 +67,13 @@ impl Work {
         self.pending.push(Step::Action(
             name.into(),
             commands.into_iter().rev().map(str::to_owned).collect(),
+            input,
         ));
         Ok(())
     }
 
     pub(super) fn delay(&mut self, delay: std::time::Duration) {
-        if let Some(Step::Action(section, commands)) = self.pending.pop()
+        if let Some(Step::Action(section, commands, input)) = self.pending.pop()
             && !commands.is_empty()
         {
             let mut action = String::new();
@@ -76,6 +86,7 @@ impl Work {
                 section,
                 delay,
                 action,
+                input,
             });
         }
     }
@@ -184,14 +195,20 @@ impl Work {
                         }
                     }
                 }
-                Step::Action(name, mut commands) => {
+                Step::Action(name, mut commands, input) => {
                     let Some(command) = commands.pop() else {
                         continue;
                     };
-                    let bang = Bang::parse(&command, &name, &skin.measures.values, &skin.ini)
-                        .with_context(|| format!("action in [{name}]"))?;
+                    let bang = Bang::parse_input(
+                        &command,
+                        &name,
+                        &skin.measures.values,
+                        &skin.ini,
+                        input.as_deref(),
+                    )
+                    .with_context(|| format!("action in [{name}]"))?;
                     if !commands.is_empty() || matches!(bang, Bang::Delay(_)) {
-                        self.pending.push(Step::Action(name, commands));
+                        self.pending.push(Step::Action(name, commands, input));
                     }
                     skin.apply(bang, &mut self)?;
                     if self.effects.close {
@@ -225,8 +242,25 @@ impl Skin {
     }
 
     pub fn execute(&mut self, action: &str, current: &str, clock: Clock) -> Result<Effects> {
+        let input = self
+            .layers
+            .iter()
+            .find(|l| l.section.name.eq_ignore_ascii_case(current))
+            .and_then(|l| l.meter.edit.as_ref())
+            .map(|field| field.inputs().map(Into::into))
+            .transpose()?;
+        self.execute_input(action, current, clock, input)
+    }
+
+    pub fn execute_input(
+        &mut self,
+        action: &str,
+        current: &str,
+        clock: Clock,
+        input: crate::bang::Input,
+    ) -> Result<Effects> {
         let mut work = Work::default();
-        work.action(current, action)?;
+        work.action_input(current, action, input)?;
         work.run(self, clock)
     }
 

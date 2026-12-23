@@ -16,7 +16,12 @@ pub(in crate::view) fn surface(w: f32, h: f32) -> Result<Pixmap> {
     Pixmap::new(w, h).context("invalid meter surface size")
 }
 
-pub(super) fn rectangle(target: &mut Pixmap, rect: [f32; 4], fill: Fill, matrix: Transform) {
+pub(in crate::view) fn rectangle(
+    target: &mut Pixmap,
+    rect: [f32; 4],
+    fill: Fill,
+    matrix: Transform,
+) {
     if (fill.start | fill.end) & 255 == 0 {
         return;
     }
@@ -133,6 +138,7 @@ fn image(
 
 pub(in crate::view) struct Painter<'a> {
     pub window: &'a Window,
+    pub fields: &'a crate::textedit::Fields,
     pub fonts: &'a dyn PlatformTextSystem,
     pub accurate: bool,
 }
@@ -192,10 +198,23 @@ impl Painter<'_> {
                     image(target, frame, [x + b.offset, y, w, h], None, matrix)?;
                 }
             }
+            Kind::String(label) if m.edit.is_some() => {
+                if let Some(layout) = self.fields.layouts.get(&layer.section.name)
+                    && let Some(field) = &m.edit
+                {
+                    layout.rasterize(
+                        self,
+                        target,
+                        m.display_label(label),
+                        field,
+                        m.content_matrix().post_translate(-origin.0, -origin.1),
+                    )?;
+                }
+            }
             Kind::String(label) => super::super::label::rasterize(
                 self,
                 target,
-                label,
+                m.display_label(label),
                 &layer.text,
                 rect,
                 m.content_matrix().post_translate(-origin.0, -origin.1),

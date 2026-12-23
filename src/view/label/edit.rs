@@ -1,0 +1,208 @@
+mod paint;
+use super::{Pass, Row, row::Layout};
+use crate::meter::{Align, Label, Vertical, textedit::Field};
+use gpui::{Bounds, Pixels, Point, Window, point, px, size};
+use std::ops::Range;
+
+pub(crate) struct TextLayout {
+    pub rect: Bounds<Pixels>,
+    pub outer: [f32; 4],
+    pub revision: u64,
+    pub caret: Bounds<Pixels>,
+    pass: Pass,
+    effects: Vec<Pass>,
+    align: Align,
+    selection: Vec<Bounds<Pixels>>,
+    marked: Vec<Bounds<Pixels>>,
+    pub focused: bool,
+    pub caret_on: bool,
+}
+
+fn aligned(row: &Row, align: Align, width: f32) -> f32 {
+    match align {
+        Align::Left => 0.,
+        Align::Center => (width - row.width) / 2.,
+        Align::Right => width - row.width,
+    }
+}
+
+impl TextLayout {
+    pub fn new(
+        window: &Window,
+        label: &Label,
+        text: &str,
+        field: &mut Field,
+        rect: Bounds<Pixels>,
+    ) -> Self {
+        let w = f32::from(rect.size.width);
+        let h = f32::from(rect.size.height);
+        let label = field.placeholder().unwrap_or(label);
+        let make = |effect| {
+            Layout {
+                window,
+                label,
+                tracking: 0.,
+                effect,
+                raster: true,
+            }
+            .lines(text, label.wrap.then_some(w), usize::MAX)
+        };
+        let rows = make(None);
+        let effects = match label.effect {
+            crate::meter::TextEffect::None => Vec::new(),
+            crate::meter::TextEffect::Shadow(color) => vec![(1., 1., color)],
+            crate::meter::TextEffect::Border(color) => vec![
+                (1., 0., color),
+                (-1., 0., color),
+                (0., 1., color),
+                (0., -1., color),
+            ],
+        }
+        .into_iter()
+        .map(|(x, y, color)| Pass {
+            origin: point(px(x), px(y)),
+            width: w,
+            rows: make(Some(color)),
+        })
+        .collect();
+        let height = rows.iter().map(Row::height).sum::<f32>();
+        let remaining = h - height - label.size / 8.;
+        let top = match label.vertical {
+            Vertical::Top => 0.,
+            Vertical::Center => (remaining / 2.).round().max(0.),
+            Vertical::Bottom => remaining.floor().max(0.),
+        };
+        let align = label.align;
+        let mut output = Self {
+            rect,
+            outer: [0.; 4],
+            revision: 0,
+            caret: Bounds::default(),
+            effects,
+            align,
+            selection: Vec::new(),
+            marked: Vec::new(),
+            focused: false,
+            caret_on: false,
+            pass: Pass {
+                origin: point(px(0.), px(top)),
+                width: w,
+                rows,
+            },
+        };
+        let caret_index = field.display_index(field.state.buffer.caret);
+        let caret_row = output.row_at(caret_index);
+        let rows = &output.pass.rows;
+        let state = &mut field.state;
+        state.scroll_lines = state.scroll_lines.min(rows.len().saturating_sub(1));
+        if state.reveal {
+            state.scroll_lines = state.scroll_lines.min(caret_row);
+            let mut visible = rows[state.scroll_lines..=caret_row]
+                .iter()
+                .map(Row::height)
+                .sum::<f32>();
+            while state.scroll_lines < caret_row && visible > h {
+                visible -= rows[state.scroll_lines].height();
+                state.scroll_lines += 1;
+            }
+            let caret = rows[caret_row].x(caret_index) + aligned(&rows[caret_row], align, w);
+            let right = (w - 1.).max(0.);
+            state.scroll_x = (caret - right).max(state.scroll_x.min(caret));
+            state.reveal = false;
+        }
+        if rows.iter().all(|row| row.width < w) {
+            state.scroll_x = 0.;
+        }
+        if height <= h {
+            state.scroll_lines = 0;
+        }
+        let scroll_y = rows[..state.scroll_lines]
+            .iter()
+            .map(Row::height)
+            .sum::<f32>()
+            .min((height - h).max(0.));
+        output.pass.origin += point(px(-state.scroll_x), px(-scroll_y));
+        for effect in &mut output.effects {
+            effect.origin += output.pass.origin;
+        }
+        output.caret = output.bounds(caret_index..caret_index);
+        let selected = field.state.buffer.selection();
+        if !selected.is_empty() {
+            output.selection = output
+                .highlight(field.display_index(selected.start)..field.display_index(selected.end));
+        }
+        if let Some(marked) = &field.state.buffer.marked {
+            output.marked = output
+                .highlight(field.display_index(marked.start)..field.display_index(marked.end));
+        }
+        output
+    }
+
+    fn row_at(&self, index: usize) -> usize {
+        self.pass
+            .rows
+            .partition_point(|row| row.start() <= index)
+            .saturating_sub(1)
+    }
+
+    pub fn row_edge(&self, index: usize, end: bool) -> usize {
+        let row = &self.pass.rows[self.row_at(index)];
+        if end { row.end() } else { row.start() }
+    }
+
+    pub fn vertical(&self, index: usize, lines: isize) -> usize {
+        let current = self.row_at(index);
+        let target = current
+            .saturating_add_signed(lines)
+            .min(self.pass.rows.len() - 1);
+        let row = &self.pass.rows[current];
+        let next = &self.pass.rows[target];
+        let x = row.x(index) + aligned(row, self.align, self.pass.width)
+            - aligned(next, self.align, self.pass.width);
+        next.closest(x)
+    }
+
+    pub fn hit(&self, point: Point<Pixels>) -> usize {
+        let at = point - self.rect.origin - self.pass.origin;
+        let mut top = 0.;
+        for row in &self.pass.rows {
+            top += row.height();
+            if f32::from(at.y) < top {
+                return row.closest(f32::from(at.x) - aligned(row, self.align, self.pass.width));
+            }
+        }
+        self.pass.rows.last().map_or(0, Row::end)
+    }
+
+    pub fn bounds(&self, range: Range<usize>) -> Bounds<Pixels> {
+        let i = self.row_at(range.start);
+        let row = &self.pass.rows[i];
+        let top = self.pass.rows[..i].iter().map(Row::height).sum::<f32>();
+        let x = row.x(range.start);
+        let end = row.x(range.end.min(row.end()));
+        Bounds::new(
+            self.pass.origin
+                + point(
+                    px(aligned(row, self.align, self.pass.width) + x.min(end)),
+                    px(top),
+                ),
+            size(px((end - x).abs().max(1.)), px(row.height())),
+        )
+    }
+
+    fn highlight(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut output = Vec::new();
+        let mut y = 0.;
+        for row in &self.pass.rows {
+            let left = aligned(row, self.align, self.pass.width);
+            for (a, b) in row.selected(&range) {
+                output.push(Bounds::new(
+                    self.pass.origin + point(px(left + a), px(y)),
+                    size(px(b - a), px(row.height())),
+                ));
+            }
+            y += row.height();
+        }
+        output
+    }
+}

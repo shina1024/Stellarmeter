@@ -15,6 +15,7 @@ use std::{
 
 pub struct Skin {
     pub initialized: bool,
+    pub focused: Option<usize>,
     pub update: Option<Duration>,
     pub transition_update: u32,
     pub background: Option<PathBuf>,
@@ -96,6 +97,7 @@ impl Skin {
         let mut skin = Self {
             frame,
             initialized: false,
+            focused: None,
             update,
             transition_update,
             background,
@@ -108,6 +110,9 @@ impl Skin {
             measures,
             margins,
         };
+        if !skin.accurate_text() && skin.layers.iter().any(|l| l.meter.edit.is_some()) {
+            eprintln!("Meter=TextEdit requires AccurateText=1 or SyntaxVersion=2 for input");
+        }
         skin.link_meters()?;
         skin.fit()?;
         Ok(skin)

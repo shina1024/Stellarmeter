@@ -16,6 +16,7 @@ dependencies = [
  "lyon",
  "mlua",
  "pcre2",
+ "pcre2-sys",
  "raw-window-handle",
  "serde_json",
  "sys-locale",

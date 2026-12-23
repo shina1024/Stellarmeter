@@ -7,6 +7,7 @@ use crate::{
 };
 pub use composite::{Composites, Fonts};
 use gpui::{Context, prelude::*, *};
+pub(crate) use label::edit::TextLayout;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -151,7 +152,7 @@ impl Widget {
                 continue;
             }
             let clip = match &meter.kind {
-                Kind::String(label) => label.wrap,
+                Kind::String(label) => label.wrap || meter.edit.is_some(),
                 Kind::Rotator(_) | Kind::Bitmap(_) | Kind::Shape(_) => false,
                 _ => true,
             };
@@ -231,7 +232,7 @@ impl Widget {
                     layer = label::draw(
                         layer,
                         window,
-                        label,
+                        meter.display_label(label),
                         &state.text,
                         (w, h),
                         self.skin.accurate_text(),
@@ -243,7 +244,8 @@ impl Widget {
         if let Some(cx) = cx {
             for (index, state) in self.skin.layers.iter().enumerate() {
                 let button = matches!(state.meter.kind, Kind::Button(_));
-                if !button && !input::interactive(&state.section.options) {
+                let field = state.meter.edit.is_some() && self.skin.accurate_text();
+                if !button && !field && !input::interactive(&state.section.options) {
                     continue;
                 }
                 if !state.hidden
@@ -278,13 +280,24 @@ impl Widget {
                     .w(px(w))
                     .h(px(h))
                     .occlude();
-                root = root.child(input::bind(
+                let hitbox = input::bind(
                     hitbox,
                     Some(index),
                     button,
                     input::cursor(&state.section.options, &self.skin.config),
                     cx,
-                ));
+                );
+                if field {
+                    let focus = self
+                        .fields
+                        .focus
+                        .as_ref()
+                        .filter(|f| f.index == index)
+                        .map(|f| f.handle.clone());
+                    root = root.child(crate::textedit::bind(hitbox, index, focus, cx));
+                } else {
+                    root = root.child(hitbox);
+                }
             }
         }
         root

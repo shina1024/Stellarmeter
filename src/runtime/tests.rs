@@ -2,6 +2,7 @@ mod conditions;
 mod files;
 mod scripts;
 mod strings;
+mod textedit;
 mod web;
 use super::*;
 use crate::{measure::Clock, section::Target};

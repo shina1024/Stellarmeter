@@ -86,6 +86,7 @@ fn compose(
 
 impl Widget {
     pub(crate) fn prepare_composites(&mut self, window: &Window, cx: &App) {
+        self.prepare_fields(window);
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
         let needed = |layer: &Layer| {
@@ -114,6 +115,7 @@ impl Widget {
             }
             let painter = Painter {
                 window,
+                fields: &self.fields,
                 fonts: cx.global::<Fonts>().0.as_ref(),
                 accurate: self.skin.accurate_text(),
             };

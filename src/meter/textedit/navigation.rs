@@ -1,0 +1,84 @@
+use super::State;
+
+fn class(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+impl State {
+    pub fn navigate(&mut self, left: bool, extend: bool, word: bool) {
+        if word {
+            let index = self.boundary(self.buffer.caret, left);
+            self.buffer.move_caret(index, extend);
+        } else {
+            self.buffer.navigate(left, extend);
+        }
+        self.moved();
+    }
+
+    pub fn select_word(&mut self) {
+        let i = self.buffer.caret;
+        let mut start = i;
+        let mut end = i;
+        let text = &self.buffer.text;
+        let kind = text[i..]
+            .chars()
+            .next()
+            .or_else(|| text[..i].chars().next_back())
+            .map(class);
+        for (offset, c) in text[..i].char_indices().rev() {
+            if Some(class(c)) != kind {
+                break;
+            }
+            start = offset;
+        }
+        for (offset, c) in text[i..].char_indices() {
+            if Some(class(c)) != kind {
+                break;
+            }
+            end = i + offset + c.len_utf8();
+        }
+        self.buffer.move_caret(start, false);
+        self.buffer.move_caret(end, true);
+        self.moved();
+    }
+
+    fn boundary(&self, index: usize, left: bool) -> usize {
+        let text = &self.buffer.text;
+        if left {
+            let mut chars = text[..index].char_indices().rev().peekable();
+            while chars.peek().is_some_and(|(_, c)| c.is_whitespace()) {
+                chars.next();
+            }
+            let Some((mut start, c)) = chars.next() else {
+                return 0;
+            };
+            let kind = class(c);
+            for (i, c) in chars {
+                if class(c) != kind {
+                    break;
+                }
+                start = i;
+            }
+            start
+        } else {
+            let mut chars = text[index..].char_indices().peekable();
+            let Some((_, c)) = chars.next() else {
+                return text.len();
+            };
+            let kind = class(c);
+            while chars.peek().is_some_and(|(_, c)| class(*c) == kind) {
+                chars.next();
+            }
+            while chars.peek().is_some_and(|(_, c)| c.is_whitespace()) {
+                chars.next();
+            }
+            chars.next().map_or(text.len(), |(i, _)| index + i)
+        }
+    }
+}

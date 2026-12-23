@@ -4,7 +4,7 @@ use crate::{
     measure::Readings,
 };
 use anyhow::{Context, Result, ensure};
-pub use reference::expand;
+pub use reference::{expand, expand_input};
 
 pub struct Section {
     pub name: String,

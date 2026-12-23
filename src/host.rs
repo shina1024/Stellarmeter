@@ -106,6 +106,7 @@ impl Widget {
             timer: None,
             timers: Default::default(),
             editor: None,
+            fields: Default::default(),
             jobs: Default::default(),
         })
     }
@@ -170,6 +171,7 @@ impl Widget {
                     if !window.is_window_active() {
                         this.cancel_buttons(cx);
                         this.dismiss_editor(window, cx);
+                        this.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
                     }
                 })
                 .detach();

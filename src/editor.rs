@@ -1,7 +1,7 @@
 mod buffer;
 mod draw;
 mod ime;
-use self::buffer::Buffer;
+pub(crate) use self::buffer::Buffer;
 use crate::{Widget, formula::number, ini::Options, meter::color};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, ShapedLine, Window, px};
@@ -112,6 +112,7 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
         let section = self
             .skin
             .measures

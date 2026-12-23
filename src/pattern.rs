@@ -1,4 +1,6 @@
+mod input;
 use anyhow::{Context, Result, ensure};
+pub use input::InputMask;
 use pcre2::bytes::{CaptureLocations, Regex, RegexBuilder};
 use std::ops::Range;
 

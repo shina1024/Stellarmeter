@@ -1,13 +1,12 @@
 mod routing;
+mod textedit;
 mod window;
+pub use textedit::TextEdit;
+pub type Input = Option<std::sync::Arc<[String]>>;
 pub use routing::HostAction;
 pub use window::WindowAction;
 
-use crate::{
-    ini::Ini,
-    measure::Readings,
-    section::{Target, expand},
-};
+use crate::{ini::Ini, measure::Readings, section::Target};
 use anyhow::{Context, Result, bail, ensure};
 
 #[derive(Clone)]
@@ -29,6 +28,7 @@ pub enum Bang {
     Close,
     Open(Vec<String>),
     Command(String, String),
+    TextEdit(String, TextEdit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +121,20 @@ fn tokens(mut rest: &str) -> Result<Vec<&str>> {
 impl Bang {
     pub fn parse(command: &str, current: &str, values: &Readings, ini: &Ini) -> Result<Self> {
         let tokens = tokens(command)?;
-        Self::from_tokens(&tokens, current, values, ini)
+        Self::resolve(&tokens, current, values, ini, None)
+    }
+
+    pub fn parse_input(
+        command: &str,
+        current: &str,
+        values: &Readings,
+        ini: &Ini,
+        input: Option<&[String]>,
+    ) -> Result<Self> {
+        match input {
+            None => Self::parse(command, current, values, ini),
+            Some(_) => Self::resolve(&tokens(command)?, current, values, ini, input),
+        }
     }
 
     pub fn from_tokens(
@@ -130,12 +143,22 @@ impl Bang {
         values: &Readings,
         ini: &Ini,
     ) -> Result<Self> {
+        Self::resolve(tokens, current, values, ini, None)
+    }
+
+    fn resolve(
+        tokens: &[&str],
+        current: &str,
+        values: &Readings,
+        ini: &Ini,
+        input: Option<&[String]>,
+    ) -> Result<Self> {
         let (head, raw) = tokens.split_first().context("empty action")?;
         let user = values
             .get(&current.to_ascii_lowercase())
             .and_then(|r| r.text.as_deref());
         let resolve = |token: &str| {
-            let value = expand(token, values, ini);
+            let value = crate::section::expand_input(token, values, ini, input);
             if let Some(input) = user
                 && value.contains("$UserInput$")
             {
@@ -159,6 +182,9 @@ impl Bang {
     }
 
     fn local(command: &str, args: &[&str], current: &str) -> Result<Self> {
+        if let Some(verb) = command.strip_prefix("textedit:") {
+            return textedit::parse(verb, args, current);
+        }
         if window::arity(command).is_some() {
             return Ok(Self::Window(window::parse(command, args)?));
         }

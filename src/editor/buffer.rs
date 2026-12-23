@@ -1,7 +1,7 @@
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Buffer {
     pub text: String,
     pub anchor: usize,
@@ -9,6 +9,7 @@ pub struct Buffer {
     pub marked: Option<Range<usize>>,
     pub limit: usize,
     pub numeric: bool,
+    pub multiline: bool,
 }
 
 fn byte_at(text: &str, units: usize) -> usize {
@@ -41,7 +42,10 @@ impl Buffer {
             .map(|r| self.bytes(r))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection());
-        let mut content: String = input.chars().filter(|c| !c.is_control()).collect();
+        let mut content: String = input
+            .chars()
+            .filter(|c| !c.is_control() || self.multiline && *c == '\n')
+            .collect();
         if self.limit > 0 {
             let existing =
                 self.text[..range.start].chars().count() + self.text[range.end..].chars().count();

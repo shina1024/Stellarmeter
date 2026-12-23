@@ -1,4 +1,5 @@
 mod driver;
+mod textedit;
 use crate::{bang::Bang, formula::number, skin::Skin};
 use anyhow::{Result, ensure};
 use driver::Work;
@@ -19,6 +20,7 @@ pub struct Effects {
 impl Skin {
     fn apply(&mut self, bang: Bang, work: &mut Work) -> Result<()> {
         match bang {
+            Bang::TextEdit(name, command) => self.edit_command(&name, command, work)?,
             Bang::Host(command) => work.effects.host.push(command),
             Bang::Window(action) => work.effects.window.push(action),
             Bang::Write(change) => work.effects.writes.push(change),

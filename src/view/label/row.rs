@@ -1,3 +1,4 @@
+mod caret;
 mod raster;
 use super::{label_font, spacing};
 use crate::meter::{

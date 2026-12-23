@@ -12,6 +12,7 @@ pub enum Request {
         section: String,
         delay: Duration,
         action: String,
+        input: crate::bang::Input,
     },
     Execute {
         list: List,

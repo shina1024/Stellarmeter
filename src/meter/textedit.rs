@@ -1,0 +1,193 @@
+mod navigation;
+mod state;
+pub use state::State;
+
+use super::{Label, color};
+use crate::{formula::number, ini::Options, measure::Readings, pattern::InputMask};
+use anyhow::{Context, Result, bail, ensure};
+
+pub struct Field {
+    pub state: State,
+    initial: String,
+    placeholder: Option<(String, Label)>,
+    pub multiline: bool,
+    pub submit_on_enter: bool,
+    pub read_only: bool,
+    pub password: bool,
+    pub caret_color: u32,
+    pub selection_color: u32,
+    pub border_color: u32,
+    pub border: f32,
+    mask: Option<InputMask>,
+    max_length: usize,
+    case: Case,
+    input_case: Case,
+}
+
+#[derive(Clone, Copy)]
+enum Case {
+    Literal,
+    Upper,
+    Lower,
+    Proper,
+}
+
+impl Case {
+    fn parse(value: &str) -> Self {
+        match value.to_ascii_lowercase().as_str() {
+            "upper" => Self::Upper,
+            "lower" => Self::Lower,
+            "proper" => Self::Proper,
+            _ => Self::Literal,
+        }
+    }
+    fn apply(self, text: String) -> String {
+        match self {
+            Self::Upper => text.to_uppercase(),
+            Self::Lower => text.to_lowercase(),
+            Self::Proper => text
+                .split_inclusive(char::is_whitespace)
+                .map(|word| {
+                    let mut chars = word.chars();
+                    let first = chars
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default();
+                    first + &chars.as_str().to_lowercase()
+                })
+                .collect(),
+            Self::Literal => text,
+        }
+    }
+}
+
+impl Field {
+    pub(super) fn parse(opts: &Options, values: &Readings, label: &mut Label) -> Result<Self> {
+        let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
+        let multiline = get("multiline") == "1";
+        label.wrap &= multiline;
+        let placeholder = if !get("placeholdertext").is_empty() {
+            let mut style = opts.clone();
+            style.retain(|key, _| {
+                !key.starts_with("inlinesetting") && !key.starts_with("inlinepattern")
+            });
+            for key in ["fontface", "fontsize", "fontcolor", "stringstyle"] {
+                if let Some(value) = opts
+                    .get(&format!("placeholder{key}"))
+                    .filter(|s| !s.is_empty())
+                {
+                    style.insert(key.into(), value.clone());
+                }
+            }
+            let mut placeholder = Label::parse(&style, values)?;
+            placeholder.wrap = label.wrap;
+            if !opts.contains_key("placeholderfontcolor") {
+                placeholder.color = (label.color & !255) | ((label.color & 255) * 2 / 5);
+            }
+            Some((get("placeholdertext").to_owned(), placeholder))
+        } else {
+            None
+        };
+        let pattern = match get("inputfilter").to_ascii_lowercase().as_str() {
+            "" | "none" => "",
+            "integer" => "-?[0-9]*",
+            "numeric" => "[0-9]*",
+            "decimal" => r"-?[0-9]*\.?[0-9]*",
+            "regexp" => opts.get("inputregexp").map_or(".*", String::as_str),
+            other => bail!("invalid InputFilter {other}"),
+        };
+        let mask = (!pattern.is_empty())
+            .then(|| InputMask::new(pattern))
+            .transpose()?;
+        let border = opts
+            .get("focusborderwidth")
+            .map_or(Ok(1.), |s| number(s))?
+            .max(0.) as f32;
+        ensure!(border <= 16384., "invalid FocusBorderWidth");
+        let mut field = Self {
+            state: State::default(),
+            initial: get("initialtext").into(),
+            placeholder,
+            multiline,
+            submit_on_enter: opts.get("submitonenter").map_or(!multiline, |s| s == "1"),
+            read_only: get("readonly") == "1",
+            password: get("password") == "1",
+            caret_color: color(opts, "caretcolor", label.color)?,
+            selection_color: color(opts, "selectioncolor", 0x0078d780)?,
+            border_color: color(opts, "focusbordercolor", 0)?,
+            border,
+            mask,
+            max_length: opts
+                .get("maxlength")
+                .map_or(Ok(0.), |s| number(s))
+                .context("invalid MaxLength")? as usize,
+            case: Case::parse(get("stringcase")),
+            input_case: match Case::parse(get("inputcase")) {
+                Case::Proper => Case::Literal,
+                case => case,
+            },
+        };
+        field.reset();
+        Ok(field)
+    }
+
+    pub fn placeholder(&self) -> Option<&Label> {
+        if !self.state.buffer.text.is_empty() {
+            return None;
+        }
+        self.placeholder.as_ref().map(|(_, style)| style)
+    }
+
+    pub fn display(&self) -> String {
+        let text = &self.state.buffer.text;
+        if text.is_empty() {
+            return self
+                .placeholder
+                .as_ref()
+                .map(|(text, _)| text.clone())
+                .unwrap_or_default();
+        }
+        if self.password {
+            return "●".repeat(text.encode_utf16().count());
+        }
+        text.clone()
+    }
+
+    pub fn display_index(&self, byte: usize) -> usize {
+        if self.password {
+            self.state.buffer.text[..byte].encode_utf16().count() * '●'.len_utf8()
+        } else {
+            byte
+        }
+    }
+
+    pub fn buffer_index(&self, byte: usize) -> usize {
+        if self.password {
+            let units = byte / '●'.len_utf8();
+            self.state.buffer.bytes(units..units).start
+        } else {
+            self.state
+                .buffer
+                .text
+                .floor_char_boundary(byte.min(self.state.buffer.text.len()))
+        }
+    }
+
+    pub fn newline_allowed(&self) -> bool {
+        self.multiline && self.mask.is_none() && !self.read_only
+    }
+
+    pub fn inputs(&self) -> Result<Vec<String>> {
+        let text = &self.state.buffer.text;
+        let mut captures = self
+            .mask
+            .as_ref()
+            .map(|m| m.captures(text))
+            .transpose()?
+            .unwrap_or_default();
+        if captures.is_empty() {
+            captures.push(text.clone());
+        }
+        Ok(captures)
+    }
+}

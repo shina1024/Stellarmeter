@@ -80,6 +80,12 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if e.button == MouseButton::Left
+            && let Some(index) = index
+            && self.skin.layers[index].meter.edit.is_some()
+        {
+            self.field_click(index, e, window, cx);
+        }
         let button = button_name(e.button);
         self.dispatch(
             index,
@@ -123,6 +129,19 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         let delta = e.delta.pixel_delta(px(1.));
+        if let Some(index) = index
+            && self.skin.layers[index].meter.edit.is_some()
+        {
+            let name = self.skin.layers[index].section.name.clone();
+            let lines = if delta.y > px(0.) { -3 } else { 3 };
+            self.field_command(
+                &name,
+                crate::bang::TextEdit::Scroll(Some(lines)),
+                window,
+                cx,
+            );
+            cx.stop_propagation();
+        }
         let direction = if delta.y > px(0.) {
             "up"
         } else if delta.y < px(0.) {
@@ -235,6 +254,7 @@ impl Widget {
         {
             eprintln!("Refresh: {error:#}");
         }
+        self.sync_field_focus(window, cx);
         self.fetch(window, cx);
         if effects.redraw || self.skin.first_layout() {
             if let Err(error) = self.update_layout(window) {
@@ -251,7 +271,7 @@ pub fn bind(
     button: bool,
     cursor: CursorStyle,
     cx: &mut Context<Widget>,
-) -> impl IntoElement {
+) -> gpui::Stateful<Div> {
     let button_index = index.filter(|_| button);
     let mut element = element
         .id(("mouse", index.map_or(0, |i| i + 1)))

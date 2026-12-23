@@ -65,6 +65,13 @@ impl Inline {
             else {
                 continue;
             };
+            if matches!(setting, Setting::Case(_))
+                && opts
+                    .get("meter")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("textedit"))
+            {
+                continue;
+            }
             let pattern = opts
                 .get(&format!("inlinepattern{suffix}"))
                 .filter(|s| !s.is_empty() && *s != ".*")
