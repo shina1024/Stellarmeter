@@ -1,6 +1,8 @@
 mod bar;
+mod bevel;
 mod bitmap;
 mod button;
+pub use bevel::Bevel;
 pub use button::ButtonEvent;
 mod picture;
 mod rotation;
@@ -41,6 +43,7 @@ pub struct Meter {
     pub w: f32,
     pub h: f32,
     pub fill: Fill,
+    pub bevel: Option<Bevel>,
     pub padding: [f32; 4],
     pub matrix: tiny_skia::Transform,
     pub kind: Kind,
@@ -151,6 +154,7 @@ impl Meter {
             edit,
             padding,
             fill: Fill::parse(opts, 0)?,
+            bevel: Bevel::parse(opts)?,
             matrix,
         };
         meter.place(opts, prev.map(|m| (m, false)), None)?;

@@ -97,6 +97,44 @@ fn rejects_invalid_explicit_dimensions() {
 }
 
 #[test]
+fn drag_margins_inset_or_mirror_the_window_like_rainmeter() -> Result<()> {
+    let full = skin("[A]\nMeter=String\nText=AB\nW=50\nH=30")?;
+    assert_eq!(full.drag_margins, [0; 4]);
+    assert_eq!(full.drag_area(), [0., 0., 50., 30.]);
+
+    let inset =
+        skin("DragMargins=5,6,10,4\nSkinWidth=50\nSkinHeight=30\n[A]\nMeter=String\nText=AB")?;
+    assert_eq!(inset.drag_margins, [5, 6, 10, 4]);
+    assert_eq!(inset.drag_area(), [5., 6., 35., 20.]);
+
+    let mirrored =
+        skin("DragMargins=0,0,-10,-8\nSkinWidth=50\nSkinHeight=30\n[A]\nMeter=String\nText=AB")?;
+    assert_eq!(mirrored.drag_area(), [0., 0., 10., 8.]);
+
+    let empty =
+        skin("DragMargins=30,0,20,0\nSkinWidth=50\nSkinHeight=30\n[A]\nMeter=String\nText=AB")?;
+    assert_eq!(empty.drag_area(), [30., 0., 0., 30.]);
+
+    let invalid = Ini::parse(b"[Rainmeter]\nDragMargins=1,2,3\n[A]\nMeter=String\n")?;
+    assert!(Skin::from_ini(invalid, Path::new(".")).is_err());
+    Ok(())
+}
+
+#[test]
+fn solid_background_bevel_is_parsed_only_for_solid_mode() -> Result<()> {
+    let solid = skin(
+        "BackgroundMode=2\nSolidColor=102030\nBevelType=2\nBevelColor=112233\nBevelColor2=445566\n\
+         [A]\nMeter=String\nText=AB",
+    )?;
+    let bevel = solid.bevel.expect("solid bevel");
+    assert_eq!(bevel.colors(), (0x445566ff, 0x112233ff));
+
+    let image = skin("BevelType=1\n[A]\nMeter=String\nText=AB")?;
+    assert_eq!(image.bevel, None);
+    Ok(())
+}
+
+#[test]
 fn padding_affects_total_bounds_and_keeps_inner_wrap_width() -> Result<()> {
     let mut skin = skin(
         "BackgroundMode=2\nBackgroundMargins=20,0,7,4\nSolidColor=113355\nSolidColor2=56789ABC\nGradientAngle=-45\n[A]\nMeter=String\nText=abc\nPadding=(Max(2,4)),1,6,3\nClipString=2\nW=25\n[B]\nMeter=String\nText=cd\nY=2R\nPadding=2,3,4,5",

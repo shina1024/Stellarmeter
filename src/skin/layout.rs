@@ -47,6 +47,32 @@ impl Skin {
         self.frame.accurate
     }
 
+    pub fn drag_area(&self) -> [f32; 4] {
+        let [left, top, right, bottom] = self.drag_margins;
+        let (width, height) = (self.width, self.height);
+        let mut x1 = left as f32;
+        if x1 < 0. {
+            x1 += width;
+        }
+        let mut x2 = width - right as f32;
+        if x2 > width {
+            x2 -= width;
+        }
+        let mut y1 = top as f32;
+        if y1 < 0. {
+            y1 += height;
+        }
+        let mut y2 = height - bottom as f32;
+        if y2 > height {
+            y2 -= height;
+        }
+        let x1 = x1.clamp(0., width);
+        let x2 = x2.clamp(0., width);
+        let y1 = y1.clamp(0., height);
+        let y2 = y2.clamp(0., height);
+        [x1, y1, (x2 - x1).max(0.), (y2 - y1).max(0.)]
+    }
+
     pub fn first_layout(&self) -> bool {
         self.frame.initial
     }

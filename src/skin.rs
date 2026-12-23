@@ -5,7 +5,7 @@ use crate::{
     ini::{Ini, Options},
     layer::Layer,
     measure::Measures,
-    meter::{Fill, edges},
+    meter::{Bevel, Fill, components, edges},
     section::Section,
 };
 use anyhow::{Context, Result, ensure};
@@ -30,6 +30,8 @@ pub struct Skin {
     pub config: Options,
     pub measures: Measures,
     pub margins: Option<[u32; 4]>,
+    pub drag_margins: [i32; 4],
+    pub bevel: Option<Bevel>,
 }
 
 impl Skin {
@@ -71,6 +73,12 @@ impl Skin {
         let margins = matches!(mode, Some("2" | "3"))
             .then(|| edges(&config, "backgroundmargins"))
             .transpose()?;
+        let drag_margins = parse_drag_margins(&config)?;
+        let bevel = if mode == Some("2") {
+            Bevel::parse(&config)?
+        } else {
+            None
+        };
         let frame = layout::Frame::new(&config, width, height, ini.syntax_v2)?;
         frame.prime(&mut ini);
         for (name, opts) in &ini.sections {
@@ -106,6 +114,8 @@ impl Skin {
             config,
             measures,
             margins,
+            drag_margins,
+            bevel,
         };
         if !skin.accurate_text() && skin.layers.iter().any(|l| l.meter.edit.is_some()) {
             eprintln!("Meter=TextEdit requires AccurateText=1 or SyntaxVersion=2 for input");
@@ -129,6 +139,30 @@ impl Skin {
         self.config = context::resolve_config(&self.ini)?;
         Ok(())
     }
+}
+
+fn parse_drag_margins(opts: &Options) -> Result<[i32; 4]> {
+    let Some(value) = opts.get("dragmargins") else {
+        return Ok([0; 4]);
+    };
+    let mut parts = components(value);
+    let mut result = [0; 4];
+    for side in &mut result {
+        let raw = parts
+            .next()
+            .context("expected four values in DragMargins")?;
+        let n = crate::formula::number(raw)?;
+        ensure!(
+            (i32::MIN as f64..=i32::MAX as f64).contains(&n),
+            "invalid DragMargins"
+        );
+        *side = n.trunc() as i32;
+    }
+    ensure!(
+        parts.next().is_none(),
+        "expected four values in DragMargins"
+    );
+    Ok(result)
 }
 
 #[cfg(test)]

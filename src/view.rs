@@ -90,6 +90,53 @@ fn paint(fill: crate::meter::Fill) -> Background {
     )
 }
 
+fn bevel(bevel: crate::meter::Bevel, x: f32, y: f32, w: f32, h: f32) -> Div {
+    let (light, dark) = bevel.colors();
+    let thickness = px(2.);
+    div()
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(w))
+        .h(px(h))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(px(w))
+                .h(thickness)
+                .bg(rgba(light)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(thickness)
+                .h(px(h))
+                .bg(rgba(light)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .w(px(w))
+                .h(thickness)
+                .bg(rgba(dark)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right_0()
+                .top_0()
+                .w(thickness)
+                .h(px(h))
+                .bg(rgba(dark)),
+        )
+}
+
 fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> AnyElement {
     if let Some(texture) = &drawing.texture {
         return img(texture.image.clone())
@@ -136,11 +183,23 @@ impl Widget {
         if let Some(path) = &self.background {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
+        if let Some(skin_bevel) = self.skin.bevel {
+            root = root.child(bevel(skin_bevel, 0., 0., self.skin.width, self.skin.height));
+        }
         for (index, state) in self.skin.layers.iter().enumerate() {
             if state.hidden || state.container.is_some() {
                 continue;
             }
             let meter = &state.meter;
+            if let Some(meter_bevel) = meter.bevel {
+                root = root.child(bevel(
+                    meter_bevel,
+                    meter.x - 2.,
+                    meter.y - 2.,
+                    meter.w + 4.,
+                    meter.h + 4.,
+                ));
+            }
             if !state.children.is_empty() || meter.needs_texture() {
                 if let Some(texture) = self.composites.texture(index) {
                     root = root.child(
@@ -243,6 +302,20 @@ impl Widget {
             root = root.child(outer.child(layer));
         }
         if let Some(cx) = cx {
+            if self.presentation.draggable {
+                let [x, y, w, h] = self.skin.drag_area();
+                if w > 0. && h > 0. {
+                    root = root.child(
+                        div()
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .w(px(w))
+                            .h(px(h))
+                            .window_control_area(WindowControlArea::Drag),
+                    );
+                }
+            }
             for (index, state) in self.skin.layers.iter().enumerate() {
                 let button = matches!(state.meter.kind, Kind::Button(_));
                 let field = state.meter.edit.is_some() && self.skin.accurate_text();
@@ -315,9 +388,6 @@ impl Render for Widget {
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive = input::interactive(&self.skin.config);
-        if !interactive && self.presentation.draggable {
-            root = root.window_control_area(WindowControlArea::Drag);
-        }
         if let Some(editor) = &mut self.editor {
             root = root.child(editor.draw(window, cx));
         }
