@@ -218,6 +218,24 @@ impl Bang {
         if let Some(verb) = command.strip_prefix("audio:") {
             return audio::parse(verb, args, current);
         }
+        if let Some(verb) = command.strip_prefix("nowplaying:") {
+            let (target, action) = match verb {
+                "play" | "pause" | "toggleplay" | "playpause" | "stop" | "next" | "previous"
+                | "openplayer" | "closeplayer" | "toggleplayer" => {
+                    (args.first().copied().unwrap_or(current), verb.to_owned())
+                }
+                "setposition" | "setrating" | "setvolume" | "setshuffle" | "setrepeat" => {
+                    let target = args.first().copied().unwrap_or(current);
+                    let value = args
+                        .get(1)
+                        .copied()
+                        .context("missing NowPlaying argument")?;
+                    (target, format!("{verb} {value}"))
+                }
+                _ => bail!("unknown NowPlaying bang"),
+            };
+            return Ok(Self::Command(target.to_ascii_lowercase(), action));
+        }
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
         }
@@ -426,6 +444,46 @@ mod tests {
             bail!("expected kill command")
         };
         assert_eq!((name.as_str(), action.as_str()), ("runner", "Kill"));
+        Ok(())
+    }
+
+    #[test]
+    fn nowplaying_bangs_route_targets_and_numeric_arguments() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let Bang::Command(name, action) =
+            Bang::parse("!NowPlaying:TogglePlay Player", "current", &values, &ini)?
+        else {
+            bail!("expected now playing command")
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("player", "toggleplay"));
+        let Bang::Command(name, action) = Bang::parse(
+            "!NowPlaying:SetPosition Player +5",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected now playing seek")
+        };
+        assert_eq!(
+            (name.as_str(), action.as_str()),
+            ("player", "setposition +5")
+        );
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
+            r#"!NowPlaying:SetPosition Player +5 "Suite\Clock""#,
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected targeted now playing command")
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(
+            matches!(*inner, Bang::Command(name, action) if name == "player" && action == "setposition +5")
+        );
+        assert!(Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini).is_err());
         Ok(())
     }
 

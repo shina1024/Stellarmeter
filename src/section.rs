@@ -122,17 +122,22 @@ impl Schedule {
 fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)> {
     let mut geometry = false;
     let mut options = ini.resolve(name)?;
+    let kind = crate::measure::measure_type(&options).ok();
     let parent_key = if options.contains_key("folder") || options.contains_key("path") {
-        match crate::measure::measure_type(&options).as_deref() {
-            Ok("folderinfo") => "folder",
-            Ok("fileview") => "path",
+        match kind.as_deref() {
+            Some("folderinfo") => "folder",
+            Some("fileview") => "path",
             _ => "url",
         }
     } else {
         "url"
     };
+    let nowplaying = kind.as_deref() == Some("nowplaying");
     for (key, value) in &mut options {
-        if key == parent_key && value.starts_with('[') && !value.starts_with("[&") {
+        if (key == parent_key || (nowplaying && key == "playername"))
+            && value.starts_with('[')
+            && !value.starts_with("[&")
+        {
             continue;
         }
         if !key.starts_with("command")

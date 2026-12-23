@@ -7,6 +7,7 @@ mod events;
 pub(crate) mod files;
 mod looping;
 mod network;
+mod nowplaying;
 mod pdh;
 mod perfmon;
 mod ping;
@@ -72,6 +73,7 @@ enum Source {
     Swap,
     Network(Network),
     PerfMon(perfmon::PerfMon),
+    NowPlaying(nowplaying::NowPlaying),
     Web(Box<Web>),
     Storage(Storage),
     Calc(calc::Calc),
@@ -146,6 +148,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "folderinfo" | "fileview" => Ok(name.to_owned()),
+        "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
         | "mediakey" => Ok(name.to_owned()),
         _ => bail!("unsupported plugin {path}"),
@@ -174,6 +177,7 @@ impl Measure {
             "windowmessage" => Source::WindowMessage(window::WindowMessage::parse(opts)?),
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
+            "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
                 opts.get("processname")
@@ -255,6 +259,10 @@ impl Measure {
                 (ping.value, 1.)
             }
             Source::PerfMon(perfmon) => perfmon.read()?,
+            Source::NowPlaying(nowplaying) => {
+                let (value, total) = nowplaying.read(frame.now, &mut text)?;
+                (value, total)
+            }
             Source::Loop(counter) => (counter.read(), 1.),
             Source::Process(name) => (
                 if frame.sample.process_running(name)? {

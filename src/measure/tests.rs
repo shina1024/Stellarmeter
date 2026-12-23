@@ -204,6 +204,26 @@ Plugin=MediaKey.dll
 }
 
 #[test]
+fn nowplaying_accepts_builtin_and_legacy_plugin_forms() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Modern]
+Measure=NowPlaying
+PlayerName=Windows
+PlayerType=Title
+[Legacy]
+Measure=Plugin
+Plugin=Plugins\\NowPlaying.dll
+PlayerName=Spotify
+PlayerType=Artist
+",
+    )?;
+    let measures = Measures::parse(&ini)?;
+    assert_eq!(measures.values.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn window_message_reads_titles_and_gates_messages() -> Result<()> {
     use windows::{
         Win32::UI::WindowsAndMessaging::{

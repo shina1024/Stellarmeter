@@ -46,8 +46,26 @@ fn local_arity(name: &str) -> Option<usize> {
         | "sendkey"
         | "loop:reset"
         | "webparser:refetch"
-        | "webparser:clearresults" => 1,
+        | "webparser:clearresults"
+        | "runcommand:run"
+        | "runcommand:close"
+        | "runcommand:kill"
+        | "nowplaying:play"
+        | "nowplaying:pause"
+        | "nowplaying:toggleplay"
+        | "nowplaying:playpause"
+        | "nowplaying:stop"
+        | "nowplaying:next"
+        | "nowplaying:previous"
+        | "nowplaying:openplayer"
+        | "nowplaying:closeplayer"
+        | "nowplaying:toggleplayer" => 1,
         "commandmeasure" | "setvariable" => 2,
+        "nowplaying:setposition"
+        | "nowplaying:setrating"
+        | "nowplaying:setvolume"
+        | "nowplaying:setshuffle"
+        | "nowplaying:setrepeat" => 2,
         "setoption" | "movemeter" => 3,
         "windowmessage:send" => 4,
         _ => return super::window::arity(name),

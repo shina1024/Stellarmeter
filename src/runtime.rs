@@ -142,6 +142,9 @@ impl Skin {
                     work.publish(self, &updates)?;
                     return Ok(());
                 }
+                if self.measures.nowplaying_command(&name, &action)? {
+                    return Ok(());
+                }
                 if let Some(updates) = self.measures.run_command(&self.ini, &name, &action)? {
                     work.publish(self, &updates)?;
                     return Ok(());

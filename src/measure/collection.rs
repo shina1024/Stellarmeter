@@ -137,6 +137,9 @@ impl Measures {
                     (Source::Web(next), Source::Web(previous)) => next.inherit(previous),
                     (Source::Ping(next), Source::Ping(previous)) => next.inherit(previous),
                     (Source::PerfMon(next), Source::PerfMon(previous)) => next.inherit(previous),
+                    (Source::NowPlaying(next), Source::NowPlaying(previous)) => {
+                        next.inherit(previous)
+                    }
                     (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
                         next.inherit(previous)
                     }
@@ -211,6 +214,15 @@ impl Measures {
                 .events
                 .evaluate(section, &self.values, changed)
                 .with_context(|| format!("[{}]", section.name))?;
+            if let Source::NowPlaying(nowplaying) = &mut measure.source
+                && nowplaying.take_track_changed()
+                && let Some(action) = section
+                    .options
+                    .get("trackchangeaction")
+                    .filter(|action| !action.is_empty())
+            {
+                actions.push(action.clone());
+            }
             files::finish(measure, section, &mut actions);
             if !actions.is_empty() || !commands.is_empty() {
                 pass.sample = frame.sample;
@@ -320,5 +332,20 @@ impl Measures {
             anyhow::bail!("incorrect number of arguments for bang");
         };
         Ok(Some(window.send_request(message, wparam, lparam)))
+    }
+
+    pub fn nowplaying_command(&mut self, name: &str, action: &str) -> Result<bool> {
+        let Some((_, measure)) = self
+            .entries
+            .iter_mut()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(false);
+        };
+        let Source::NowPlaying(nowplaying) = &mut measure.source else {
+            return Ok(false);
+        };
+        nowplaying.command(action)?;
+        Ok(true)
     }
 }
