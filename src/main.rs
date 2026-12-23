@@ -54,6 +54,8 @@ struct Widget {
     editor: Option<editor::Editor>,
     fields: textedit::Fields,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
+    pings: std::collections::HashMap<String, (Arc<measure::PingJob>, Task<()>)>,
+    runs: std::collections::HashMap<String, (Arc<measure::RunJob>, Task<()>)>,
 }
 
 impl Widget {
@@ -93,6 +95,7 @@ impl Widget {
         skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);
         skin.measures.allow_writes = self.flags.allow_write;
+        skin.measures.allow_launch = self.flags.allow_launch;
         let effects = skin.tick(self.clock())?;
         fonts::load(&skin, cx);
         skin.layout(window)?;
@@ -102,9 +105,12 @@ impl Widget {
         self.editor = None;
         self.fields = Default::default();
         self.tooltips = Default::default();
+        self.skin.measures.stop_runs();
         self.skin = skin;
         self.composites = Default::default();
         self.jobs.clear();
+        self.pings.clear();
+        self.runs.clear();
         self.timers.clear();
         self.start_timer(window, cx);
         self.apply_effects(effects, window, cx);

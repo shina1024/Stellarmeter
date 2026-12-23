@@ -9,10 +9,14 @@ mod looping;
 mod network;
 mod pdh;
 mod perfmon;
+mod ping;
+pub use ping::{PingJob, PingResult};
 mod power;
 mod registry;
 mod resmon;
+mod run;
 mod script;
+pub use run::{RunJob, RunResult};
 pub use script::Command as ScriptCommand;
 mod shared_memory;
 mod speedfan;
@@ -46,6 +50,7 @@ enum Source {
     AdvancedCPU(advanced_cpu::AdvancedCPU),
     Audio(audio::Audio),
     CoreTemp(coretemp::CoreTemp),
+    Ping(ping::Ping),
     Loop(looping::Loop),
     Process(String),
     Cpu(Cpu),
@@ -56,6 +61,7 @@ enum Source {
     SysInfo(sysinfo::SysInfo),
     Registry(registry::Registry),
     ResMon(resmon::ResMon),
+    RunCommand(run::RunCommand),
     Script(Box<script::Script>),
     SpeedFan(speedfan::SpeedFan),
     Power(power::Power),
@@ -126,7 +132,9 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "advancedcpu" | "advancedcpuplugin" => Ok("advancedcpu".to_owned()),
         "coretemp" | "coretempplugin" => Ok("coretemp".to_owned()),
         "quoteplugin" | "quote" => Ok("quote".to_owned()),
+        "pingplugin" | "ping" => Ok("ping".to_owned()),
         "perfmonplugin" | "perfmon" => Ok("perfmon".to_owned()),
+        "runcommandplugin" | "runcommand" => Ok("runcommand".to_owned()),
         "resmon" | "resmonplugin" => Ok("resmon".to_owned()),
         "usagemonitor" | "usagemonitorplugin" => Ok("usagemonitor".to_owned()),
         "speedfan" | "speedfanplugin" => Ok("speedfan".to_owned()),
@@ -158,6 +166,7 @@ impl Measure {
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "actiontimer" => Source::ActionTimer,
+            "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
@@ -168,6 +177,7 @@ impl Measure {
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
             "registry" => Source::Registry(registry::Registry::parse(opts)?),
             "resmon" => Source::ResMon(resmon::ResMon::parse(opts)?),
+            "runcommand" => Source::RunCommand(run::RunCommand::parse(opts)?),
             "usagemonitor" => Source::UsageMonitor(usage_monitor::UsageMonitor::parse(opts)?),
             "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts)?),
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
@@ -233,6 +243,10 @@ impl Measure {
                 text = next_text;
                 (value, total)
             }
+            Source::Ping(ping) => {
+                ping.tick();
+                (ping.value, 1.)
+            }
             Source::PerfMon(perfmon) => perfmon.read()?,
             Source::Loop(counter) => (counter.read(), 1.),
             Source::Process(name) => (
@@ -262,6 +276,10 @@ impl Measure {
                 (number, 1.)
             }
             Source::ResMon(resmon) => (resmon.read(), 1.),
+            Source::RunCommand(run) => {
+                text = Some(run.result.clone());
+                (run.value, 1.)
+            }
             Source::UsageMonitor(monitor) => {
                 let (value, total, output) = monitor.read();
                 text = output;

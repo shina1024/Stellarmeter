@@ -112,6 +112,8 @@ impl Widget {
             editor: None,
             fields: Default::default(),
             jobs: Default::default(),
+            pings: Default::default(),
+            runs: Default::default(),
         })
     }
 
@@ -128,6 +130,7 @@ impl Widget {
         }
         self.skin.measures.allow_scripts(self.flags.allow_script);
         self.skin.measures.allow_writes = self.flags.allow_write;
+        self.skin.measures.allow_launch = self.flags.allow_launch;
         crate::fonts::load(&self.skin, cx);
         let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
         let options = WindowOptions {

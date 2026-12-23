@@ -290,6 +290,19 @@ impl Bang {
             }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
+            ("runcommand:run" | "runcommand:close" | "runcommand:kill", [] | [_]) => {
+                let action = match name {
+                    "runcommand:run" => "Run",
+                    "runcommand:close" => "Close",
+                    _ => "Kill",
+                };
+                let target = args
+                    .first()
+                    .copied()
+                    .unwrap_or(current)
+                    .to_ascii_lowercase();
+                Self::Command(target, action.into())
+            }
             ("deactivateconfig", []) => Self::Close,
             _ => bail!("unknown bang or invalid arguments: !{command}"),
         };
@@ -354,6 +367,31 @@ mod tests {
         let query: Vec<_> = url.query_pairs().collect();
         assert_eq!(query.len(), 1);
         assert_eq!(query[0].1, entry);
+        Ok(())
+    }
+
+    #[test]
+    fn run_command_bangs_accept_target_and_current_section() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let Bang::Command(name, action) =
+            Bang::parse("!RunCommand:Run Runner", "current", &values, &ini)?
+        else {
+            bail!("expected run command")
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("runner", "Run"));
+        let Bang::Command(name, action) =
+            Bang::parse("!RunCommand:Close", "current", &values, &ini)?
+        else {
+            bail!("expected close command")
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("current", "Close"));
+        let Bang::Command(name, action) =
+            Bang::parse("!RunCommand:Kill RUNNER", "current", &values, &ini)?
+        else {
+            bail!("expected kill command")
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("runner", "Kill"));
         Ok(())
     }
 

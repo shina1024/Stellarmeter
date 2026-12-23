@@ -307,3 +307,38 @@ fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn run_command_commands_start_jobs_and_report_values() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+[Runner]
+Measure=RunCommand
+Program=cmd.exe /U /C
+Parameter=echo hello
+[Display]
+Meter=String
+MeasureName=Runner
+Text=[Runner]
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.measures.allow_launch = true;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["runner"].value, -1.);
+    let effects = skin.execute("!RunCommand:Run Runner", "runner", morning())?;
+    assert_eq!(skin.measures.values["runner"].value, 0.);
+    assert!(effects.redraw);
+    assert_eq!(skin.measures.runs(true).len(), 1);
+    skin.execute("!CommandMeasure Runner \"Run\"", "runner", morning())?;
+    assert_eq!(skin.measures.values["runner"].value, 101.);
+    skin.measures.stop_runs();
+    assert!(skin.measures.runs(true).is_empty());
+
+    let effects = skin.execute("!RunCommand:Run", "runner", morning())?;
+    assert_eq!(skin.measures.values["runner"].value, 0.);
+    assert!(effects.redraw);
+    skin.measures.stop_runs();
+    Ok(())
+}

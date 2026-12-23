@@ -98,5 +98,89 @@ impl Widget {
             });
             self.jobs.insert(key, (active, task));
         }
+        self.pings
+            .retain(|name, (job, _)| self.skin.measures.ping_owner(name, job).is_some());
+        for (name, job) in self.skin.measures.pings(self.flags.allow_web) {
+            if self
+                .pings
+                .get(&name)
+                .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
+            {
+                continue;
+            }
+            let request = job.clone();
+            let worker = cx.background_spawn(async move { request.run() });
+            let key = name.clone();
+            let active = job.clone();
+            let task = cx.spawn_in(window, async move |this, cx| {
+                let result = worker.await;
+                let _ = this.update_in(cx, |widget, window, cx| {
+                    if !widget
+                        .pings
+                        .get(&name)
+                        .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
+                    {
+                        return;
+                    }
+                    widget.pings.remove(&name);
+                    let updated = widget.skin.measures.receive_ping(&name, &job, result);
+                    let clock = widget.clock();
+                    match updated.and_then(|changes| {
+                        if changes.is_empty() {
+                            Ok(None)
+                        } else {
+                            widget.skin.after_fetch(changes, clock).map(Some)
+                        }
+                    }) {
+                        Ok(Some(effects)) => widget.apply_effects(effects, window, cx),
+                        Ok(None) => {}
+                        Err(error) => eprintln!("[{name}] Ping: {error:#}"),
+                    }
+                });
+            });
+            self.pings.insert(key, (active, task));
+        }
+        self.runs
+            .retain(|name, (job, _)| self.skin.measures.run_owner(name, job).is_some());
+        for (name, job) in self.skin.measures.runs(self.flags.allow_launch) {
+            if self
+                .runs
+                .get(&name)
+                .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
+            {
+                continue;
+            }
+            let request = job.clone();
+            let worker = cx.background_spawn(async move { request.run() });
+            let key = name.clone();
+            let active = job.clone();
+            let task = cx.spawn_in(window, async move |this, cx| {
+                let result = worker.await;
+                let _ = this.update_in(cx, |widget, window, cx| {
+                    if !widget
+                        .runs
+                        .get(&name)
+                        .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
+                    {
+                        return;
+                    }
+                    widget.runs.remove(&name);
+                    let updated = widget.skin.measures.receive_run(&name, &job, result);
+                    let clock = widget.clock();
+                    match updated.and_then(|changes| {
+                        if changes.is_empty() {
+                            Ok(None)
+                        } else {
+                            widget.skin.after_fetch(changes, clock).map(Some)
+                        }
+                    }) {
+                        Ok(Some(effects)) => widget.apply_effects(effects, window, cx),
+                        Ok(None) => {}
+                        Err(error) => eprintln!("[{name}] RunCommand: {error:#}"),
+                    }
+                });
+            });
+            self.runs.insert(key, (active, task));
+        }
     }
 }

@@ -158,6 +158,138 @@ fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Resu
 }
 
 #[test]
+fn ping_schedules_echoes_by_update_rate_and_rejects_stale_results() -> Result<()> {
+    let opts = Options::from([
+        ("measure".into(), "Ping".into()),
+        ("destaddress".into(), "127.0.0.1".into()),
+        ("updaterate".into(), "3".into()),
+        ("timeout".into(), "250".into()),
+        ("timeoutvalue".into(), "999".into()),
+    ]);
+    let mut ping = ping::Ping::parse(&opts)?;
+    assert_eq!(ping.value, 0.);
+    ping.tick();
+    let first = ping.job().expect("first tick starts a ping");
+    ping.tick();
+    ping.tick();
+    assert!(ping.owns(&first));
+    assert_eq!(
+        ping.receive(
+            &first,
+            PingResult {
+                value: 12.,
+                finish: true
+            }
+        ),
+        Some(true)
+    );
+    assert_eq!(ping.value, 12.);
+    assert!(ping.job().is_none());
+    ping.tick();
+    ping.tick();
+    assert!(ping.job().is_none());
+    ping.tick();
+    let second = ping.job().expect("next ping after UpdateRate updates");
+    assert!(!std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(
+        ping.receive(
+            &first,
+            PingResult {
+                value: 1.,
+                finish: false
+            }
+        ),
+        None
+    );
+    assert_eq!(ping.value, 12.);
+    assert!(ping.owns(&second));
+    Ok(())
+}
+
+#[test]
+fn ping_loopback_reports_round_trip_and_empty_destination_uses_timeout_value() -> Result<()> {
+    let opts = Options::from([
+        ("measure".into(), "Ping".into()),
+        ("destaddress".into(), "127.0.0.1".into()),
+        ("timeout".into(), "1000".into()),
+        ("timeoutvalue".into(), "999".into()),
+    ]);
+    let mut ping = ping::Ping::parse(&opts)?;
+    ping.tick();
+    let result = ping.job().unwrap().run();
+    assert!(result.finish);
+    assert!(
+        result.value < 999.,
+        "loopback round trip should be below the timeout value, got {}",
+        result.value
+    );
+
+    let opts = Options::from([
+        ("measure".into(), "Ping".into()),
+        ("timeoutvalue".into(), "999".into()),
+    ]);
+    let mut ping = ping::Ping::parse(&opts)?;
+    ping.tick();
+    let result = ping.job().unwrap().run();
+    assert!(!result.finish);
+    assert_eq!(result.value, 999.);
+    Ok(())
+}
+
+#[test]
+fn ping_measure_requires_allow_web_and_runs_finish_action() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Probe]
+Measure=Ping
+DestAddress=127.0.0.1
+UpdateRate=5
+Timeout=1000
+TimeoutValue=777
+FinishAction=[!SetVariable Done 1]
+[Legacy]
+Measure=Plugin
+Plugin=PingPlugin.dll
+DestAddress=127.0.0.1
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert!(measures.pings(false).is_empty());
+    let jobs = measures.pings(true);
+    assert_eq!(jobs.len(), 2);
+    let (name, job) = jobs.into_iter().find(|(name, _)| name == "probe").unwrap();
+    let updates = measures.receive_ping(
+        &name,
+        &job,
+        PingResult {
+            value: 8.,
+            finish: true,
+        },
+    )?;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(measures.values["probe"].value, 8.);
+    assert_eq!(updates[0].actions, ["[!SetVariable Done 1]"]);
+    assert!(
+        measures
+            .receive_ping(
+                &name,
+                &job,
+                PingResult {
+                    value: 8.,
+                    finish: true
+                }
+            )?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn perfmon_measure_reads_counters_and_legacy_plugin() -> Result<()> {
     let ini = Ini::parse(
         b"
@@ -387,6 +519,7 @@ SpeedFanScale=F
     assert!(measures.values["legacycore"].text.is_some());
     Ok(())
 }
+
 #[test]
 fn audio_measure_accepts_modern_and_legacy_plugins() -> Result<()> {
     let ini = Ini::parse(
@@ -420,5 +553,213 @@ Plugin=Plugins\Win7Audio.dll
         assert_eq!(reading.max, 100., "{name}");
         assert!(reading.text.is_some(), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn run_command_gates_launch_reports_states_and_captures_output() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Runner]
+Measure=RunCommand
+Parameter=echo hello
+FinishAction=[!SetVariable Done 1]
+[Legacy]
+Measure=Plugin
+Plugin=RunCommand.dll
+Program=
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["runner"].value, -1.);
+    assert_eq!(measures.values["legacy"].value, -1.);
+
+    let updates = measures.run_command(&ini, "runner", "Run")?.unwrap();
+    assert_eq!(measures.values["runner"].value, 103.);
+    assert_eq!(updates.len(), 1);
+    assert!(measures.runs(true).is_empty());
+
+    measures.allow_launch = true;
+    measures.run_command(&ini, "runner", "Close")?;
+    assert_eq!(measures.values["runner"].value, 102.);
+    measures.run_command(&ini, "runner", "Kill")?;
+    assert_eq!(measures.values["runner"].value, 102.);
+    measures.run_command(&ini, "runner", "Bogus")?;
+    assert_eq!(measures.values["runner"].value, 100.);
+
+    measures.run_command(&ini, "runner", "Run")?;
+    assert_eq!(measures.values["runner"].value, 0.);
+    measures.run_command(&ini, "runner", "Run")?;
+    assert_eq!(measures.values["runner"].value, 101.);
+
+    let (name, job) = measures.runs(true).pop().unwrap();
+    assert_eq!(name, "runner");
+    let result = job.run();
+    assert_eq!(result.value, 1.);
+    assert!(result.finish);
+    assert_eq!(result.output, "hello\n");
+    let updates = measures.receive_run("runner", &job, result)?;
+    assert_eq!(measures.values["runner"].value, 1.);
+    assert_eq!(measures.values["runner"].text.as_deref(), Some("hello\n"));
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].actions, ["[!SetVariable Done 1]"]);
+    assert!(
+        measures
+            .receive_run(
+                "runner",
+                &job,
+                RunResult {
+                    value: 1.,
+                    output: String::new(),
+                    finish: true,
+                }
+            )?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn run_command_writes_output_file_and_uses_skin_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir(dir.path().join("sub"))?;
+    let path = dir.path().join("Test.ini");
+    std::fs::write(
+        &path,
+        "
+[Runner]
+Measure=RunCommand
+Parameter=echo hello
+OutputFile=out.txt
+OutputType=UTF16
+[Utf8]
+Measure=RunCommand
+Program=cmd.exe /C
+Parameter=echo hello
+OutputFile=out8.txt
+OutputType=UTF-8
+[Ansi]
+Measure=RunCommand
+Program=cmd.exe /C
+Parameter=echo hello
+OutputFile=out.ansi
+OutputType=ANSI
+[Folder]
+Measure=RunCommand
+Program=cmd.exe /C
+Parameter=cd
+OutputFile=dir.txt
+OutputType=ANSI
+StartInFolder=sub
+",
+    )?;
+    let ini = Ini::load(&path, None)?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.allow_launch = true;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    for name in ["runner", "utf8", "ansi", "folder"] {
+        measures.run_command(&ini, name, "Run")?;
+        let (_, job) = measures
+            .runs(true)
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .unwrap();
+        let result = job.run();
+        assert_eq!(result.value, 1., "{name}");
+        measures.receive_run(name, &job, result)?;
+    }
+    let utf16 = std::fs::read(dir.path().join("out.txt"))?;
+    assert_eq!(
+        utf16,
+        [
+            &[0xff, 0xfe][..],
+            &[
+                b'h', 0, b'e', 0, b'l', 0, b'l', 0, b'o', 0, b'\r', 0, b'\n', 0
+            ][..]
+        ]
+        .concat()
+    );
+    let utf8 = std::fs::read(dir.path().join("out8.txt"))?;
+    assert_eq!(utf8, [&[0xef, 0xbb, 0xbf][..], b"hello\r\n"].concat());
+    assert_eq!(std::fs::read(dir.path().join("out.ansi"))?, b"hello\r\n");
+    let cwd = std::fs::read_to_string(dir.path().join("dir.txt"))?;
+    assert!(
+        cwd.trim_end().to_ascii_lowercase().ends_with("\\sub"),
+        "cwd={cwd:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn run_command_times_out_and_can_be_killed_while_running() -> Result<()> {
+    let ini = Ini::parse(
+        b"
+[Runner]
+Measure=RunCommand
+Program=cmd.exe /C
+Parameter=ping -n 10 127.0.0.1 >nul
+OutputType=ANSI
+Timeout=250
+[Killed]
+Measure=RunCommand
+Program=cmd.exe /C
+Parameter=ping -n 10 127.0.0.1 >nul
+OutputType=ANSI
+",
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.allow_launch = true;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+
+    measures.run_command(&ini, "runner", "Run")?;
+    let (_, job) = measures.runs(true).pop().unwrap();
+    let start = std::time::Instant::now();
+    let result = job.run();
+    assert_eq!(result.value, 1.);
+    assert!(result.finish);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(3),
+        "timeout took {:?}",
+        start.elapsed()
+    );
+    measures.receive_run("runner", &job, result)?;
+
+    measures.run_command(&ini, "killed", "Run")?;
+    let (_, job) = measures
+        .runs(true)
+        .into_iter()
+        .find(|(name, _)| name == "killed")
+        .unwrap();
+    let worker = job.clone();
+    let handle = std::thread::spawn(move || worker.run());
+    let start = std::time::Instant::now();
+    while !job.started() && start.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(job.started(), "process did not start");
+    measures.run_command(&ini, "killed", "Kill")?;
+    let result = handle.join().unwrap();
+    assert_eq!(result.value, 1.);
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    measures.receive_run("killed", &job, result)?;
     Ok(())
 }

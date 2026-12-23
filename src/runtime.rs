@@ -132,6 +132,10 @@ impl Skin {
                     work.publish(self, &updates)?;
                     return Ok(());
                 }
+                if let Some(updates) = self.measures.run_command(&self.ini, &name, &action)? {
+                    work.publish(self, &updates)?;
+                    return Ok(());
+                }
                 if self.measures.is_input(&name) {
                     work.batch(crate::editor::Batch::new(self, name, &action)?);
                 } else if let Some(section) = self.measures.action_timer(&name) {

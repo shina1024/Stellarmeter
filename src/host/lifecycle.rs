@@ -111,9 +111,13 @@ impl Widget {
         self.jobs.clear();
         self.fields = Default::default();
         self.tooltips = Default::default();
+        self.pings.clear();
+        self.runs.clear();
+        self.skin.measures.stop_runs();
         if self.skin.initialized {
             self.window_event(WindowEvent::Close, window, cx);
         }
+        self.skin.measures.stop_runs();
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {

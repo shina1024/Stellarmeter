@@ -1,6 +1,8 @@
 mod audio;
 mod files;
 pub use files::FileCommand;
+mod ping;
+mod run;
 mod scripts;
 mod web;
 use super::Source;
@@ -28,6 +30,7 @@ pub struct Measures {
     scripts: bool,
     pub background_files: bool,
     pub allow_writes: bool,
+    pub allow_launch: bool,
     pub values: Readings,
     pub counter: u64,
 }
@@ -54,6 +57,7 @@ impl Measures {
             scripts: false,
             background_files: false,
             allow_writes: false,
+            allow_launch: false,
             values,
             counter: 0,
         })
@@ -130,8 +134,12 @@ impl Measures {
                     }
                     (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
                     (Source::Web(next), Source::Web(previous)) => next.inherit(previous),
+                    (Source::Ping(next), Source::Ping(previous)) => next.inherit(previous),
                     (Source::PerfMon(next), Source::PerfMon(previous)) => next.inherit(previous),
                     (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
+                        next.inherit(previous)
+                    }
+                    (Source::RunCommand(next), Source::RunCommand(previous)) => {
                         next.inherit(previous)
                     }
                     _ => {}
