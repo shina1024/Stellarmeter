@@ -182,6 +182,8 @@ cargo run -- --check examples/Agenda.ini
 
 ## 操作
 
+`ToolTipText` を指定したメーターにポインターを置くと Windows 標準のツールチップを表示します。`%1`、`%2` などのメジャー値と `#CRLF#` による改行、ToolTipTitle、ToolTipIcon（Info・Warning・Error・Question・Shield・ico ファイル）、ToolTipWidth、ToolTipType（1 で吹き出し）、ToolTipHidden に対応します。メーター側の ToolTipHidden は [Rainmeter] の既定値を上書きします。Day.ini の進捗表示で試せます。
+
 マウスの押下・解放・ダブルクリック、進入・退出、ホイールを処理します。
 `$MouseX$`・`$MouseY$` は操作を定義したメーター（またはスキン）の左上からの距離、`$MouseX:%$`・`$MouseY:%$` は割合を返します。MouseActionCursor と MouseActionCursorName（HAND、TEXT、CROSS、NO、サイズ変更系）も利用できます。独自のカーソルファイルは未対応です。
 メーターまたは [Rainmeter] セクションなどから次の命令を利用できます。

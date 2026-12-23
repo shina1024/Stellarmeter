@@ -9,6 +9,7 @@ mod shape;
 mod strip;
 pub use picture::{Fit, Picture};
 mod numeric;
+pub mod tooltip;
 use crate::{formula::number, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;

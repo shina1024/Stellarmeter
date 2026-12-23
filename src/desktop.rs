@@ -1,3 +1,5 @@
+mod tooltip;
+pub use tooltip::Tooltips;
 mod presentation;
 use anyhow::{Context, Result, bail};
 use gpui::Window;

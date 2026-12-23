@@ -49,6 +49,10 @@ impl Presentation {
         self.styles(hwnd)
     }
 
+    pub(super) fn accepts_hover(&self) -> bool {
+        self.visible && !self.through
+    }
+
     fn style_bits(&self) -> u32 {
         let mut bits = self.original;
         if self.through || self.z < 0 {

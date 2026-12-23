@@ -48,6 +48,7 @@ struct Widget {
     timers: timer::Timers,
     flags: cli::Flags,
     presentation: desktop::Presentation,
+    tooltips: desktop::Tooltips,
     editor: Option<editor::Editor>,
     fields: textedit::Fields,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
@@ -95,6 +96,7 @@ impl Widget {
         self.background = image;
         self.editor = None;
         self.fields = Default::default();
+        self.tooltips = Default::default();
         self.skin = skin;
         self.composites = Default::default();
         self.jobs.clear();

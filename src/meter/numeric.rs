@@ -10,6 +10,16 @@ pub struct NumericFormat {
 }
 
 impl NumericFormat {
+    pub(super) fn tooltip() -> Self {
+        Self {
+            scale: 1.,
+            base: Some(1024.),
+            minimum_kilo: false,
+            percent: false,
+            decimals: 0,
+        }
+    }
+
     pub fn parse(opts: &Options) -> Result<Self> {
         let percent = opts.get("percentual").is_some_and(|v| v == "1");
         let auto = opts

@@ -261,6 +261,8 @@ impl Widget {
                 eprintln!("Layout: {error:#}");
             }
             cx.notify();
+        } else {
+            self.sync_tooltips(window);
         }
     }
 }

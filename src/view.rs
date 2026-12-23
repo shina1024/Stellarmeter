@@ -74,6 +74,7 @@ impl Widget {
             self.background = crate::background::load(&self.skin)?;
             window.resize(size(px(self.skin.width), px(self.skin.height)));
         }
+        self.sync_tooltips(window);
         Ok(())
     }
 }
@@ -306,6 +307,9 @@ impl Widget {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tooltips.scale_changed(window.scale_factor()) {
+            self.sync_tooltips(window);
+        }
         self.animate(window);
         self.prepare_composites(window, cx);
         self.textures.sync(self.images(), window);

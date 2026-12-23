@@ -99,6 +99,7 @@ impl Widget {
             path,
             flags,
             presentation: desktop::Presentation::new(flags),
+            tooltips: Default::default(),
             background,
             textures: Default::default(),
             composites: Default::default(),
