@@ -40,6 +40,8 @@ pub enum Bang {
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
+    EditSkin,
+    EditSkinFile(String, String),
     SkinMenu,
     SkinCustomMenu,
 }
@@ -417,6 +419,7 @@ impl Bang {
             }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
+            ("editskin", []) => Self::EditSkin,
             ("skinmenu", []) => Self::SkinMenu,
             ("skincustommenu", []) => Self::SkinCustomMenu,
             ("setclip", [text, ..]) if !group => Self::SetClip((*text).into()),
@@ -941,6 +944,46 @@ mod tests {
 
         assert!(parse("!SkinMenu One Two").is_err());
         assert!(parse("!SkinCustomMenu One Two").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn edit_skin_bangs_route_current_active_and_explicit_files() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        assert!(matches!(parse("!EditSkin")?, Bang::EditSkin));
+        assert!(matches!(parse("!Skin:Edit")?, Bang::EditSkin));
+        assert!(matches!(parse("!RainmeterEditSkin")?, Bang::EditSkin));
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!EditSkin "Suite\Clock""#)?
+        else {
+            bail!("expected active-skin EditSkin");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(*inner, Bang::EditSkin));
+
+        let Bang::EditSkinFile(config, file) = parse(r#"!EditSkin "Suite\Clock" "Compact.ini""#)?
+        else {
+            bail!("expected explicit EditSkin file");
+        };
+        assert_eq!(
+            (config.as_str(), file.as_str()),
+            (r"Suite\Clock", "Compact.ini")
+        );
+        let Bang::EditSkinFile(config, file) =
+            parse(r#"!Skin:Edit "Suite\Clock" "Compact.ini" ignored"#)?
+        else {
+            bail!("expected aliased EditSkin file");
+        };
+        assert_eq!(
+            (config.as_str(), file.as_str()),
+            (r"Suite\Clock", "Compact.ini")
+        );
+
+        assert!(parse(r#"!EditSkin """#).is_err());
+        assert!(parse(r#"!EditSkin "Suite\Clock" """#).is_err());
         Ok(())
     }
 

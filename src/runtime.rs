@@ -1,7 +1,7 @@
 mod driver;
 mod textedit;
 use crate::{bang::Bang, formula::number, skin::Skin};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 pub use driver::WindowEvent;
 use driver::Work;
 
@@ -188,6 +188,26 @@ impl Skin {
             }
             Bang::Log(message, level) => eprintln!("[{}] {message}", level.as_str()),
             Bang::SendKey(key) => work.effects.keys.push(key),
+            Bang::EditSkin => {
+                let file = self
+                    .ini
+                    .variable("currentfile")
+                    .context("missing skin filename")?;
+                let path =
+                    crate::persist::destination(&self.ini, std::path::Path::new(file), true)?;
+                work.effects
+                    .open
+                    .push(vec![path.to_string_lossy().into_owned()]);
+            }
+            Bang::EditSkinFile(config, file) => {
+                let library = self.ini.library().context("missing skin library")?;
+                let variants = crate::config::variants(library, &config)
+                    .with_context(|| format!("cannot open config {config}"))?;
+                let path = crate::config::choose(&variants, Some(&file), None)?;
+                work.effects
+                    .open
+                    .push(vec![path.to_string_lossy().into_owned()]);
+            }
             Bang::SkinMenu => {
                 work.effects.context_menu = Some(crate::desktop::menu::Kind::Skin);
             }

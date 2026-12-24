@@ -241,6 +241,7 @@ cargo run -- --check examples/Agenda.ini
 - `!CommandMeasureGroup Group Arguments [Config]` は指定グループの Measure に `!CommandMeasure` と同じ命令を送り、対応しない Measure は警告を出して飛ばします。
 - `!SetUpdate`、`!ForceEnableVisibleMode`、`!SetClip`、`!Log`（Notice・Warning・Error・Debug）
 - `!SetWallpaper File [Position]` はデスクトップ背景を変更します。Position は Center・Tile・Stretch・Fit・Fill・Span に対応し、省略時は現在のスタイルを維持します。相対パスはスキンフォルダー基準です。画像は `%LOCALAPPDATA%\Stellarmeter\Wallpaper.bmp` に変換し、実行には `--allow-write` が必要です。
+- `!EditSkin [Config [File]]` は現在のスキン、指定した設定でアクティブなスキン、または指定した設定の INI ファイルを既定の関連付けで開きます。`!Skin:Edit` も同じ動作です。実行には `--allow-launch` が必要です。
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）
 - `!SkinMenu [Config]` でスキンのコンテキストメニューを、`!SkinCustomMenu [Config]` でカスタム項目だけのメニューを開きます。Config を指定すると、その設定のアクティブなスキンを対象にします。
 

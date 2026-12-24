@@ -100,6 +100,18 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         ));
     }
     match (command, args) {
+        ("editskin" | "skin:edit", []) => return Ok(Bang::EditSkin),
+        ("editskin" | "skin:edit", [config]) => {
+            ensure!(!config.is_empty(), "invalid arguments for !{command}");
+            return Ok(deliver(Target::Name((*config).into()), Bang::EditSkin));
+        }
+        ("editskin" | "skin:edit", [config, file, ..]) => {
+            ensure!(
+                !config.is_empty() && !file.is_empty(),
+                "invalid arguments for !{command}"
+            );
+            return Ok(Bang::EditSkinFile((*config).into(), (*file).into()));
+        }
         ("skinmenu" | "skincustommenu", args) if args.len() <= 1 => {
             let bang = if command == "skinmenu" {
                 Bang::SkinMenu

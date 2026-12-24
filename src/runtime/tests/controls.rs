@@ -161,3 +161,47 @@ fn skin_menu_bangs_emit_full_and_custom_menu_effects() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
+    let mut skin = example()?;
+    let effects = skin.execute("!EditSkin", "caption", morning())?;
+    assert_eq!(effects.open.len(), 1);
+    assert_eq!(
+        std::fs::canonicalize(&effects.open[0][0])?,
+        std::fs::canonicalize("examples/Day.ini")?
+    );
+
+    let dir = tempfile::tempdir()?;
+    let library = dir.path().join("Skins");
+    let source = library.join("Source");
+    let target = library.join("Target");
+    std::fs::create_dir_all(&source)?;
+    std::fs::create_dir_all(&target)?;
+    std::fs::write(
+        source.join("Source.ini"),
+        "[Rainmeter]\nUpdate=-1\n[Label]\nMeter=String\nText=Source\n",
+    )?;
+    std::fs::write(
+        target.join("Target.ini"),
+        "[Rainmeter]\nUpdate=-1\n[Label]\nMeter=String\nText=Target\n",
+    )?;
+    let mut skin = Skin::load(&source.join("Source.ini"))?;
+    skin.tick(morning())?;
+    for action in [
+        r#"!EditSkin "Target" "Target.ini""#,
+        r#"!Skin:Edit "Target" "target.INI""#,
+    ] {
+        let effects = skin.execute(action, "label", morning())?;
+        assert_eq!(effects.open.len(), 1);
+        assert_eq!(
+            std::fs::canonicalize(&effects.open[0][0])?,
+            std::fs::canonicalize(target.join("Target.ini"))?
+        );
+    }
+    assert!(
+        skin.execute(r#"!EditSkin "Missing" "Missing.ini""#, "label", morning())
+            .is_err()
+    );
+    Ok(())
+}
