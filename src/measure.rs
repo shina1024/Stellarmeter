@@ -38,6 +38,9 @@ pub use network::Traffic;
 pub fn reset_network_stats() {
     network::reset_stats();
 }
+pub fn save_network_stats() {
+    network::save_stats();
+}
 use network::{Direction, Network};
 use substitute::Substitutions;
 use web::Web;

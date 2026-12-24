@@ -12,6 +12,17 @@ use std::{
 
 pub type Options = HashMap<String, String>;
 
+pub(crate) fn load_sections(path: &Path) -> Option<Vec<(String, Options)>> {
+    let bytes = fs::read(path).ok()?;
+    let sections = file::parse(&bytes).ok()?;
+    Some(
+        sections
+            .into_iter()
+            .map(|section| (section.name, section.values))
+            .collect(),
+    )
+}
+
 #[derive(Default)]
 struct WebParserSettings {
     user_agent: Option<String>,

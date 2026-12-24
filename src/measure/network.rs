@@ -1,13 +1,19 @@
 mod adapter;
 mod addresses;
-use crate::{formula::number, ini::Options};
+use crate::{
+    formula::number,
+    ini::{self, Options},
+};
 pub(super) use adapter::Adapter;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use chrono::Utc;
 use std::{
     collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
     ptr::{self, NonNull},
     sync::{LazyLock, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows::Win32::NetworkManagement::{
     IpHelper::{
@@ -42,15 +48,132 @@ pub struct Network {
 
 #[derive(Default)]
 struct Stats {
+    loaded: bool,
+    since: String,
+    order: Vec<u32>,
     previous: HashMap<u32, (u64, u64)>,
-    totals: HashMap<u32, (u64, u64)>,
+    totals: Totals,
+    last_write: Option<Instant>,
 }
 
 static STATS: LazyLock<Mutex<Stats>> = LazyLock::new(|| Mutex::new(Stats::default()));
+const SAVE_INTERVAL: Duration = Duration::from_secs(120);
+type Totals = HashMap<u32, (u64, u64)>;
+
+fn now() -> String {
+    Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+#[cfg(not(test))]
+fn stats_path() -> Option<PathBuf> {
+    crate::config::settings().map(|dir| dir.join("Rainmeter.stats"))
+}
+
+#[cfg(test)]
+fn stats_path() -> Option<PathBuf> {
+    None
+}
+
+fn parse_u64(value: &str) -> Option<u64> {
+    let value = value.trim();
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        value.parse().ok()
+    }
+}
+
+fn legacy_counter(values: &Options, direction: &str, slot: usize) -> u64 {
+    let high = parse_u64(
+        values
+            .get(&format!("netstats{direction}high{slot}"))
+            .map_or("", String::as_str),
+    )
+    .unwrap_or(0) as u32;
+    let low = parse_u64(
+        values
+            .get(&format!("netstats{direction}low{slot}"))
+            .map_or("", String::as_str),
+    )
+    .unwrap_or(0) as u32;
+    (u64::from(high) << 32) | u64::from(low)
+}
+
+fn read_stats_file(path: &Path, order: &[u32]) -> Option<(String, Totals)> {
+    let sections = ini::load_sections(path)?;
+    let (_, values) = sections
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("statistics"))?;
+    let count = values
+        .get("count")
+        .or_else(|| values.get("netstatscount"))
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(order.len());
+    let mut totals = HashMap::new();
+    for (offset, interface) in order.iter().take(count).enumerate() {
+        let slot = offset + 1;
+        let incoming = values
+            .get(&format!("in{slot}"))
+            .and_then(|value| parse_u64(value))
+            .unwrap_or_else(|| legacy_counter(&values, "in", slot));
+        let outgoing = values
+            .get(&format!("out{slot}"))
+            .and_then(|value| parse_u64(value))
+            .unwrap_or_else(|| legacy_counter(&values, "out", slot));
+        if incoming != 0 || outgoing != 0 {
+            totals.insert(*interface, (incoming, outgoing));
+        }
+    }
+    let since = values.get("since").cloned().unwrap_or_default();
+    Some((since, totals))
+}
+
+fn write_stats_file(path: &Path, since: &str, order: &[u32], totals: &Totals) -> Result<()> {
+    let mut output = format!("[Statistics]\r\nSince={since}\r\nCount={}\r\n", order.len());
+    for (offset, interface) in order.iter().enumerate() {
+        let slot = offset + 1;
+        if let Some((incoming, outgoing)) = totals.get(interface) {
+            if *incoming != 0 {
+                output.push_str(&format!("In{slot}={incoming}\r\n"));
+            }
+            if *outgoing != 0 {
+                output.push_str(&format!("Out{slot}={outgoing}\r\n"));
+            }
+        }
+    }
+    fs::create_dir_all(path.parent().context("missing network stats directory")?)?;
+    crate::persist::replace(path, output.as_bytes())?;
+    Ok(())
+}
+
+fn save(stats: &Stats) {
+    let Some(path) = stats_path() else {
+        return;
+    };
+    if let Err(error) = write_stats_file(&path, &stats.since, &stats.order, &stats.totals) {
+        eprintln!("Network stats: {error:#}");
+    }
+}
+
+pub fn save_stats() {
+    let stats = STATS.lock().unwrap_or_else(|error| error.into_inner());
+    if stats.loaded {
+        save(&stats);
+    }
+}
 
 pub fn reset_stats() {
     let mut stats = STATS.lock().unwrap_or_else(|error| error.into_inner());
+    stats.loaded = true;
+    stats.since = now();
     stats.totals.clear();
+    stats.order.clear();
+    stats.last_write = Some(Instant::now());
+    save(&stats);
 }
 
 pub struct Traffic {
@@ -172,6 +295,29 @@ impl Network {
         };
         let cumulative = if self.cumulative {
             let mut stats = STATS.lock().unwrap_or_else(|error| error.into_inner());
+            if !stats.loaded {
+                stats.loaded = true;
+                stats.since = now();
+                stats.last_write = Some(Instant::now());
+                if let Some(path) = stats_path() {
+                    let order: Vec<u32> = traffic
+                        .interfaces
+                        .iter()
+                        .map(|row| row.InterfaceIndex)
+                        .collect();
+                    if let Some((since, totals)) = read_stats_file(&path, &order) {
+                        if !since.is_empty() {
+                            stats.since = since;
+                        }
+                        stats.totals = totals;
+                    }
+                }
+            }
+            stats.order = traffic
+                .interfaces
+                .iter()
+                .map(|row| row.InterfaceIndex)
+                .collect();
             for row in &traffic.interfaces {
                 let current = (row.InOctets, row.OutOctets);
                 let previous = stats.previous.insert(row.InterfaceIndex, current);
@@ -193,6 +339,13 @@ impl Network {
                 if let Some((incoming, outgoing)) = stats.totals.get(&row.InterfaceIndex) {
                     total = total.saturating_add(combine(*incoming, *outgoing));
                 }
+            }
+            if stats
+                .last_write
+                .is_none_or(|last| last.elapsed() >= SAVE_INTERVAL)
+            {
+                save(&stats);
+                stats.last_write = Some(Instant::now());
             }
             total
         } else {
@@ -237,7 +390,7 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::{fs, time::Duration};
 
     #[test]
     fn rate_uses_counter_deltas_and_limits_specified_in_bits() -> Result<()> {
@@ -299,6 +452,51 @@ mod tests {
         let mut traffic = sample(2, 1900);
         assert_eq!(first.read(&mut traffic)?, (300., 1000.));
         assert_eq!(second.read(&mut traffic)?, (300., 1000.));
+        Ok(())
+    }
+
+    #[test]
+    fn stats_file_round_trips_and_maps_interfaces_by_order() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Rainmeter.stats");
+        let order = [7, 3];
+        let totals = HashMap::from([(7, (12, 0)), (3, (0, 78))]);
+        write_stats_file(&path, "2026-12-24 01:02:03", &order, &totals)?;
+
+        let text = fs::read_to_string(&path)?;
+        assert!(text.contains("Since=2026-12-24 01:02:03\r\n"));
+        assert!(text.contains("Count=2\r\n"));
+        assert!(text.contains("In1=12\r\n"));
+        assert!(text.contains("Out2=78\r\n"));
+        assert!(!text.contains("Out1="));
+        assert!(!text.contains("In2="));
+
+        let (since, loaded) = read_stats_file(&path, &order).context("missing stats")?;
+        assert_eq!(since, "2026-12-24 01:02:03");
+        assert_eq!(loaded.get(&7), Some(&(12, 0)));
+        assert_eq!(loaded.get(&3), Some(&(0, 78)));
+
+        write_stats_file(&path, "2026-12-24 04:05:06", &[], &HashMap::new())?;
+        let text = fs::read_to_string(&path)?;
+        assert!(text.contains("Count=0\r\n"));
+        assert!(!text.contains("In1="));
+        Ok(())
+    }
+
+    #[test]
+    fn stats_file_reads_legacy_high_and_low_counters() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Rainmeter.stats");
+        fs::write(
+            &path,
+            "[Statistics]\r\nSince=2020-01-02 03:04:05\r\nNetStatsCount=1\r\n\
+             NetStatsInHigh1=1\r\nNetStatsInLow1=5\r\n\
+             NetStatsOutHigh1=2\r\nNetStatsOutLow1=7\r\n",
+        )?;
+
+        let (since, loaded) = read_stats_file(&path, &[42]).context("missing stats")?;
+        assert_eq!(since, "2020-01-02 03:04:05");
+        assert_eq!(loaded.get(&42), Some(&((1u64 << 32) | 5, (2u64 << 32) | 7)));
         Ok(())
     }
 }

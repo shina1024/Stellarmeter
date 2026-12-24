@@ -99,23 +99,27 @@ fn dispatch(cx: &mut App) {
                     eprintln!("Closing skin: {error:#}");
                 }
             }
+            crate::measure::save_network_stats();
             cx.quit();
             return;
         }
-        HostAction::Restart => match restart() {
-            Ok(()) => {
-                bus.quitting = true;
-                bus.queue.clear();
-                for handle in windows(&Target::All, cx) {
-                    if let Err(error) = handle.update(cx, Widget::close) {
-                        eprintln!("Closing skin: {error:#}");
+        HostAction::Restart => {
+            crate::measure::save_network_stats();
+            match restart() {
+                Ok(()) => {
+                    bus.quitting = true;
+                    bus.queue.clear();
+                    for handle in windows(&Target::All, cx) {
+                        if let Err(error) = handle.update(cx, Widget::close) {
+                            eprintln!("Closing skin: {error:#}");
+                        }
                     }
+                    cx.quit();
+                    return;
                 }
-                cx.quit();
-                return;
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
-        },
+        }
         HostAction::RefreshApp => {
             bus.rescan = true;
             send(Target::All, Bang::Refresh, cx)

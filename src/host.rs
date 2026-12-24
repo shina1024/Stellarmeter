@@ -18,6 +18,7 @@ fn pending(cx: &App) -> bool {
 
 fn quit_if_idle(cx: &mut App) {
     if !pending(cx) && dispatch::idle(cx) && cx.windows().is_empty() {
+        crate::measure::save_network_stats();
         cx.quit();
     }
 }
