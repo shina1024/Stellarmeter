@@ -46,10 +46,41 @@ impl Widget {
             if !self.flags.allow_launch {
                 eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
             } else {
-                let path = std::path::PathBuf::from(path);
+                let path = match crate::launch::resolve(&path, &self.path) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("Properties: {error:#}");
+                        continue;
+                    }
+                };
                 cx.background_spawn(async move {
                     if let Err(error) = crate::launch::properties(&path) {
                         eprintln!("Properties: {error:#}");
+                    }
+                })
+                .detach();
+            }
+        }
+        for path in effects.context_menus.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
+            } else {
+                let path = match crate::launch::resolve(&path, &self.path) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("ContextMenu: {error:#}");
+                        continue;
+                    }
+                };
+                let Ok(hwnd) = crate::desktop::handle(window) else {
+                    continue;
+                };
+                let Ok(area) = crate::desktop::bounds(window) else {
+                    continue;
+                };
+                cx.spawn(async move |_, _| {
+                    if let Err(error) = crate::launch::context_menu(&path, hwnd, area) {
+                        eprintln!("ContextMenu: {error:#}");
                     }
                 })
                 .detach();

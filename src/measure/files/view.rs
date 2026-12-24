@@ -269,9 +269,20 @@ impl Listing {
         command: &str,
     ) -> Result<super::Navigation> {
         use super::Navigation;
-        let mut parts = command.split_ascii_whitespace();
-        let verb = parts.next().unwrap_or_default().to_ascii_lowercase();
+        let command = command.trim();
+        let (verb, argument) = match command.split_once(char::is_whitespace) {
+            Some((verb, rest)) => (verb, rest.trim()),
+            None => (command, ""),
+        };
+        let verb = verb.to_ascii_lowercase();
         let parent = || self.folder.parent().map(Path::to_owned).unwrap_or_default();
+        let target = || {
+            if argument.is_empty() {
+                self.folder.clone()
+            } else {
+                PathBuf::from(argument.trim_matches('"'))
+            }
+        };
         if let Some(selection) = selection {
             let Some(entry) = selection.entry(self) else {
                 return Ok(Navigation::Ignore);
@@ -279,6 +290,7 @@ impl Listing {
             match verb.as_str() {
                 "open" => return Ok(Navigation::Open(entry.full_path())),
                 "properties" => return Ok(Navigation::Properties(entry.full_path())),
+                "contextmenu" => return Ok(Navigation::ContextMenu(entry.full_path())),
                 "followpath" if self.recursive == Recursion::Files => {
                     return Ok(Navigation::Ignore);
                 }
@@ -294,17 +306,25 @@ impl Listing {
                 _ => bail!("unsupported FileView child command {command}"),
             }
         }
-        let step = parts
+        let step = argument
+            .split_ascii_whitespace()
             .next()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(1)
             .max(1);
-        if verb == "properties" {
-            return Ok(if self.folder.as_os_str().is_empty() {
-                Navigation::Ignore
+        if matches!(verb.as_str(), "properties" | "contextmenu") {
+            let navigation = if verb == "properties" {
+                Navigation::Properties(target())
             } else {
-                Navigation::Properties(self.folder.clone())
-            });
+                Navigation::ContextMenu(target())
+            };
+            return Ok(
+                if self.folder.as_os_str().is_empty() && argument.is_empty() {
+                    Navigation::Ignore
+                } else {
+                    navigation
+                },
+            );
         }
         let last = self.entries.len().saturating_sub(self.count);
         let offset = match verb.as_str() {

@@ -16,6 +16,7 @@ pub struct Effects {
     pub open: Vec<Vec<String>>,
     pub sounds: Vec<crate::desktop::sound::Command>,
     pub properties: Vec<String>,
+    pub context_menus: Vec<String>,
     pub writes: Vec<crate::persist::Change>,
     pub keys: Vec<crate::desktop::keys::Key>,
     pub window_messages: Vec<crate::measure::window::SendRequest>,
@@ -238,6 +239,9 @@ impl Skin {
             match result {
                 crate::measure::FileCommand::Open(path) => work.effects.open.push(vec![path]),
                 crate::measure::FileCommand::Properties(path) => work.effects.properties.push(path),
+                crate::measure::FileCommand::ContextMenu(path) => {
+                    work.effects.context_menus.push(path)
+                }
                 crate::measure::FileCommand::Changed(updates) => work.publish(self, &updates)?,
             }
             return Ok(true);

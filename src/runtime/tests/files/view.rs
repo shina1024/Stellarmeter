@@ -85,8 +85,30 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
     }
     let effects = run(&mut skin, "name", "Properties")?;
     assert_eq!(Path::new(&effects.properties[0]), path);
+    let effects = run(&mut skin, "name", "ContextMenu")?;
+    assert_eq!(Path::new(&effects.context_menus[0]), path);
     let effects = run(&mut skin, "Main", "Properties")?;
     assert_eq!(Path::new(&effects.properties[0]), dir.path().join("data"));
+    let effects = run(&mut skin, "Main", "ContextMenu")?;
+    assert_eq!(
+        Path::new(&effects.context_menus[0]),
+        dir.path().join("data")
+    );
+    let manual = dir.path().join("data/Some Folder/Some File.txt");
+    fs::create_dir_all(manual.parent().unwrap())?;
+    fs::write(&manual, "manual")?;
+    let effects = run(
+        &mut skin,
+        "Main",
+        &format!("Properties {}", manual.display()),
+    )?;
+    assert_eq!(Path::new(&effects.properties[0]), manual);
+    let effects = run(
+        &mut skin,
+        "Main",
+        &format!("ContextMenu {}", manual.display()),
+    )?;
+    assert_eq!(Path::new(&effects.context_menus[0]), manual);
     Ok(())
 }
 

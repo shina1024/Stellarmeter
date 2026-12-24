@@ -255,6 +255,7 @@ pub(super) enum Navigation {
     Ignore,
     Open(PathBuf),
     Properties(PathBuf),
+    ContextMenu(PathBuf),
     Read(Option<PathBuf>),
     Page(view::Listing),
 }

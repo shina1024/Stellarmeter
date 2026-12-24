@@ -1,6 +1,11 @@
+mod menu;
+
 use anyhow::{Context, Result, ensure};
 use gpui::App;
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 use windows::{
     Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties},
     core::{HSTRING, PCWSTR},
@@ -38,4 +43,22 @@ pub fn properties(path: &Path) -> Result<()> {
         path.display()
     );
     Ok(())
+}
+
+pub fn resolve(target: &str, skin: &Path) -> Result<PathBuf> {
+    let dir = skin.parent().context("missing skin folder")?;
+    let path = Path::new(target);
+    Ok(if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        dir.join(path)
+    })
+}
+
+pub fn context_menu(
+    path: &Path,
+    hwnd: windows::Win32::Foundation::HWND,
+    area: crate::displays::Area,
+) -> Result<()> {
+    menu::show(path, hwnd, area)
 }

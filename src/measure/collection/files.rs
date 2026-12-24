@@ -25,6 +25,7 @@ pub(super) fn finish(
 pub enum FileCommand {
     Open(String),
     Properties(String),
+    ContextMenu(String),
     Changed(Vec<MeasureUpdate>),
 }
 
@@ -62,6 +63,11 @@ impl Measures {
             }
             Navigation::Properties(path) => {
                 return Ok(Some(FileCommand::Properties(
+                    path.to_string_lossy().into_owned(),
+                )));
+            }
+            Navigation::ContextMenu(path) => {
+                return Ok(Some(FileCommand::ContextMenu(
                     path.to_string_lossy().into_owned(),
                 )));
             }
