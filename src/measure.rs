@@ -35,6 +35,9 @@ mod web;
 mod wifistatus;
 pub mod window;
 pub use network::Traffic;
+pub fn reset_network_stats() {
+    network::reset_stats();
+}
 use network::{Direction, Network};
 use substitute::Substitutions;
 use web::Web;

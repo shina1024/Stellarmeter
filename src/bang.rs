@@ -27,6 +27,7 @@ pub enum Bang {
     Update,
     SetUpdate(Option<std::time::Duration>),
     ForceEnableVisibleMode,
+    ResetStats,
     Delay(std::time::Duration),
     Redraw,
     Refresh,
@@ -412,6 +413,7 @@ impl Bang {
                 )
             }
             ("forceenablevisiblemode", []) if !group => Self::ForceEnableVisibleMode,
+            ("resetstats", _) => Self::ResetStats,
             ("delay", [value]) => {
                 let millis = crate::formula::number(value)?;
                 ensure!((0.0..=u32::MAX as f64).contains(&millis), "invalid Delay");
@@ -798,6 +800,8 @@ mod tests {
             parse("!ForceEnableVisibleMode")?,
             Bang::ForceEnableVisibleMode
         ));
+        assert!(matches!(parse("!ResetStats")?, Bang::ResetStats));
+        assert!(matches!(parse("!ResetStats ignored")?, Bang::ResetStats));
         let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
             parse(r#"!ForceEnableVisibleMode "Suite\Clock""#)?
         else {

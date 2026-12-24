@@ -205,3 +205,10 @@ fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn reset_stats_bang_is_accepted() -> Result<()> {
+    let mut skin = example()?;
+    let _ = skin.execute("!ResetStats", "caption", morning())?;
+    Ok(())
+}

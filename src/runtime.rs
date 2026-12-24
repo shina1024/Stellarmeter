@@ -157,6 +157,7 @@ impl Skin {
                     work.effects.force_visible = Some(change);
                 }
             }
+            Bang::ResetStats => crate::measure::reset_network_stats(),
             Bang::Redraw => work.effects.redraw = true,
             Bang::Delay(delay) => work.delay(delay),
             Bang::Refresh => work.effects.refresh = true,

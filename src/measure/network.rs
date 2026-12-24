@@ -4,7 +4,9 @@ use crate::{formula::number, ini::Options};
 pub(super) use adapter::Adapter;
 use anyhow::{Result, bail, ensure};
 use std::{
+    collections::HashMap,
     ptr::{self, NonNull},
+    sync::{LazyLock, Mutex},
     time::Instant,
 };
 use windows::Win32::NetworkManagement::{
@@ -35,8 +37,20 @@ pub struct Network {
     previous: Option<(Instant, u64)>,
     cumulative: bool,
     bits: bool,
-    sum: u64,
     limit: Option<f64>,
+}
+
+#[derive(Default)]
+struct Stats {
+    previous: HashMap<u32, (u64, u64)>,
+    totals: HashMap<u32, (u64, u64)>,
+}
+
+static STATS: LazyLock<Mutex<Stats>> = LazyLock::new(|| Mutex::new(Stats::default()));
+
+pub fn reset_stats() {
+    let mut stats = STATS.lock().unwrap_or_else(|error| error.into_inner());
+    stats.totals.clear();
 }
 
 pub struct Traffic {
@@ -141,7 +155,6 @@ impl Network {
             previous: None,
             cumulative: opts.get("cumulative").is_some_and(|v| v == "1"),
             bits: opts.get("usebits").is_some_and(|v| v == "1"),
-            sum: 0,
             limit,
         })
     }
@@ -152,21 +165,45 @@ impl Network {
 
     pub fn read(&mut self, snapshot: &mut Option<Traffic>) -> Result<(f64, f64)> {
         let traffic = Traffic::snapshot(snapshot)?;
+        let combine = |rx: u64, tx: u64| match self.direction {
+            Direction::In => rx,
+            Direction::Out => tx,
+            Direction::Total => rx.saturating_add(tx),
+        };
+        let cumulative = if self.cumulative {
+            let mut stats = STATS.lock().unwrap_or_else(|error| error.into_inner());
+            for row in &traffic.interfaces {
+                let current = (row.InOctets, row.OutOctets);
+                let previous = stats.previous.insert(row.InterfaceIndex, current);
+                let totals = stats.totals.entry(row.InterfaceIndex).or_default();
+                if let Some(previous) = previous {
+                    totals.0 = totals
+                        .0
+                        .saturating_add(current.0.saturating_sub(previous.0));
+                    totals.1 = totals
+                        .1
+                        .saturating_add(current.1.saturating_sub(previous.1));
+                }
+            }
+            let mut total = 0u64;
+            for row in &traffic.interfaces {
+                if !self.selected(row, traffic.best) {
+                    continue;
+                }
+                if let Some((incoming, outgoing)) = stats.totals.get(&row.InterfaceIndex) {
+                    total = total.saturating_add(combine(*incoming, *outgoing));
+                }
+            }
+            total
+        } else {
+            0
+        };
         let mut octets = 0u64;
         let mut bandwidth = 0u64;
         for row in &traffic.interfaces {
-            if row.OperStatus != IfOperStatusUp || row.Type == IF_TYPE_SOFTWARE_LOOPBACK {
+            if !self.selected(row, traffic.best) {
                 continue;
             }
-            let fallback = matches!(self.interface, Select::Best) && traffic.best == 0;
-            if !fallback && !self.interface.matches(row, traffic.best) {
-                continue;
-            }
-            let combine = |rx: u64, tx: u64| match self.direction {
-                Direction::In => rx,
-                Direction::Out => tx,
-                Direction::Total => rx.saturating_add(tx),
-            };
             octets = octets.saturating_add(combine(row.InOctets, row.OutOctets));
             bandwidth =
                 bandwidth.saturating_add(combine(row.ReceiveLinkSpeed, row.TransmitLinkSpeed));
@@ -174,19 +211,26 @@ impl Network {
         let mut rate = 0.;
         if let Some((start, last)) = self.previous.replace((traffic.when, octets)) {
             let delta = octets.saturating_sub(last);
-            self.sum = self.sum.saturating_add(delta);
             let seconds = traffic.when.saturating_duration_since(start).as_secs_f64();
             if seconds > 0. {
                 rate = delta as f64 / seconds;
             }
         }
         let value = if self.cumulative {
-            self.sum as f64
+            cumulative as f64
         } else {
             rate
         };
         let maximum = self.limit.unwrap_or(bandwidth as f64);
         Ok((value * 8. / self.divisor(), maximum / self.divisor()))
+    }
+
+    fn selected(&self, row: &MIB_IF_ROW2, best: u32) -> bool {
+        if row.OperStatus != IfOperStatusUp || row.Type == IF_TYPE_SOFTWARE_LOOPBACK {
+            return false;
+        }
+        let fallback = matches!(self.interface, Select::Best) && best == 0;
+        fallback || self.interface.matches(row, best)
     }
 }
 
@@ -217,6 +261,44 @@ mod tests {
             });
             assert_eq!(net.read(&mut sample)?, (expected, 1000.));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn cumulative_stats_are_shared_and_reset_globally() -> Result<()> {
+        reset_stats();
+        let opts = Options::from([
+            ("cumulative".into(), "1".into()),
+            ("netinspeed".into(), "8000".into()),
+        ]);
+        let mut first = Network::parse(&opts, Direction::In)?;
+        let mut second = Network::parse(&opts, Direction::In)?;
+        let start = Instant::now();
+        let sample = |secs, bytes| {
+            Some(Traffic {
+                when: start + Duration::from_secs(secs),
+                best: 99001,
+                addresses: Default::default(),
+                interfaces: vec![MIB_IF_ROW2 {
+                    InterfaceIndex: 99001,
+                    OperStatus: IfOperStatusUp,
+                    InOctets: bytes,
+                    OutOctets: 0,
+                    ReceiveLinkSpeed: 100,
+                    TransmitLinkSpeed: 100,
+                    ..Default::default()
+                }],
+            })
+        };
+        assert_eq!(first.read(&mut sample(0, 1000))?, (0., 1000.));
+        let mut traffic = sample(1, 1600);
+        assert_eq!(first.read(&mut traffic)?, (600., 1000.));
+        assert_eq!(second.read(&mut traffic)?, (600., 1000.));
+
+        reset_stats();
+        let mut traffic = sample(2, 1900);
+        assert_eq!(first.read(&mut traffic)?, (300., 1000.));
+        assert_eq!(second.read(&mut traffic)?, (300., 1000.));
         Ok(())
     }
 }
