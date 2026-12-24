@@ -39,6 +39,13 @@ impl Widget {
                 eprintln!("WindowMessage: {error:#}");
             }
         }
+        for command in effects.recycle.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("Recycle Bin action blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = crate::recycle::execute(command, &self.path, cx) {
+                eprintln!("RecycleManager: {error:#}");
+            }
+        }
     }
     pub fn apply_effects(
         &mut self,

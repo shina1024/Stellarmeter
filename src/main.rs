@@ -23,6 +23,7 @@ mod pattern;
 mod persist;
 mod placement;
 mod raster;
+mod recycle;
 mod runtime;
 mod section;
 mod skin;

@@ -500,6 +500,52 @@ Text=Window
 }
 
 #[test]
+fn recycle_manager_commands_emit_recycle_effects_without_touching_the_bin() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+[Bin]
+Measure=RecycleManager
+[Legacy]
+Measure=Plugin
+Plugin=RecycleManager.dll
+[Display]
+Meter=String
+Text=Bin
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let effects = skin.execute(
+        r#"[!CommandMeasure Bin "EmptyBin"][!RecycleManager:EmptyBinSilent Bin][!RecycleManager:OpenBin Bin]"#,
+        "bin",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.recycle,
+        [
+            crate::recycle::RecycleCommand::Empty,
+            crate::recycle::RecycleCommand::EmptySilent,
+            crate::recycle::RecycleCommand::Open,
+        ]
+    );
+    let effects = skin.execute(
+        r#"[!CommandMeasure Legacy "EmptyBinSilent"]"#,
+        "legacy",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.recycle,
+        [crate::recycle::RecycleCommand::EmptySilent]
+    );
+    assert!(
+        skin.execute(r#"[!CommandMeasure Bin "Nope"]"#, "bin", morning())
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn run_command_commands_start_jobs_and_report_values() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"

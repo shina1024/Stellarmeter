@@ -83,7 +83,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
-- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
+- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、RecycleManager の Recycle Bin 操作、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
@@ -171,7 +171,7 @@ cargo run -- --check examples/Agenda.ini
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、Memory、各メモリ Measure の `Total=1`（総量）、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - Mouse は `MouseMoveAction`、各ボタンの Down・Up・DoubleClick・Drag、`MouseScrollUp`・`MouseScrollDown`・`MouseScrollLeft`・`MouseScrollRight` を扱います。`$MouseX$`・`$MouseY$` は `RelativeToSkin=1`（既定）でスキン左上基準、`0` でデスクトップの論理座標になります。`Delay`（既定 16 ミリ秒、0 で毎回）で移動とドラッグを間引き、`RequireDragging=1` と `!CommandMeasure 名前 "Start"`・`"Stop"` でスキン外へ続くドラッグを追跡します。`!Mouse:StartCapture`・`!Mouse:StopCapture` は全モニターを覆う最前面オーバーレイで次のクリックを取得し、クリックを消費して対応する Up アクションを実行します。`CaptureOverlayColor`（既定 `0,0,0,0`）と `CaptureOverlayCursorName`（既定 `ARROW`、HAND・TEXT・HELP・BUSY・CROSS・PEN・NO・サイズ変更系・UPARROW・WAIT）で表示を設定でき、Esc、Pause・Disable、スキン終了でキャンセルします。開始時に押されていたボタンは一度離すまで取得せず、新しいキャプチャ開始は既存のキャプチャを置き換えます。
 - AdvancedCPU は `CPUInclude`、`CPUExclude` にプロセス名をセミコロン区切りで指定し、プロセスの CPU 使用時間を集計します。`TopProcess=1` で最も CPU を使うプロセスの値、`TopProcess=2` でそのプロセス名を返します。`Idle` は未使用 CPU のプレースホルダーなので、通常は `CPUExclude=Idle` を指定します。従来の `Measure=Plugin` + `Plugin=AdvancedCPU.dll` も使えます。
-- FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
+- FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズと Recycle Bin 操作、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）
 - Ping は `DestAddress` に指定したホストへ ICMP で疎通確認し、応答時間をミリ秒で返します。`UpdateRate`（既定 32）、`Timeout`（既定 30000 ミリ秒）、`TimeoutValue`（既定 30000）、`FinishAction` に対応し、従来の `Measure=Plugin` + `Plugin=PingPlugin.dll` も使えます。通信には `--allow-web` が必要です。
 - PerfMon は `PerfMonObject`、`PerfMonCounter`、`PerfMonInstance` で Windows のパフォーマンスカウンターを読み取ります。`PerfMonDifference` は既定で 1 となり、前回値との差分を返します。インスタンスを省略した場合は、単一インスタンスのカウンターを先に試し、失敗すれば最初のインスタンスを使います。従来の `Measure=Plugin` + `Plugin=PerfMon.dll` も使えます。
@@ -231,6 +231,7 @@ cargo run -- --check examples/Agenda.ini
 - `!SendKey` は `MediaNextTrack`、`MediaPrevTrack`、`MediaStop`、`MediaPlayPause`、`VolumeMute`、`VolumeDown`、`VolumeUp` のメディアキー・音量キーを送信します。送信には `--allow-launch` が必要です。
 - `!WindowMessage:Send MeasureName Message WParam LParam` は WindowMessage メジャーの対象ウィンドウへメッセージを送信します。送信には `--allow-launch` が必要です。
 - `!RunCommand:Run MeasureName`、`!RunCommand:Close MeasureName`、`!RunCommand:Kill MeasureName` は RunCommand を操作します。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
+- `!RecycleManager:OpenBin MeasureName`、`!RecycleManager:EmptyBin MeasureName`、`!RecycleManager:EmptyBinSilent MeasureName` と `!CommandMeasure` の `OpenBin`・`EmptyBin`・`EmptyBinSilent` は RecycleManager を操作します。`EmptyBin` は確認後に、`EmptyBinSilent` は確認・進行状況・効果音なしでごみ箱を空にします。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
 - `!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` は Audio メジャーを操作します。対象のメジャー名を省略すると現在のセクションを対象にします。`!Audio:SetVolume +10` のような相対音量と数式に対応し、`!Audio:SetVolume` はミュート状態を維持します。`!Audio:SetOutputIndex` の相対指定は出力デバイスを循環します。
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）

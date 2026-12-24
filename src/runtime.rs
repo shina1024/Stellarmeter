@@ -17,6 +17,7 @@ pub struct Effects {
     pub writes: Vec<crate::persist::Change>,
     pub keys: Vec<crate::desktop::keys::Key>,
     pub window_messages: Vec<crate::measure::window::SendRequest>,
+    pub recycle: Vec<crate::recycle::RecycleCommand>,
     pub mouse_capture: Vec<crate::measure::MouseCaptureCommand>,
     pub editor: Option<Box<crate::editor::Prompt>>,
     pub context_menu: Option<crate::desktop::menu::Kind>,
@@ -180,11 +181,11 @@ impl Skin {
                     work.script(&name, commands)?;
                 } else if crate::measure::measure_type(self.ini.section(&name)?)?
                     == "recyclemanager"
-                    && action.eq_ignore_ascii_case("openbin")
                 {
-                    work.effects
-                        .open
-                        .push(vec!["explorer.exe".into(), "shell:RecycleBinFolder".into()]);
+                    let Some(command) = crate::recycle::RecycleCommand::parse(&action) else {
+                        anyhow::bail!("unsupported command on [{name}]")
+                    };
+                    work.effects.recycle.push(command);
                 } else {
                     anyhow::bail!("unsupported command on [{name}]")
                 }

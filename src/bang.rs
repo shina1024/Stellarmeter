@@ -250,6 +250,20 @@ impl Bang {
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
         }
+        if let Some(verb) = command.strip_prefix("recyclemanager:") {
+            let action = match verb {
+                "openbin" => "OpenBin",
+                "emptybin" => "EmptyBin",
+                "emptybinsilent" => "EmptyBinSilent",
+                _ => bail!("unknown RecycleManager bang"),
+            };
+            ensure!(
+                args.len() <= 1,
+                "too many arguments for !RecycleManager:{verb}"
+            );
+            let target = args.first().copied().unwrap_or(current);
+            return Ok(Self::Command(target.to_ascii_lowercase(), action.into()));
+        }
         if window::arity(command).is_some() {
             return Ok(Self::Window(window::parse(command, args)?));
         }
@@ -532,6 +546,47 @@ mod tests {
             matches!(*inner, Bang::Command(name, action) if name == "player" && action == "setposition +5")
         );
         assert!(Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn recycle_manager_bangs_accept_target_and_current_section() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        for (command, expected_name, expected_action) in [
+            ("!RecycleManager:OpenBin Bin", "bin", "OpenBin"),
+            ("!RecycleManager:OpenBin", "current", "OpenBin"),
+            ("!RecycleManager:EmptyBin Bin", "bin", "EmptyBin"),
+            (
+                "!RecycleManager:EmptyBinSilent",
+                "current",
+                "EmptyBinSilent",
+            ),
+            ("!RainmeterRecycleManager:EmptyBin Bin", "bin", "EmptyBin"),
+        ] {
+            let Bang::Command(name, action) = Bang::parse(command, "current", &values, &ini)?
+            else {
+                bail!("expected RecycleManager command for {command}");
+            };
+            assert_eq!(
+                (name.as_str(), action.as_str()),
+                (expected_name, expected_action)
+            );
+        }
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
+            r"!RecycleManager:EmptyBin Bin Suite\Clock",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected targeted RecycleManager command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(
+            matches!(*inner, Bang::Command(name, action) if name == "bin" && action == "EmptyBin")
+        );
+        assert!(Bang::parse("!RecycleManager:Unknown Bin", "current", &values, &ini).is_err());
         Ok(())
     }
 
