@@ -21,6 +21,7 @@ pub enum WindowAction {
     Blur(Switch),
     AddBlur,
     RemoveBlur,
+    Zoom(Option<u16>),
 }
 
 fn switch(raw: &str) -> Result<Switch> {
@@ -46,7 +47,7 @@ pub(super) fn arity(verb: &str) -> Option<usize> {
         "show" | "hide" | "toggle" | "showfade" | "hidefade" | "togglefade" => 0,
         "showblur" | "hideblur" | "toggleblur" => 0,
         "fadeduration" | "settransparency" | "draggable" | "clickthrough" | "zpos"
-        | "keeponscreen" | "addblur" | "removeblur" => 1,
+        | "keeponscreen" | "addblur" | "removeblur" | "setzoomfactor" => 1,
         "move" | "setwindowposition" | "setanchor" => 2,
         _ => return None,
     })
@@ -106,6 +107,16 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
         }
         ("addblur", [_]) => WindowAction::AddBlur,
         ("removeblur", [_]) => WindowAction::RemoveBlur,
+        ("setzoomfactor", [factor]) => {
+            let zoom = if factor.eq_ignore_ascii_case("default") {
+                None
+            } else {
+                let factor = number(factor)?;
+                ensure!(factor.is_finite(), "invalid zoom factor");
+                Some((factor * 100.0).round().clamp(10.0, 500.0) as u16)
+            };
+            WindowAction::Zoom(zoom)
+        }
         _ => bail!("invalid arguments for !{verb}"),
     })
 }

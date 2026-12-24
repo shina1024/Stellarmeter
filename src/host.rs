@@ -31,12 +31,12 @@ pub fn install(cx: &mut App) {
     cx.on_window_closed(|cx, _| quit_if_idle(cx)).detach();
 }
 
-pub fn open_all(widgets: Vec<Widget>, cx: &mut App) {
+pub fn open_all(mut widgets: Vec<Widget>, cx: &mut App) {
+    for widget in &mut widgets {
+        widget.load_persisted_zoom();
+    }
     let screen = cx.primary_display().map(|d| d.bounds()).unwrap_or_default();
-    let sizes: Vec<_> = widgets
-        .iter()
-        .map(|w| size(px(w.skin.width), px(w.skin.height)))
-        .collect();
+    let sizes: Vec<_> = widgets.iter().map(Widget::window_size).collect();
     let origins = arrange(screen, &sizes);
     for (widget, origin) in widgets.into_iter().zip(origins) {
         widget.open_at(origin, None, cx, |result, _| {
@@ -93,6 +93,24 @@ impl Widget {
         Self::load_in(path, flags, None)
     }
 
+    pub fn load_persisted_zoom(&mut self) {
+        let percent = crate::desktop::saved_zoom(&self.path);
+        let zoom = percent.map_or(1.0, |percent| percent as f32 / 100.0);
+        self.presentation.zoom_override = percent;
+        self.presentation.zoom = zoom;
+        self.skin.ini.set_zoom_factor(zoom);
+    }
+
+    pub fn window_dimensions(&self) -> (f32, f32) {
+        let zoom = self.presentation.zoom;
+        (self.skin.width * zoom, self.skin.height * zoom)
+    }
+
+    pub fn window_size(&self) -> Size<Pixels> {
+        let (width, height) = self.window_dimensions();
+        size(px(width), px(height))
+    }
+
     fn load_in(path: PathBuf, flags: Flags, library: Option<&Path>) -> Result<Self> {
         let path = std::path::absolute(path)?;
         let mut skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
@@ -111,6 +129,7 @@ impl Widget {
             background,
             textures: Default::default(),
             composites: Default::default(),
+            zoom: Default::default(),
             locale: system_locale(),
             timer: None,
             timers: Default::default(),
@@ -136,8 +155,9 @@ impl Widget {
         self.skin.measures.allow_scripts(self.flags.allow_script);
         self.skin.measures.allow_writes = self.flags.allow_write;
         self.skin.measures.allow_launch = self.flags.allow_launch;
+        self.skin.ini.set_zoom_factor(self.presentation.zoom);
         crate::fonts::load(&self.skin, cx);
-        let bounds = Bounds::new(origin, size(px(self.skin.width), px(self.skin.height)));
+        let bounds = Bounds::new(origin, self.window_size());
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
@@ -171,7 +191,7 @@ impl Widget {
                                     desktop::move_to(window, area.x, area.y)?;
                                 }
                                 this.skin.ini.window_position(area);
-                                desktop::save(window, &file)
+                                desktop::save(window, &file, this.presentation.zoom_override)
                             });
                             if let Err(error) = position {
                                 eprintln!("Position: {error}")

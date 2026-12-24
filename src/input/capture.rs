@@ -96,7 +96,8 @@ impl Widget {
                         let scale = window.scale_factor();
                         let origin = window.bounds().origin;
                         let desktop = point(px(x as f32 / scale), px(y as f32 / scale));
-                        let local = point(desktop.x - origin.x, desktop.y - origin.y);
+                        let local =
+                            widget.logical_point(point(desktop.x - origin.x, desktop.y - origin.y));
                         let command = crate::input::mouse::expand_mouse(
                             &action,
                             local,

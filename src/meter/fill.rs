@@ -1,7 +1,7 @@
 use crate::{formula::number, ini::Options};
 use anyhow::{Context, Result, ensure};
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub struct Fill {
     pub start: u32,
     pub end: u32,

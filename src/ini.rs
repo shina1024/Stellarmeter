@@ -56,7 +56,7 @@ fn load_webparser_settings(path: &Path) -> Option<WebParserSettings> {
     })
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Ini {
     pub sections: Vec<(String, Options)>,
     spellings: Options,
@@ -64,6 +64,26 @@ pub struct Ini {
     pub syntax_v2: bool,
     pub displays: crate::displays::Displays,
     pub meters: HashMap<String, [i32; 4]>,
+    pub zoom: f32,
+}
+
+impl Default for Ini {
+    fn default() -> Self {
+        Self {
+            sections: Vec::new(),
+            spellings: Options::new(),
+            builtins: Options::new(),
+            syntax_v2: false,
+            displays: Default::default(),
+            meters: HashMap::new(),
+            zoom: 1.0,
+        }
+    }
+}
+
+pub(crate) fn zoom_factor_text(zoom: f32) -> String {
+    let text = format!("{zoom:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 impl Ini {
@@ -292,7 +312,25 @@ impl Ini {
     }
 
     pub fn window_position(&mut self, area: crate::displays::Area) {
-        self.displays.position(&mut self.builtins, area);
+        self.displays.position(&mut self.builtins, area, self.zoom);
+    }
+
+    pub fn set_zoom_factor(&mut self, zoom: f32) {
+        self.zoom = zoom;
+        self.builtins
+            .insert("$skinzoomfactor".into(), zoom_factor_text(zoom));
+        let zoomed = |value: Option<&String>| {
+            value
+                .and_then(|value| value.parse::<f32>().ok())
+                .map(|value| (value * zoom).round() as i32)
+                .map(|value| value.to_string())
+        };
+        if let Some(width) = zoomed(self.builtins.get("$skinw")) {
+            self.builtins.insert("$skinzoomedw".into(), width);
+        }
+        if let Some(height) = zoomed(self.builtins.get("$skinh")) {
+            self.builtins.insert("$skinzoomedh".into(), height);
+        }
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -307,6 +345,14 @@ impl Ini {
             self.builtins
                 .insert(format!("$skin{}", &key[..1]), (value as i32).to_string());
         }
+        self.builtins.insert(
+            "$skinzoomedw".into(),
+            (width * self.zoom).round().to_string(),
+        );
+        self.builtins.insert(
+            "$skinzoomedh".into(),
+            (height * self.zoom).round().to_string(),
+        );
     }
 
     pub fn variable(&self, name: &str) -> Option<&str> {

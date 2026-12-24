@@ -55,7 +55,7 @@ pub(in crate::view) fn rectangle(
     target.fill_rect(rect, &paint, matrix, None);
 }
 
-fn image_pixels(image: &RenderImage) -> Result<Pixmap> {
+pub(in crate::view) fn image_pixels(image: &RenderImage) -> Result<Pixmap> {
     let size = image.size(0);
     let mut pixels = surface(size.width.0 as f32, size.height.0 as f32)?;
     let bytes = image.as_bytes(0).context("missing meter image")?;
@@ -88,7 +88,7 @@ pub(in crate::view) fn clip(target: &Pixmap, bounds: [f32; 4], matrix: Transform
     Some(mask)
 }
 
-fn image(
+pub(in crate::view) fn image(
     target: &mut Pixmap,
     image: &RenderImage,
     rect: [f32; 4],
@@ -144,12 +144,21 @@ pub(in crate::view) struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    pub fn draw(&self, target: &mut Pixmap, layer: &Layer, origin: (f32, f32)) -> Result<()> {
+    pub fn draw(
+        &self,
+        target: &mut Pixmap,
+        layer: &Layer,
+        origin: (f32, f32),
+        zoom: f32,
+    ) -> Result<()> {
         if layer.hidden {
             return Ok(());
         }
         let m = &layer.meter;
-        let matrix = m.matrix.post_translate(-origin.0, -origin.1);
+        let matrix = m
+            .matrix
+            .post_translate(-origin.0, -origin.1)
+            .post_scale(zoom, zoom);
         if matrix.invert().is_none() {
             return Ok(());
         }
@@ -212,7 +221,9 @@ impl Painter<'_> {
                         target,
                         m.display_label(label),
                         field,
-                        m.content_matrix().post_translate(-origin.0, -origin.1),
+                        m.content_matrix()
+                            .post_translate(-origin.0, -origin.1)
+                            .post_scale(zoom, zoom),
                     )?;
                 }
             }
@@ -222,7 +233,9 @@ impl Painter<'_> {
                 m.display_label(label),
                 &layer.text,
                 rect,
-                m.content_matrix().post_translate(-origin.0, -origin.1),
+                m.content_matrix()
+                    .post_translate(-origin.0, -origin.1)
+                    .post_scale(zoom, zoom),
             )?,
         }
         Ok(())

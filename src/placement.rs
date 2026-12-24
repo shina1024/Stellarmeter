@@ -130,6 +130,10 @@ impl Placement {
         self.shift(area, factor, previous)
     }
 
+    pub fn remember(&mut self, area: Area, factor: f32) {
+        self.last = Some((area, factor));
+    }
+
     pub fn resize(&mut self, area: Area, factor: f32) -> Area {
         let Some((old, old_factor)) = self.last.replace((area, factor)) else {
             return area;

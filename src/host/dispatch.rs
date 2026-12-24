@@ -216,7 +216,8 @@ fn activate(
     }) {
         return Ok(());
     }
-    let widget = Widget::load_in(selected.to_owned(), source.flags, Some(&source.library))?;
+    let mut widget = Widget::load_in(selected.to_owned(), source.flags, Some(&source.library))?;
+    widget.load_persisted_zoom();
     let previous = active.first().and_then(|h| {
         h.update(cx, |_, window, _| {
             let bounds = crate::desktop::frame_bounds(window).ok();
@@ -232,13 +233,14 @@ fn activate(
             .map(|d| d.bounds())
             .find(|d| d.contains(&source.bounds.origin))
         {
-            let width = px(widget.skin.width);
+            let (widget_width, widget_height) = widget.window_dimensions();
+            let width = px(widget_width);
             if origin.x + width > area.right() {
                 origin.x = (source.bounds.left() - width - px(16.)).max(area.left());
             }
             origin.y = origin
                 .y
-                .min(area.bottom() - px(widget.skin.height))
+                .min(area.bottom() - px(widget_height))
                 .max(area.top());
         }
         (origin, None)

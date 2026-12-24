@@ -11,7 +11,7 @@ use crate::{
 use gpui::{
     Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
-    ScrollEvent, Window, canvas, prelude::*, px,
+    ScrollEvent, Window, canvas, point, prelude::*, px,
 };
 pub use mouse::cursor;
 
@@ -47,6 +47,18 @@ pub fn interactive(options: &Options) -> bool {
 }
 
 impl Widget {
+    pub(crate) fn logical_point(&self, position: Point<Pixels>) -> Point<Pixels> {
+        let zoom = self.presentation.zoom;
+        if zoom == 1.0 {
+            position
+        } else {
+            point(
+                px(f32::from(position.x) / zoom),
+                px(f32::from(position.y) / zoom),
+            )
+        }
+    }
+
     pub fn cancel_buttons(&mut self, cx: &mut Context<Self>) {
         for layer in &mut self.skin.layers {
             if let Kind::Button(button) = &mut layer.meter.kind
@@ -68,6 +80,7 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
+        let point = self.logical_point(point);
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };
@@ -254,6 +267,7 @@ impl Widget {
         if events.is_empty() {
             return false;
         }
+        let position = self.logical_point(position);
         let origin = window.bounds().origin;
         let bounds = [0, 0, self.skin.width as i32, self.skin.height as i32];
         for event in events {
@@ -280,6 +294,7 @@ impl Widget {
         if cx.has_active_drag() {
             return false;
         }
+        let position = self.logical_point(position);
         let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
         let layer = index.and_then(|i| self.skin.layers.get(i));
         let (name, raw, bounds) = if let Some(layer) = layer
@@ -357,7 +372,8 @@ impl Widget {
         self.file_drop.active = true;
         self.file_drop.paths.clear();
         self.file_drop.paths.extend_from_slice(paths);
-        let local = [f32::from(position.x), f32::from(position.y)];
+        let local = self.logical_point(position);
+        let local = [f32::from(local.x), f32::from(local.y)];
         let screen = drop_screen(window, position);
         match self
             .skin
@@ -387,7 +403,8 @@ impl Widget {
         if self.closing {
             return;
         }
-        let local = [f32::from(position.x), f32::from(position.y)];
+        let local = self.logical_point(position);
+        let local = [f32::from(local.x), f32::from(local.y)];
         let screen = drop_screen(window, position);
         match self.skin.dragdrop_drop(&paths, local, screen, self.clock()) {
             Ok(effects) => self.apply_effects(effects, window, cx),

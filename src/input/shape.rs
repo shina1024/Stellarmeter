@@ -8,6 +8,7 @@ pub(crate) struct Area {
     pub drawing: Arc<Drawing>,
     pub origin: (f32, f32),
     pub clip: Option<[f32; 4]>,
+    pub scale: f32,
     pub cursor: CursorStyle,
 }
 
@@ -23,6 +24,7 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
+        let at = self.logical_point(at);
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };
@@ -45,6 +47,7 @@ pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
         drawing,
         origin,
         clip,
+        scale,
         cursor,
     } = area;
     let over = cx.listener(
@@ -67,13 +70,13 @@ pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
         move |bounds, window, _| {
             let mut boxes = Vec::new();
             for &[dx, dy, w, h] in drawing.hitboxes.iter().flatten() {
-                let (mut x, mut y) = (origin.0 + dx, origin.1 + dy);
-                let (mut right, mut bottom) = (x + w, y + h);
+                let (mut x, mut y) = ((origin.0 + dx) * scale, (origin.1 + dy) * scale);
+                let (mut right, mut bottom) = (x + w * scale, y + h * scale);
                 if let Some([cx, cy, cw, ch]) = clip {
-                    x = x.max(cx);
-                    y = y.max(cy);
-                    right = right.min(cx + cw);
-                    bottom = bottom.min(cy + ch);
+                    x = x.max(cx * scale);
+                    y = y.max(cy * scale);
+                    right = right.min((cx + cw) * scale);
+                    bottom = bottom.min((cy + ch) * scale);
                 }
                 if right <= x || bottom <= y {
                     continue;

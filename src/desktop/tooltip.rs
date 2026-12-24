@@ -28,7 +28,7 @@ fn physical([x, y, w, h]: [f32; 4], scale: f32) -> RECT {
 
 impl Widget {
     pub fn sync_tooltips(&mut self, window: &Window) {
-        let scale = window.scale_factor();
+        let scale = window.scale_factor() * self.presentation.zoom;
         self.tooltips.scale = scale;
         let windows = &mut self.tooltips.windows;
         if !self.presentation.accepts_hover() {

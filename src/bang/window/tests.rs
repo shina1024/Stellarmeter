@@ -74,6 +74,10 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
             r#"!RemoveBlurGroup "3,10,70,80,110" Desk"#,
             WindowAction::RemoveBlur,
         ),
+        (
+            "!SetZoomFactorGroup 1.25 Desk",
+            WindowAction::Zoom(Some(125)),
+        ),
     ] {
         let Bang::Host(HostAction::Send(Target::Group(group), action)) = parse(command)? else {
             bail!("missing group")
@@ -121,6 +125,50 @@ fn legacy_blur_bangs_accept_regions_and_optional_configs() -> Result<()> {
         assert!(matches!(*action, Bang::Window(WindowAction::AddBlur)));
     }
     for command in ["!AddBlur", "!RemoveBlur", "!ShowBlur target extra"] {
+        assert!(parse(command).is_err(), "{command}");
+    }
+    Ok(())
+}
+
+#[test]
+fn zoom_bang_accepts_default_clamps_and_targets() -> Result<()> {
+    for (command, expected) in [
+        ("!SetZoomFactor 0.1", WindowAction::Zoom(Some(10))),
+        ("!SetZoomFactor 1.25", WindowAction::Zoom(Some(125))),
+        ("!SetZoomFactor 5", WindowAction::Zoom(Some(500))),
+        ("!SetZoomFactor 0", WindowAction::Zoom(Some(10))),
+        ("!SetZoomFactor 6", WindowAction::Zoom(Some(500))),
+        ("!SetZoomFactor Default", WindowAction::Zoom(None)),
+        ("!RainmeterSetZoomFactor 1.5", WindowAction::Zoom(Some(150))),
+    ] {
+        assert!(
+            matches!(parse(command)?, Bang::Window(action) if action == expected),
+            "{command}"
+        );
+    }
+    for command in [
+        r#"!SetZoomFactor 1.25 "Suite\Clock""#,
+        r#"!Skin:SetZoomFactor "Suite\Clock" 1.25"#,
+    ] {
+        let Bang::Host(HostAction::Send(Target::Name(name), action)) = parse(command)? else {
+            bail!("missing zoom target")
+        };
+        assert_eq!(name, r"Suite\Clock");
+        assert!(matches!(
+            *action,
+            Bang::Window(WindowAction::Zoom(Some(125)))
+        ));
+    }
+    for command in [
+        r#"!SetZoomFactor Default *"#,
+        r#"!Skin:SetZoomFactor "Group=Clocks" 1.5"#,
+    ] {
+        assert!(matches!(
+            parse(command)?,
+            Bang::Host(HostAction::Send(_, _))
+        ));
+    }
+    for command in ["!SetZoomFactor", "!SetZoomFactor 1.25 extra extra"] {
         assert!(parse(command).is_err(), "{command}");
     }
     Ok(())

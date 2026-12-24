@@ -1,5 +1,6 @@
 mod composite;
 mod label;
+mod zoom;
 use crate::{
     Widget, input,
     meter::{Fit, Kind},
@@ -9,6 +10,7 @@ pub use composite::{Composites, Fonts};
 use gpui::{Context, prelude::*, *};
 pub(crate) use label::edit::TextLayout;
 use std::sync::Arc;
+pub use zoom::Zoom;
 
 #[derive(Default)]
 pub struct Textures(Vec<Arc<RenderImage>>);
@@ -51,6 +53,7 @@ impl Widget {
         self.background
             .iter()
             .chain(self.composites.images())
+            .chain(self.zoom.images())
             .chain(
                 self.skin
                     .layers
@@ -73,7 +76,9 @@ impl Widget {
     pub fn update_layout(&mut self, window: &mut Window) -> anyhow::Result<()> {
         if self.skin.layout(window)? {
             self.background = crate::background::load(&self.skin)?;
-            window.resize(size(px(self.skin.width), px(self.skin.height)));
+            let (width, height) = self.window_dimensions();
+            crate::raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
+            window.resize(size(px(width), px(height)));
         }
         self.sync_tooltips(window);
         Ok(())
@@ -176,6 +181,9 @@ fn vector(drawing: std::sync::Arc<crate::vector::Drawing>) -> AnyElement {
 
 impl Widget {
     pub fn surface(&self, window: &Window, cx: Option<&mut Context<Self>>) -> Div {
+        if self.presentation.zoom != 1.0 {
+            return self.zoom_surface(cx);
+        }
         let mut root = div()
             .bg(paint(self.skin.fill))
             .size_full()
@@ -345,6 +353,7 @@ impl Widget {
                         drawing: drawing.clone(),
                         origin: (m.x + m.padding[0], m.y + m.padding[1]),
                         clip,
+                        scale: 1.0,
                         cursor: input::cursor(
                             &state.section.options,
                             &self.skin.config,
@@ -396,11 +405,18 @@ impl Widget {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.tooltips.scale_changed(window.scale_factor()) {
+        if self
+            .tooltips
+            .scale_changed(window.scale_factor() * self.presentation.zoom)
+        {
             self.sync_tooltips(window);
         }
         self.animate(window);
-        self.prepare_composites(window, cx);
+        if self.presentation.zoom == 1.0 {
+            self.prepare_composites(window, cx);
+        } else {
+            self.prepare_zoom(window, cx);
+        }
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
         let interactive =

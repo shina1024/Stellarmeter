@@ -71,10 +71,10 @@ impl Displays {
             "",
             self.virtual_screen(true),
         );
-        self.position(vars, Area::default());
+        self.position(vars, Area::default(), 1.0);
     }
 
-    pub fn position(&self, vars: &mut Options, window: Area) {
+    pub fn position(&self, vars: &mut Options, window: Area, zoom: f32) {
         let factor = if let Some(display) = self.current(window) {
             if vars
                 .get("$displaynumber")
@@ -94,7 +94,17 @@ impl Displays {
         }
         area(vars, "$skinphysical", "", window);
         vars.insert("$skindpifactor".into(), factor.to_string());
-        vars.insert("$skinzoomfactor".into(), "1".into());
+        vars.insert("$skinzoomfactor".into(), crate::ini::zoom_factor_text(zoom));
+        let zoomed = |key: &str, fallback: i32| {
+            vars.get(key)
+                .and_then(|value| value.parse::<f32>().ok())
+                .map_or(fallback, |value| (value * zoom).round() as i32)
+                .to_string()
+        };
+        let width = zoomed("$skinw", logical.w);
+        let height = zoomed("$skinh", logical.h);
+        vars.insert("$skinzoomedw".into(), width);
+        vars.insert("$skinzoomedh".into(), height);
     }
 }
 
@@ -258,11 +268,46 @@ mod tests {
                 w: 140,
                 h: 75,
             },
+            1.0,
         );
         assert_eq!(vars["$displaynumber"], "1");
         assert_eq!(vars["screenareax"], "-1600");
         assert_eq!(vars["pscreenareax"], "0");
         assert_eq!(vars["$skinx"], "-112");
         assert_eq!(vars["$display1physicalw"], "1600");
+    }
+
+    #[test]
+    fn zoom_variables_follow_the_skin_and_display_scale() {
+        let screens = Displays(vec![display(0, 1, true)]);
+        let mut vars = Options::new();
+        screens.populate(&mut vars);
+        vars.insert("$skinw".into(), "200".into());
+        vars.insert("$skinh".into(), "100".into());
+        screens.position(
+            &mut vars,
+            Area {
+                x: 10,
+                y: 20,
+                w: 250,
+                h: 125,
+            },
+            1.25,
+        );
+        assert_eq!(vars["$skinzoomfactor"], "1.25");
+        assert_eq!(vars["$skinzoomedw"], "250");
+        assert_eq!(vars["$skinzoomedh"], "125");
+        assert_eq!(vars["$skinphysicalw"], "250");
+        assert_eq!(vars["$skinphysicalh"], "125");
+
+        let mut ini = crate::ini::Ini::default();
+        ini.set_zoom_factor(2.0);
+        ini.extent(200., 100.);
+        assert_eq!(ini.variable("$skinzoomfactor"), Some("2"));
+        assert_eq!(ini.variable("$skinzoomedw"), Some("400"));
+        assert_eq!(ini.variable("$skinzoomedh"), Some("200"));
+        ini.set_zoom_factor(0.5);
+        assert_eq!(ini.variable("$skinzoomedw"), Some("100"));
+        assert_eq!(ini.variable("$skinzoomedh"), Some("50"));
     }
 }

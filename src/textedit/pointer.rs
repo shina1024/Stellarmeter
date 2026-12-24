@@ -109,6 +109,7 @@ impl Widget {
         let Some(layout) = self.field_layout() else {
             return;
         };
+        let at = self.logical_point(at);
         let index = layout.hit(at);
         if let Some(field) = self.active_field_mut() {
             let byte = field.buffer_index(index);

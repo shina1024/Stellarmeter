@@ -48,6 +48,7 @@ struct Widget {
     background: Option<Arc<RenderImage>>,
     textures: view::Textures,
     composites: view::Composites,
+    zoom: view::Zoom,
     timer: Option<Task<()>>,
     timers: timer::Timers,
     flags: cli::Flags,
@@ -95,7 +96,9 @@ impl Widget {
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let zoom = self.presentation.zoom;
         let mut skin = Skin::load_in(&self.path, self.skin.ini.library())?;
+        skin.ini.set_zoom_factor(zoom);
         skin.ini.window_position(desktop::bounds(window)?);
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.background_files = true;
@@ -106,7 +109,9 @@ impl Widget {
         fonts::load(&skin, cx);
         skin.layout(window)?;
         let image = background::load(&skin)?;
-        window.resize(size(px(skin.width), px(skin.height)));
+        let (width, height) = (skin.width * zoom, skin.height * zoom);
+        raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
+        window.resize(size(px(width), px(height)));
         self.background = image;
         self.presentation.end_editor(window)?;
         self.editor = None;
@@ -116,6 +121,7 @@ impl Widget {
         self.file_drop = Default::default();
         self.skin.measures.stop_runs();
         self.skin = skin;
+        self.zoom = Default::default();
         self.composites = Default::default();
         self.jobs.clear();
         self.pings.clear();

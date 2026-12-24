@@ -13,16 +13,18 @@ pub struct Fonts(pub Arc<dyn PlatformTextSystem>);
 impl Global for Fonts {}
 
 #[derive(PartialEq)]
-struct Stamp {
+pub(super) struct Stamp {
     index: usize,
     revision: u64,
     bounds: [f32; 4],
     hidden: bool,
     frame: Option<ImageId>,
+    container: Option<usize>,
+    children: Vec<usize>,
 }
 
 impl Stamp {
-    fn new(index: usize, layer: &Layer) -> Self {
+    pub(super) fn new(index: usize, layer: &Layer) -> Self {
         let m = &layer.meter;
         let frame = match &m.kind {
             Kind::Bitmap(b) => b.image.as_ref().map(|i| i.id),
@@ -35,6 +37,8 @@ impl Stamp {
             bounds: [m.x, m.y, m.w, m.h],
             hidden: layer.hidden,
             frame,
+            container: layer.container,
+            children: layer.children.clone(),
         }
     }
 }
@@ -53,30 +57,31 @@ fn masked(mut content: Pixmap, mask: &Pixmap) -> Result<Arc<RenderImage>> {
     Ok(raster::render(vector::into_rgba(content)?))
 }
 
-fn compose(
+pub(super) fn compose(
     painter: &Painter,
     container: &Layer,
     layers: &[Layer],
     viewport: [f32; 2],
+    zoom: f32,
 ) -> Result<Option<vector::Texture>> {
     if container.children.is_empty() {
         let Some(rect) = bounds::bounds(container, viewport) else {
             return Ok(None);
         };
         let (x, y) = (rect.x() as f32, rect.y() as f32);
-        let mut content = surface(rect.width() as f32, rect.height() as f32)?;
-        painter.draw(&mut content, container, (x, y))?;
+        let mut content = surface(rect.width() as f32 * zoom, rect.height() as f32 * zoom)?;
+        painter.draw(&mut content, container, (x, y), zoom)?;
         let image = raster::render(vector::into_rgba(content)?);
         return Ok(Some(vector::Texture { image, x, y }));
     }
     let meter = &container.meter;
     let origin = (meter.x, meter.y);
-    let mut content = surface(meter.w, meter.h)?;
+    let mut content = surface(meter.w * zoom, meter.h * zoom)?;
     for &i in &container.children {
-        painter.draw(&mut content, &layers[i], origin)?;
+        painter.draw(&mut content, &layers[i], origin, zoom)?;
     }
-    let mut mask = surface(meter.w, meter.h)?;
-    painter.draw(&mut mask, container, origin)?;
+    let mut mask = surface(meter.w * zoom, meter.h * zoom)?;
+    painter.draw(&mut mask, container, origin, zoom)?;
     Ok(Some(vector::Texture {
         image: masked(content, &mask)?,
         x: meter.x,
@@ -119,7 +124,7 @@ impl Widget {
                 fonts: cx.global::<Fonts>().0.as_ref(),
                 accurate: self.skin.accurate_text(),
             };
-            let texture = match compose(&painter, layer, layers, viewport) {
+            let texture = match compose(&painter, layer, layers, viewport, 1.0) {
                 Ok(texture) => texture,
                 Err(error) => {
                     eprintln!("Drawing [{}]: {error:#}", layer.section.name);

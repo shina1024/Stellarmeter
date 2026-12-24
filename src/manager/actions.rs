@@ -101,7 +101,8 @@ impl Manager {
         if let Some(handle) = self.active.get(&entry.path).copied() {
             handle.update(cx, Widget::close)?;
         } else {
-            let widget = Widget::load(entry.path.clone(), self.flags)?;
+            let mut widget = Widget::load(entry.path.clone(), self.flags)?;
+            widget.load_persisted_zoom();
             let origin = self.origin(window, &widget, cx);
             let manager = window.window_handle().downcast::<Self>();
             let path = entry.path.clone();
@@ -128,7 +129,8 @@ impl Manager {
         };
         let area = display.bounds();
         let gap = px(16.);
-        let width = px(widget.skin.width);
+        let (widget_width, widget_height) = widget.window_dimensions();
+        let width = px(widget_width);
         let mut x = area.left() + gap;
         if x + width > manager.left() && manager.right() + gap + width <= area.right() {
             x = manager.right() + gap;
@@ -143,10 +145,10 @@ impl Manager {
             x < b.right()
                 && x + width > b.left()
                 && y < b.bottom()
-                && y + px(widget.skin.height) > b.top()
+                && y + px(widget_height) > b.top()
         }) {
             y = above.bottom() + gap;
-            if y + px(widget.skin.height) > area.bottom() {
+            if y + px(widget_height) > area.bottom() {
                 y = area.top() + gap;
                 x = (above.right() + gap).max(x + gap);
                 if x + width > area.right() {

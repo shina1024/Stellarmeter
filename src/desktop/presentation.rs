@@ -12,6 +12,8 @@ pub struct Presentation {
     pub draggable: bool,
     pub placement: crate::placement::Placement,
     pub keep_on_screen: bool,
+    pub zoom: f32,
+    pub zoom_override: Option<u16>,
     pub(super) z: i8,
     original: u32,
     through: bool,
@@ -48,6 +50,8 @@ impl Presentation {
             draggable: true,
             placement: Default::default(),
             keep_on_screen: true,
+            zoom: 1.0,
+            zoom_override: None,
             z: if flags.desktop { -2 } else { 0 },
             original: 0,
             through: flags.through,
@@ -235,6 +239,29 @@ fn interpolate(from: u8, to: u8, elapsed: Duration, duration: Duration) -> u8 {
 mod tests;
 
 impl Widget {
+    fn set_zoom(&mut self, percent: Option<u16>, window: &mut Window) -> Result<()> {
+        let zoom = percent.map_or(1.0, |percent| percent as f32 / 100.0);
+        if self.presentation.zoom_override == percent && self.presentation.zoom == zoom {
+            return Ok(());
+        }
+        let (width, height) = self.window_dimensions();
+        crate::raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
+        let area = bounds(window)?;
+        let factor = window.scale_factor();
+        self.presentation.placement.remember(area, factor);
+        self.presentation.zoom_override = percent;
+        self.presentation.zoom = zoom;
+        self.skin.ini.set_zoom_factor(zoom);
+        window.resize(self.window_size());
+        if let Ok(file) = crate::desktop::position_file(&self.path)
+            && let Err(error) = crate::desktop::save(window, &file, percent)
+        {
+            eprintln!("Save zoom: {error:#}");
+        }
+        self.sync_tooltips(window);
+        Ok(())
+    }
+
     fn move_skin(&mut self, window: &Window, mut area: crate::displays::Area) -> Result<()> {
         if self.presentation.keep_on_screen {
             area = self.skin.ini.displays.constrain(area);
@@ -247,9 +274,14 @@ impl Widget {
     pub fn apply_window(
         &mut self,
         action: WindowAction,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if let WindowAction::Zoom(percent) = action {
+            self.set_zoom(percent, window)?;
+            cx.notify();
+            return Ok(());
+        }
         let hwnd = handle(window)?;
         let state = &mut self.presentation;
         match action {
@@ -328,6 +360,7 @@ impl Widget {
                 )?;
             }
             WindowAction::Blur(_) | WindowAction::AddBlur | WindowAction::RemoveBlur => (),
+            WindowAction::Zoom(_) => (),
         }
         cx.notify();
         Ok(())
