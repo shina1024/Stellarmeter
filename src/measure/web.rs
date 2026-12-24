@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod json_tests;
+use super::string::NumberFormat;
 use crate::ini::Options;
 use crate::pattern::Pattern;
 use anyhow::{Context, Result, bail, ensure};
@@ -11,6 +12,9 @@ use std::{
     time::Duration,
 };
 use url::Url;
+use windows::Win32::Globalization::{
+    CP_ACP, CP_UTF8, MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
+};
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const DEFAULT_USER_AGENT: &str = "Rainmeter WebParser plugin";
@@ -29,6 +33,9 @@ pub struct Request {
     user_agent: String,
     headers: Vec<(String, String)>,
     download: Option<DownloadTarget>,
+    code_page: u32,
+    debug: u8,
+    debug_file: Option<PathBuf>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -53,39 +60,17 @@ impl Request {
                 Err(error) => Response::DownloadError(error),
             });
         }
-        let text = match self.url.scheme() {
-            "file" => {
-                ensure!(
-                    self.url.host_str().is_none_or(|host| host == "localhost"),
-                    "file URL must refer to a local path"
-                );
-                let path = self
-                    .url
-                    .to_file_path()
-                    .map_err(|_| anyhow::anyhow!("invalid file URL"))?;
-                let mut text = String::new();
-                File::open(path)?
-                    .take(LIMIT + 1)
-                    .read_to_string(&mut text)?;
-                ensure!(text.len() as u64 <= LIMIT, "file too large");
-                text
-            }
-            "http" | "https" => {
-                let mut request = CLIENT
-                    .get(self.url.as_str())
-                    .header("User-Agent", self.user_agent.as_str());
-                for (name, value) in &self.headers {
-                    request = request.header(name.as_str(), value.as_str());
-                }
-                request
-                    .call()?
-                    .body_mut()
-                    .with_config()
-                    .limit(LIMIT)
-                    .read_to_string()?
-            }
-            _ => bail!("unsupported URL scheme"),
-        };
+        let bytes = self.read_bytes()?;
+        if self.debug == 2
+            && let Some(path) = &self.debug_file
+            && let Err(error) = fs::write(path, &bytes)
+        {
+            eprintln!(
+                "[WebParser] Failed to dump debug data to {}: {error}",
+                path.display()
+            );
+        }
+        let text = decode_text(&bytes, self.code_page, self.url.scheme() == "file");
         Ok(self.parse(&text).unwrap_or_else(Response::ParseError))
     }
 
@@ -147,12 +132,21 @@ impl Request {
             let text = text.strip_prefix('\u{feff}').unwrap_or(text);
             Ok(Response::Json(serde_json::from_str(text)?))
         } else {
-            Ok(Response::Captures(captures(self.pattern.as_ref(), text)?))
+            Ok(Response::Captures(captures_with_debug(
+                self.pattern.as_ref(),
+                text,
+                self.debug,
+            )?))
         }
     }
 }
 
+#[cfg(test)]
 fn captures(pattern: Option<&Pattern>, input: &str) -> Result<Vec<String>> {
+    captures_with_debug(pattern, input, 0)
+}
+
+fn captures_with_debug(pattern: Option<&Pattern>, input: &str, debug: u8) -> Result<Vec<String>> {
     let Some(pattern) = pattern else {
         return Ok(vec![input.to_string()]);
     };
@@ -163,12 +157,73 @@ fn captures(pattern: Option<&Pattern>, input: &str) -> Result<Vec<String>> {
             let text = groups.get(index)?.unwrap_or_default();
             bytes += text.len();
             ensure!(bytes <= LIMIT as usize * 3, "captured text too large");
+            if debug == 1 {
+                let preview: String = text.chars().take(256).collect();
+                eprintln!("WebParser: Index {index:2}: {preview}");
+            }
             output.push(text.to_owned());
         }
         Ok(false)
     })?;
     ensure!(!output.is_empty(), "RegExp did not match");
     Ok(output)
+}
+
+fn decode_text(bytes: &[u8], code_page: u32, local_file: bool) -> String {
+    if local_file && matches!(code_page, 0 | 65001) {
+        if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+            return decode_multibyte(&bytes[3..], CP_UTF8, true).unwrap_or_default();
+        }
+        if bytes.starts_with(&[0xff, 0xfe]) {
+            if !bytes.len().is_multiple_of(2) {
+                return String::new();
+            }
+            return decode_utf16le(&bytes[2..]);
+        }
+        return decode_multibyte(bytes, CP_UTF8, true)
+            .or_else(|_| decode_multibyte(bytes, CP_ACP, false))
+            .unwrap_or_default();
+    }
+    if code_page == 1200 {
+        let bytes = bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(bytes);
+        return decode_utf16le(bytes);
+    }
+    let code_page = if code_page == 0 { CP_UTF8 } else { code_page };
+    decode_multibyte(bytes, code_page, false).unwrap_or_default()
+}
+
+fn decode_multibyte(bytes: &[u8], code_page: u32, strict: bool) -> Result<String> {
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+    let flags = if strict {
+        MB_ERR_INVALID_CHARS
+    } else {
+        MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0)
+    };
+    // SAFETY: bytes remains live for the call and null output queries the required length.
+    let len = unsafe { MultiByteToWideChar(code_page, flags, bytes, None) };
+    if len <= 0 {
+        bail!("invalid text for code page {code_page}");
+    }
+    let mut wide = vec![0_u16; len as usize];
+    // SAFETY: wide has capacity len and bytes remains live for the call.
+    let written = unsafe { MultiByteToWideChar(code_page, flags, bytes, Some(&mut wide)) };
+    if written <= 0 {
+        bail!("invalid text for code page {code_page}");
+    }
+    wide.truncate(written as usize);
+    Ok(String::from_utf16(&wide)?)
+}
+
+fn decode_utf16le(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 fn temp_file_name(url: &Url) -> String {
@@ -259,6 +314,8 @@ pub struct Web {
     active_download: Option<Arc<Request>>,
     downloaded_file: Option<DownloadedFile>,
     download_error: bool,
+    debug: u8,
+    number_format: NumberFormat,
     pub value: String,
     error: String,
     remaining: u32,
@@ -290,6 +347,32 @@ impl Web {
         let decode_code_points = opts
             .get("decodecodepoints")
             .is_some_and(|value| value.trim() == "1");
+        let code_page = opts
+            .get("codepage")
+            .map(|value| value.trim().parse::<u32>().context("invalid CodePage"))
+            .transpose()?
+            .unwrap_or(0);
+        let debug = opts
+            .get("debug")
+            .map(|value| value.trim().parse::<u8>().context("invalid Debug"))
+            .transpose()?
+            .unwrap_or(0);
+        let debug_file = (debug == 2).then(|| {
+            let path = opts
+                .get("debug2file")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("WebParserDump.txt"));
+            if path.is_absolute() {
+                path
+            } else if let Some(skin) = opts.get("$skinpath") {
+                Path::new(skin).join(path)
+            } else {
+                path
+            }
+        });
+        let number_format = NumberFormat::parse(opts)?;
         let download = opts
             .get("download")
             .is_some_and(|value| value.trim() == "1");
@@ -369,6 +452,9 @@ impl Web {
                 user_agent,
                 headers,
                 download: direct_download.then(|| target.clone()),
+                code_page,
+                debug,
+                debug_file,
             }))
         };
         let index = |key| {
@@ -399,6 +485,8 @@ impl Web {
             active_download: None,
             downloaded_file: None,
             download_error: false,
+            debug,
+            number_format,
             value: String::new(),
             error: opts.get("errorstring").cloned().unwrap_or_default(),
             remaining: 0,
@@ -436,6 +524,9 @@ impl Web {
             && next.user_agent == old.user_agent
             && next.headers == old.headers
             && next.download == old.download
+            && next.code_page == old.code_page
+            && next.debug == old.debug
+            && next.debug_file == old.debug_file
             && next.pattern.as_ref().map(Pattern::as_str)
                 == old.pattern.as_ref().map(Pattern::as_str)
         {
@@ -521,6 +612,10 @@ impl Web {
         self.download
     }
 
+    pub fn number(&self) -> f64 {
+        self.number_format.convert(&self.value)
+    }
+
     pub fn take_download_error(&mut self) -> bool {
         std::mem::take(&mut self.download_error)
     }
@@ -576,7 +671,7 @@ impl Web {
             Input::Parent { pattern, .. } => {
                 let value = data.and_then(|d| d.get(self.index));
                 if let (Some(pattern), Some(value)) = (pattern, value) {
-                    captures(Some(pattern), value)
+                    captures_with_debug(Some(pattern), value, self.debug)
                         .ok()
                         .and_then(|c| c.get(self.second).cloned())
                 } else {
@@ -664,6 +759,9 @@ impl Web {
             user_agent: template.user_agent.clone(),
             headers: template.headers.clone(),
             download: Some(self.download_target()),
+            code_page: template.code_page,
+            debug: 0,
+            debug_file: None,
         })
     }
 
@@ -682,6 +780,9 @@ impl Web {
             user_agent: DEFAULT_USER_AGENT.into(),
             headers: Vec::new(),
             download: Some(self.download_target()),
+            code_page: 0,
+            debug: 0,
+            debug_file: None,
         })
     }
 
@@ -1094,6 +1195,153 @@ mod tests {
         );
         assert_eq!(fs::read(&path)?, bytes);
         fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn decodes_http_responses_with_codepage_and_utf16() -> Result<()> {
+        let (address, server) = serve_once(b"<title>caf\xe9</title>".to_vec(), "200 OK")?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/latin")),
+            ("codepage".into(), "1252".into()),
+            ("regexp".into(), r"<title>(.*)</title>".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        server.join().unwrap();
+        let Response::Captures(captures) = response else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures[1], "café");
+
+        let mut wide = vec![0xff, 0xfe];
+        for unit in "<title>東京</title>".encode_utf16() {
+            wide.extend_from_slice(&unit.to_le_bytes());
+        }
+        let (address, server) = serve_once(wide, "200 OK")?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/utf16")),
+            ("codepage".into(), "1200".into()),
+            ("regexp".into(), r"<title>(.*)</title>".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        server.join().unwrap();
+        let Response::Captures(captures) = response else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures[1], "東京");
+        assert!(
+            Web::parse(&Options::from([
+                ("url".into(), "https://example.invalid/".into()),
+                ("codepage".into(), "invalid".into()),
+            ]))
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn decodes_file_urls_with_bom_and_explicit_codepage() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let utf16 = directory.path().join("utf16.txt");
+        let mut bytes = vec![0xff, 0xfe];
+        for unit in "東京".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&utf16, bytes)?;
+        let url = Url::from_file_path(&utf16).map_err(|()| anyhow::anyhow!("file URL"))?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), url.to_string()),
+            ("regexp".into(), "(.*)".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(false).context("request")?;
+        let Response::Captures(captures) = request.fetch()? else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures[1], "東京");
+
+        let latin = directory.path().join("latin.txt");
+        fs::write(&latin, b"caf\xe9")?;
+        let url = Url::from_file_path(&latin).map_err(|()| anyhow::anyhow!("file URL"))?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), url.to_string()),
+            ("codepage".into(), "1252".into()),
+            ("regexp".into(), "(.*)".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(false).context("request")?;
+        let Response::Captures(captures) = request.fetch()? else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures[1], "café");
+        Ok(())
+    }
+
+    #[test]
+    fn debug_mode_two_dumps_raw_response_and_uses_debug2file() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let logs = directory.path().join("logs");
+        fs::create_dir_all(&logs)?;
+        let body = vec![0x00, 0xff, 0x80, 0x41, 0x42];
+        let (address, server) = serve_once(body.clone(), "200 OK")?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/dump")),
+            ("debug".into(), "2".into()),
+            ("debug2file".into(), "logs/dump.bin".into()),
+            (
+                "$skinpath".into(),
+                directory.path().to_string_lossy().into_owned(),
+            ),
+            ("regexp".into(), "AB".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let _ = request.fetch()?;
+        server.join().unwrap();
+        assert_eq!(fs::read(logs.join("dump.bin"))?, body);
+
+        let (address, server) = serve_once(b"hello".to_vec(), "200 OK")?;
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/dump2")),
+            ("debug".into(), "2".into()),
+            (
+                "$skinpath".into(),
+                directory.path().to_string_lossy().into_owned(),
+            ),
+            ("regexp".into(), "(hello)".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let _ = request.fetch()?;
+        server.join().unwrap();
+        assert_eq!(
+            fs::read(directory.path().join("WebParserDump.txt"))?,
+            b"hello"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn number_conversion_format_uses_numeric_prefix_and_rejects_invalid_mode() -> Result<()> {
+        let mut web = Web::parse(&Options::from([("url".into(), "[Parent]".into())]))?;
+        assert!(web.apply(Some(&[" -12.5 ms".into()])));
+        assert_eq!(web.number(), -12.5);
+        let locale = Web::parse(&Options::from([
+            ("url".into(), "[Parent]".into()),
+            ("numberconversionformat".into(), "Locale".into()),
+        ]))?;
+        assert_eq!(locale.number(), 0.);
+        assert!(
+            Web::parse(&Options::from([
+                ("url".into(), "[Parent]".into()),
+                ("numberconversionformat".into(), "Bogus".into()),
+            ]))
+            .is_err()
+        );
         Ok(())
     }
 }

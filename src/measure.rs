@@ -367,17 +367,13 @@ impl Measure {
     }
 
     fn web_reading(&mut self) -> Result<Reading> {
-        let Source::Web(web) = &self.source else {
-            bail!("not WebParser")
+        let (value, text) = {
+            let Source::Web(web) = &self.source else {
+                bail!("not WebParser")
+            };
+            (web.number(), web.value.clone())
         };
-        let value = web
-            .value
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|n| n.is_finite())
-            .unwrap_or(0.);
-        self.reading(value, 1., Some(web.value.clone()))
+        self.reading(value, 1., Some(text))
     }
 
     fn file_reading(&mut self, values: &Readings) -> Result<Reading> {

@@ -135,12 +135,17 @@ mod tests {
             [Absolute]\nMeasure=WebParser\nURL=https://example.invalid/\nDownload=1\nDownloadFile=C:\\escape.png\n",
         )?;
         let ini = Ini::load(&path, None)?;
+        let good = ini.resolve("good")?;
         assert_eq!(
-            Path::new(&ini.resolve("good")?["downloadfile"]),
+            Path::new(&good["downloadfile"]),
             temp.path()
                 .join("DownloadFile")
                 .join("images")
                 .join("pic.png")
+        );
+        assert_eq!(
+            Path::new(&good["$skinpath"]).join("WebParserDump.txt"),
+            temp.path().join("WebParserDump.txt")
         );
         assert!(ini.resolve("bad").is_err());
         assert!(ini.resolve("absolute").is_err());

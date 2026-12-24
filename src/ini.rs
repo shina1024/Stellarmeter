@@ -148,23 +148,26 @@ impl Ini {
                 *value = self.expand(value, name)?;
             }
         }
-        if merged
-            .get("download")
-            .is_some_and(|value| value.trim() == "1")
-            && merged
-                .get("downloadfile")
-                .is_some_and(|value| !value.trim().is_empty())
-            && crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "webparser")
+        if crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "webparser")
             && let Some(dir) = self.builtins.get("currentpath")
         {
-            let raw = merged["downloadfile"].trim();
-            let folder = Path::new(dir).join("DownloadFile");
-            let path = download_path(&folder, raw)?;
-            merged.insert("downloadfile".into(), path.to_string_lossy().into_owned());
-            merged.insert(
-                "$downloadfolder".into(),
-                folder.to_string_lossy().into_owned(),
-            );
+            merged.insert("$skinpath".into(), dir.clone());
+            if merged
+                .get("download")
+                .is_some_and(|value| value.trim() == "1")
+                && merged
+                    .get("downloadfile")
+                    .is_some_and(|value| !value.trim().is_empty())
+            {
+                let raw = merged["downloadfile"].trim();
+                let folder = Path::new(dir).join("DownloadFile");
+                let path = download_path(&folder, raw)?;
+                merged.insert("downloadfile".into(), path.to_string_lossy().into_owned());
+                merged.insert(
+                    "$downloadfolder".into(),
+                    folder.to_string_lossy().into_owned(),
+                );
+            }
         }
         if merged.get("meter").is_some_and(|kind| {
             matches!(
