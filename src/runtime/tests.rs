@@ -205,6 +205,52 @@ Text=%1
 }
 
 #[test]
+fn command_measure_group_commands_matching_measures_and_skips_unsupported_ones() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[First]
+Measure=Loop
+StartValue=10
+EndValue=20
+Increment=1
+Group=Timers
+[Second]
+Measure=Loop
+StartValue=30
+EndValue=40
+Increment=1
+Group=Timers|Other
+[Outside]
+Measure=Loop
+StartValue=50
+EndValue=60
+Increment=1
+[Calc]
+Measure=Calc
+Formula=1
+Group=Timers
+[Label]
+Meter=String
+Text=Label
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["first"].value, 11.);
+    assert_eq!(skin.measures.values["second"].value, 31.);
+    assert_eq!(skin.measures.values["outside"].value, 51.);
+
+    skin.execute("!CommandMeasureGroup Timers Reset", "first", morning())?;
+    assert_eq!(skin.measures.values["first"].value, 10.);
+    assert_eq!(skin.measures.values["second"].value, 30.);
+    assert_eq!(skin.measures.values["outside"].value, 51.);
+    Ok(())
+}
+
+#[test]
 fn process_measure_matches_the_running_application_and_legacy_plugin_name() -> Result<()> {
     let exe = std::env::current_exe()?;
     let name = exe.file_name().unwrap().to_string_lossy().to_uppercase();

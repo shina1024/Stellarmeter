@@ -161,70 +161,22 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
-                if let Some(result) = self.measures.file_command(&self.ini, &name, &action)? {
-                    match result {
-                        crate::measure::FileCommand::Open(path) => {
-                            work.effects.open.push(vec![path])
-                        }
-                        crate::measure::FileCommand::Properties(path) => {
-                            work.effects.properties.push(path)
-                        }
-                        crate::measure::FileCommand::Changed(updates) => {
-                            work.publish(self, &updates)?
-                        }
+                if !self.command_measure(&name, &action, work)? {
+                    anyhow::bail!("unsupported command on [{name}]");
+                }
+            }
+            Bang::CommandGroup(group, action) => {
+                let target = crate::section::Target::Group(group);
+                let names: Vec<_> = self
+                    .measures
+                    .sections()
+                    .filter(|section| section.matches(&target))
+                    .map(|section| section.name.clone())
+                    .collect();
+                for name in names {
+                    if !self.command_measure(&name, &action, work)? {
+                        eprintln!("!CommandMeasureGroup: [{name}] does not support {action}");
                     }
-                    return Ok(());
-                }
-                if let Some(result) = self.measures.mouse_command(&name, &action)? {
-                    if let crate::measure::MouseCommandResult::Capture(command) = result {
-                        work.effects.mouse_capture.push(command);
-                    }
-                    return Ok(());
-                }
-                if self.measures.web_command(&name, &action)? {
-                    return Ok(());
-                }
-                if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(&name)? {
-                    return Ok(());
-                }
-                if let Some(key) = self.measures.media_key_command(&name, &action)? {
-                    work.effects.keys.push(key);
-                    return Ok(());
-                }
-                if let Some(request) = self.measures.window_message_command(&name, &action)? {
-                    work.effects.window_messages.push(request);
-                    return Ok(());
-                }
-                if let Some(updates) = self.measures.audio_command(&name, &action)? {
-                    work.publish(self, &updates)?;
-                    return Ok(());
-                }
-                if self.measures.nowplaying_command(&name, &action)? {
-                    return Ok(());
-                }
-                if let Some(updates) = self.measures.run_command(&self.ini, &name, &action)? {
-                    work.publish(self, &updates)?;
-                    return Ok(());
-                }
-                if self.measures.is_input(&name) {
-                    work.batch(crate::editor::Batch::new(self, name, &action)?);
-                } else if let Some(section) = self.measures.action_timer(&name) {
-                    work.effects
-                        .timers
-                        .push(crate::timer::command(section, &action)?);
-                } else if let Some(commands) =
-                    self.measures.script_command(&self.ini, &name, &action)?
-                {
-                    work.script(&name, commands)?;
-                } else if crate::measure::measure_type(self.ini.section(&name)?)?
-                    == "recyclemanager"
-                {
-                    let Some(command) = crate::recycle::RecycleCommand::parse(&action) else {
-                        anyhow::bail!("unsupported command on [{name}]")
-                    };
-                    work.effects.recycle.push(command);
-                } else {
-                    anyhow::bail!("unsupported command on [{name}]")
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
@@ -237,6 +189,65 @@ impl Skin {
         }
 
         Ok(())
+    }
+
+    fn command_measure(&mut self, name: &str, action: &str, work: &mut Work) -> Result<bool> {
+        if let Some(result) = self.measures.file_command(&self.ini, name, action)? {
+            match result {
+                crate::measure::FileCommand::Open(path) => work.effects.open.push(vec![path]),
+                crate::measure::FileCommand::Properties(path) => work.effects.properties.push(path),
+                crate::measure::FileCommand::Changed(updates) => work.publish(self, &updates)?,
+            }
+            return Ok(true);
+        }
+        if let Some(result) = self.measures.mouse_command(name, action)? {
+            if let crate::measure::MouseCommandResult::Capture(command) = result {
+                work.effects.mouse_capture.push(command);
+            }
+            return Ok(true);
+        }
+        if self.measures.web_command(name, action)? {
+            return Ok(true);
+        }
+        if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(name)? {
+            return Ok(true);
+        }
+        if let Some(key) = self.measures.media_key_command(name, action)? {
+            work.effects.keys.push(key);
+            return Ok(true);
+        }
+        if let Some(request) = self.measures.window_message_command(name, action)? {
+            work.effects.window_messages.push(request);
+            return Ok(true);
+        }
+        if let Some(updates) = self.measures.audio_command(name, action)? {
+            work.publish(self, &updates)?;
+            return Ok(true);
+        }
+        if self.measures.nowplaying_command(name, action)? {
+            return Ok(true);
+        }
+        if let Some(updates) = self.measures.run_command(&self.ini, name, action)? {
+            work.publish(self, &updates)?;
+            return Ok(true);
+        }
+        if self.measures.is_input(name) {
+            work.batch(crate::editor::Batch::new(self, name.to_owned(), action)?);
+        } else if let Some(section) = self.measures.action_timer(name) {
+            work.effects
+                .timers
+                .push(crate::timer::command(section, action)?);
+        } else if let Some(commands) = self.measures.script_command(&self.ini, name, action)? {
+            work.script(name, commands)?;
+        } else if crate::measure::measure_type(self.ini.section(name)?)? == "recyclemanager" {
+            let Some(command) = crate::recycle::RecycleCommand::parse(action) else {
+                return Ok(false);
+            };
+            work.effects.recycle.push(command);
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
     }
 }
 

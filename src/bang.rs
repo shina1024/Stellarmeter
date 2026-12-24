@@ -35,6 +35,7 @@ pub enum Bang {
     SetClip(String),
     Log(String, LogLevel),
     Command(String, String),
+    CommandGroup(String, String),
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
@@ -329,8 +330,11 @@ impl Bang {
         };
         let subject = || target(args.first().copied().unwrap_or(current));
         let result = match (name, args) {
-            ("commandmeasure", [name, action]) => {
+            ("commandmeasure", [name, action]) if !group => {
                 Self::Command(name.to_ascii_lowercase(), (*action).into())
+            }
+            ("commandmeasure", [group_name, action]) if group => {
+                Self::CommandGroup((*group_name).into(), (*action).into())
             }
             ("loop:reset", [name]) => Self::Command(name.to_ascii_lowercase(), "Reset".into()),
             ("webparser:refetch", [name]) => {
@@ -799,6 +803,32 @@ mod tests {
         assert!(parse("!SetClip").is_err());
         assert!(parse("!Log").is_err());
         assert!(parse(r#"!Log "problem" Invalid"#).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn command_measure_group_parses_group_and_config_targets() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::CommandGroup(group, action) = parse(r#"!CommandMeasureGroup "Timers" "Reset""#)?
+        else {
+            bail!("expected CommandMeasureGroup");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Timers", "Reset"));
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!CommandMeasureGroup "Timers" "Reset" "Suite\Clock""#)?
+        else {
+            bail!("expected targeted CommandMeasureGroup");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::CommandGroup(group, action) if group == "Timers" && action == "Reset"
+        ));
+        assert!(parse("!CommandMeasureGroup Timers").is_err());
         Ok(())
     }
 

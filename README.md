@@ -238,6 +238,7 @@ cargo run -- --check examples/Agenda.ini
 - `!RecycleManager:OpenBin MeasureName`、`!RecycleManager:EmptyBin MeasureName`、`!RecycleManager:EmptyBinSilent MeasureName` と `!CommandMeasure` の `OpenBin`・`EmptyBin`・`EmptyBinSilent` は RecycleManager を操作します。`EmptyBin` は確認後に、`EmptyBinSilent` は確認・進行状況・効果音なしでごみ箱を空にします。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
 - `!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` は Audio メジャーを操作します。対象のメジャー名を省略すると現在のセクションを対象にします。`!Audio:SetVolume +10` のような相対音量と数式に対応し、`!Audio:SetVolume` はミュート状態を維持します。`!Audio:SetOutputIndex` の相対指定は出力デバイスを循環します。
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
+- `!CommandMeasureGroup Group Arguments [Config]` は指定グループの Measure に `!CommandMeasure` と同じ命令を送り、対応しない Measure は警告を出して飛ばします。
 - `!SetUpdate`、`!ForceEnableVisibleMode`、`!SetClip`、`!Log`（Notice・Warning・Error・Debug）
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）
 - `!SkinCustomMenu` でスキンのカスタムコンテキストメニューを開きます。
