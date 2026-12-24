@@ -3,8 +3,11 @@ mod file;
 pub(crate) use environment::lookup as environment_value;
 pub(crate) use file::decode;
 
-use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, path::Path};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+};
 
 pub type Options = HashMap<String, String>;
 
@@ -145,6 +148,24 @@ impl Ini {
                 *value = self.expand(value, name)?;
             }
         }
+        if merged
+            .get("download")
+            .is_some_and(|value| value.trim() == "1")
+            && merged
+                .get("downloadfile")
+                .is_some_and(|value| !value.trim().is_empty())
+            && crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "webparser")
+            && let Some(dir) = self.builtins.get("currentpath")
+        {
+            let raw = merged["downloadfile"].trim();
+            let folder = Path::new(dir).join("DownloadFile");
+            let path = download_path(&folder, raw)?;
+            merged.insert("downloadfile".into(), path.to_string_lossy().into_owned());
+            merged.insert(
+                "$downloadfolder".into(),
+                folder.to_string_lossy().into_owned(),
+            );
+        }
         if merged.get("meter").is_some_and(|kind| {
             matches!(
                 kind.to_ascii_lowercase().as_str(),
@@ -271,4 +292,24 @@ impl Ini {
         }
         Ok(output)
     }
+}
+
+fn download_path(folder: &Path, raw: &str) -> Result<PathBuf> {
+    let raw = raw.trim().trim_start_matches(['/', '\\']);
+    ensure!(!raw.is_empty(), "DownloadFile cannot be empty");
+    let relative = Path::new(raw);
+    ensure!(!relative.is_absolute(), "DownloadFile must be relative");
+    let mut clean = PathBuf::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            _ => bail!("DownloadFile must stay within the skin folder"),
+        }
+    }
+    ensure!(
+        !clean.as_os_str().is_empty(),
+        "DownloadFile cannot be empty"
+    );
+    Ok(folder.join(clean))
 }

@@ -77,7 +77,10 @@ impl Widget {
                         return;
                     }
                     widget.jobs.remove(&name);
-                    if let Err(error) | Ok(crate::measure::Response::ParseError(error)) = &result {
+                    if let Err(error)
+                    | Ok(crate::measure::Response::ParseError(error))
+                    | Ok(crate::measure::Response::DownloadError(error)) = &result
+                    {
                         eprintln!("[{name}] WebParser: {error:#}");
                     }
                     let response = result.ok();

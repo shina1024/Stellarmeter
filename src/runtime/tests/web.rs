@@ -137,3 +137,100 @@ fn changing_the_url_preserves_the_last_value_and_rate_until_refetched() -> Resul
     assert_eq!(skin.measures.requests(true).len(), 1);
     Ok(())
 }
+
+#[test]
+fn successful_download_sets_path_and_runs_finish_action() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("source.bin");
+    let bytes = vec![0, 1, 2, 127, 128, 255];
+    std::fs::write(&source, &bytes)?;
+    let target = directory.path().join("DownloadFile").join("saved.bin");
+    let url = url::Url::from_file_path(&source).map_err(|()| anyhow::anyhow!("file URL"))?;
+    let ini = Ini::parse(
+        format!(
+            r#"
+[Rainmeter]
+Update=-1
+[Download]
+Measure=WebParser
+URL={url}
+Download=1
+DownloadFile={}
+FinishAction=[!SetVariable State done]
+OnDownloadErrorAction=[!SetVariable State failed]
+[Display]
+Meter=String
+MeasureName=Download
+Text=%1
+"#,
+            target.display()
+        )
+        .as_bytes(),
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (name, job) = skin.measures.requests(false).pop().unwrap();
+    assert_eq!(name, "download");
+    let response = job.fetch()?;
+    assert!(matches!(response, Response::Downloaded(_)));
+    let changes = skin.measures.receive("download", &job, Some(&response))?;
+    skin.after_fetch(changes, morning())?;
+    assert_eq!(skin.ini.variable("state"), Some("done"));
+    assert_eq!(
+        layer(&skin, "display").text,
+        target.to_string_lossy().as_ref()
+    );
+    assert_eq!(std::fs::read(&target)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn failed_download_runs_only_on_download_error_action() -> Result<()> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let address = listener.local_addr()?;
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 1024];
+        let _ = std::io::Read::read(&mut stream, &mut buffer);
+        std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .unwrap();
+    });
+    let directory = tempfile::tempdir()?;
+    let target = directory.path().join("DownloadFile").join("missing.png");
+    let ini = Ini::parse(
+        format!(
+            r#"
+[Rainmeter]
+Update=-1
+[Download]
+Measure=WebParser
+URL=http://{address}/missing.png
+Download=1
+DownloadFile={}
+FinishAction=[!SetVariable State finished]
+OnConnectErrorAction=[!SetVariable State connect-failed]
+OnDownloadErrorAction=[!SetVariable State download-failed]
+[Display]
+Meter=String
+MeasureName=Download
+Text=%1
+"#,
+            target.display()
+        )
+        .as_bytes(),
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    let response = job.fetch()?;
+    assert!(matches!(response, Response::DownloadError(_)));
+    let changes = skin.measures.receive("download", &job, Some(&response))?;
+    skin.after_fetch(changes, morning())?;
+    server.join().unwrap();
+    assert_eq!(skin.ini.variable("state"), Some("download-failed"));
+    assert!(!target.exists());
+    Ok(())
+}

@@ -122,4 +122,28 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn webparser_downloadfile_resolves_under_skin_download_folder_and_rejects_escapes() -> Result<()>
+    {
+        let temp = tempfile::tempdir_in(std::env::var("TEMP")?)?;
+        let path = temp.path().join("Demo.ini");
+        fs::write(
+            &path,
+            "[Good]\nMeasure=WebParser\nURL=https://example.invalid/\nDownload=1\nDownloadFile=images\\pic.png\n\
+            [Bad]\nMeasure=WebParser\nURL=https://example.invalid/\nDownload=1\nDownloadFile=..\\escape.png\n\
+            [Absolute]\nMeasure=WebParser\nURL=https://example.invalid/\nDownload=1\nDownloadFile=C:\\escape.png\n",
+        )?;
+        let ini = Ini::load(&path, None)?;
+        assert_eq!(
+            Path::new(&ini.resolve("good")?["downloadfile"]),
+            temp.path()
+                .join("DownloadFile")
+                .join("images")
+                .join("pic.png")
+        );
+        assert!(ini.resolve("bad").is_err());
+        assert!(ini.resolve("absolute").is_err());
+        Ok(())
+    }
 }

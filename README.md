@@ -84,7 +84,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 次回起動時には画面内にある座標を復元します。
 
 - `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
-- `--allow-web` は WebParser に HTTP・HTTPS での取得と、Ping による ICMP の疎通確認を許可します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
+- `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
 - `--allow-write` は `!WriteKeyValue` による設定ファイルの更新と、FileView の `IconPath` へのアイコン保存を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
@@ -182,7 +182,7 @@ cargo run -- --check examples/Agenda.ini
 - Audio はデフォルト出力デバイスのマスター音量を 0～100 で返し、ミュート時は -1 を返します。文字列はデフォルト出力デバイス名です。`Measure=Plugin` + `Plugin=Win7AudioPlugin.dll`（`Win7Audio.dll` も可）に対応します。`!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` と、`!CommandMeasure` の `ToggleNext`、`TogglePrevious`、`SetOutputIndex`、`SetVolume`、`ChangeVolume`、`Mute`、`Unmute`、`ToggleMute` を扱います。
 - AudioLevel は `Port=Output`（既定）または `Input`、任意のデバイス `ID` を指定し、親メジャーで WASAPI の音声を取得します。子メジャーは `Parent`、`Type`（RMS・Peak・FFT・Band・FFTFreq・BandFreq・Format・DeviceStatus・DeviceName・DeviceID・DeviceList）、`Channel`（L/FL/0、R/FR/1、C/2、LFE/Sub/3、BL/4、BR/5、SL/6、SR/7、Sum/Avg）、`FFTIdx`、`BandIdx` を指定します。RMS・Peak・FFT の Attack・Decay・Gain、`FFTSize`、`FFTOverlap`、`Bands`、`FreqMin`、`FreqMax`、`Sensitivity`、`OnAudioStartAction`、`OnAudioEndAction` に対応します。PCM 16b 整数と PCM 32b 浮動小数を扱い、従来の `Measure=Plugin` + `Plugin=AudioLevel.dll` も使えます。
 - NowPlaying は `PlayerName=Windows` または `Spotify` で Windows のメディアセッション（SMTC）から曲情報を取得します。`PlayerType` に Title、Artist、Album、Genre、Number、Cover、Duration、Position、Progress、State、Status、Repeat、Shuffle を指定でき、子メジャーは `PlayerName=[親メジャー]` で参照します。Duration と Position は `MM:SS`（`DisableLeadingZero=1` で `M:SS`）を返し、`TrackChangeAction` に対応します。`!NowPlaying:Play` などの Bang と `!CommandMeasure` で Play、Pause、PlayPause、Stop、Next、Previous、SetPosition、SetShuffle、SetRepeat を操作できます。SMTC の制限により File、Year、Rating、Volume、Lyrics と、Windows・Spotify 以外のレガシープレイヤーは未対応です。`Measure=Plugin` + `Plugin=NowPlaying.dll` も同じ実装で扱います。
-- WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。HTTP 取得では `UserAgent`（既定 `Rainmeter WebParser plugin`）、`Header`・`Header2` 以降のカスタムヘッダー、`ForceReload` / `Flags=ForceReload`、`DecodeCharacterReference`（0～3）、`DecodeCodePoints` に対応します。取得上限は 4 MiB、タイムアウトは 12 秒です。
+- WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。HTTP 取得では `UserAgent`（既定 `Rainmeter WebParser plugin`）、`Header`・`Header2` 以降のカスタムヘッダー、`ForceReload` / `Flags=ForceReload`、`DecodeCharacterReference`（0～3）、`DecodeCodePoints` に対応します。`Download=1` はダウンロード対象の URL（親で RegExp・JSONPointer を使う場合は選択した値、子の場合は親から取り出した値）を Windows の TEMP（`%TEMP%\Rainmeter-Cache`）へ保存してファイルパスを返します。`DownloadFile` を指定すると、スキンフォルダー内の `DownloadFile` 配下の相対パスへ保存します。相対 URL は親の URL を基準に解決します。取得上限は 4 MiB、タイムアウトは 12 秒です。
 - JSON の取得には `JSONPointer` が使えます。`JSONPointer=1` で取得結果を子に渡し、`URL=[親Measure名]` と `JSONPointer=/items/0/name` で配列の先頭要素の名前を選択できます。子のポインターは親が選択した値を起点とし、キー名の大文字・小文字を区別します。`RegExp` を併記した場合は正規表現が優先されます。
 - String Measure のテキストと先頭の数値の読み取り、NumberConversionFormat=Locale。表示用の Substitute を適用する前の数値を Calc で参照できます。
 - Uptime の稼働秒数と SecondsValue、Format の日・時・分・秒、ゼロ埋めと AddDaysToHours
@@ -210,7 +210,7 @@ cargo run -- --check examples/Agenda.ini
 - [Rainmeter] の `OnDisplayMetricsChangeAction` はモニターの着脱、解像度、DPI などの表示メトリクスが変わったときに実行します。画面・作業領域と `$DisplayW` などの組み込み変数を更新し、`KeepOnScreen=1` ならスキンを画面内へ移動します。定期更新を止めているスキンでも実行します。
 - [Rainmeter] の `OnVisibilityChangeAction` はスキンが表示・完全に覆われた状態・非表示の間で変わったときに実行します。最初の状態を確定したときは実行しません。`[$SkinVisible]` は完全に覆われているか非表示のとき 0、それ以外は 1 を返します。
 - `Update` に `| Invisible (60000)` を付けると、スキンが完全に覆われているか非表示の間の更新間隔を指定できます。`Invisible 0` は自動更新を止めます。スキップした更新の分だけ `UpdateDivider` を進め、表示に戻ったときは必要なら即座に更新します。
-- WebParser は取得後に `FinishAction` を実行します。接続に失敗すると前回の値を維持し、`OnConnectErrorAction` を実行します。解析失敗時には `ErrorString` と `OnRegExpErrorAction` を使い、後者が未指定の場合は `FinishAction` を実行します。
+- WebParser は取得後に `FinishAction` を実行します。`Download=1` の場合はダウンロード成功時に `FinishAction`、失敗時に `OnDownloadErrorAction` を実行し、子メジャーのダウンロードでも同様です。親 URL の接続・解析失敗では `OnDownloadErrorAction` を実行しません。接続に失敗すると前回の値を維持し、`OnConnectErrorAction` を実行します。解析失敗時には `ErrorString` と `OnRegExpErrorAction` を使い、後者が未指定の場合は `FinishAction` を実行します。
 - `[!WebParser:Refetch Feed][!UpdateMeasure Feed]` は次の定期取得を待たずに再取得します。`!WebParser:ClearResults Feed` は Feed と直属の子の結果をクリアします。従来の `!CommandMeasure` の `Update`、`Reset` も使えます。
 - 1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
 

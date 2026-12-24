@@ -175,6 +175,69 @@ StringIndex=2
 }
 
 #[test]
+fn child_download_uses_parent_capture_and_runs_finish_action() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let image = directory.path().join("photo.bin");
+    let bytes = vec![0, 1, 2, 127, 128, 255];
+    std::fs::write(&image, &bytes)?;
+    let page = directory.path().join("page.txt");
+    std::fs::write(&page, "image=photo.bin")?;
+    let target = directory.path().join("DownloadFile").join("saved.bin");
+    let page_url = url::Url::from_file_path(&page).map_err(|()| anyhow::anyhow!("file URL"))?;
+    let ini = Ini::parse(
+        format!(
+            r#"
+[Parent]
+Measure=WebParser
+URL={page_url}
+RegExp=image=(.*)
+FinishAction=[!SetVariable ParentDone 1]
+[Image]
+Measure=WebParser
+URL=[Parent]
+StringIndex=1
+Download=1
+DownloadFile={}
+FinishAction=[!SetVariable ChildDone 1]
+OnDownloadErrorAction=[!SetVariable ChildFailed 1]
+"#,
+            target.display()
+        )
+        .as_bytes(),
+    )?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(&ini, clock, None)?;
+    let (name, parent_job) = measures.requests(false).pop().unwrap();
+    assert_eq!(name, "parent");
+    let response = parent_job.fetch()?;
+    let updates = measures.receive("parent", &parent_job, Some(&response))?;
+    assert!(updates.iter().any(|update| {
+        update.name == "parent" && update.actions == ["[!SetVariable ParentDone 1]"]
+    }));
+    assert_eq!(measures.values["image"].text.as_deref(), Some(""));
+
+    let (name, child_job) = measures.requests(false).pop().unwrap();
+    assert_eq!(name, "image");
+    assert!(child_job.is_download());
+    let response = child_job.fetch()?;
+    assert!(matches!(response, web::Response::Downloaded(_)));
+    let updates = measures.receive("image", &child_job, Some(&response))?;
+    assert!(updates.iter().any(|update| {
+        update.name == "image" && update.actions == ["[!SetVariable ChildDone 1]"]
+    }));
+    assert_eq!(std::fs::read(&target)?, bytes);
+    assert_eq!(
+        measures.values["image"].text.as_deref(),
+        Some(target.to_string_lossy().as_ref())
+    );
+    Ok(())
+}
+
+#[test]
 fn moving_average_survives_dynamic_formula_changes_and_skipped_updates() -> Result<()> {
     let mut ini = Ini::parse(b"[Variables]\nN=2\n[Avg]\nMeasure=Calc\nFormula=#N#\nMaxValue=10\nDynamicVariables=1\nUpdateDivider=2\nAverageSize=3")?;
     let mut measures = Measures::parse(&ini)?;

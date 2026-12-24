@@ -4,8 +4,9 @@ use crate::ini::Options;
 use crate::pattern::Pattern;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    fs::File,
-    io::Read,
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Component, Path, PathBuf},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -27,16 +28,31 @@ pub struct Request {
     pub json: bool,
     user_agent: String,
     headers: Vec<(String, String)>,
+    download: Option<DownloadTarget>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum DownloadTarget {
+    Temp,
+    File(PathBuf),
 }
 
 pub enum Response {
     Captures(Vec<String>),
     Json(serde_json::Value),
     ParseError(anyhow::Error),
+    Downloaded(String),
+    DownloadError(anyhow::Error),
 }
 
 impl Request {
     pub fn fetch(&self) -> Result<Response> {
+        if let Some(target) = &self.download {
+            return Ok(match self.download_bytes(target) {
+                Ok(path) => Response::Downloaded(path),
+                Err(error) => Response::DownloadError(error),
+            });
+        }
         let text = match self.url.scheme() {
             "file" => {
                 ensure!(
@@ -73,6 +89,59 @@ impl Request {
         Ok(self.parse(&text).unwrap_or_else(Response::ParseError))
     }
 
+    pub fn is_download(&self) -> bool {
+        self.download.is_some()
+    }
+
+    fn download_bytes(&self, target: &DownloadTarget) -> Result<String> {
+        let bytes = self.read_bytes()?;
+        let path = match target {
+            DownloadTarget::Temp => write_temp(&self.url, &bytes)?,
+            DownloadTarget::File(path) => {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(path, &bytes)?;
+                path.clone()
+            }
+        };
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    fn read_bytes(&self) -> Result<Vec<u8>> {
+        match self.url.scheme() {
+            "file" => {
+                ensure!(
+                    self.url.host_str().is_none_or(|host| host == "localhost"),
+                    "file URL must refer to a local path"
+                );
+                let path = self
+                    .url
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid file URL"))?;
+                let mut bytes = Vec::new();
+                File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+                ensure!(bytes.len() as u64 <= LIMIT, "file too large");
+                Ok(bytes)
+            }
+            "http" | "https" => {
+                let mut request = CLIENT
+                    .get(self.url.as_str())
+                    .header("User-Agent", self.user_agent.as_str());
+                for (name, value) in &self.headers {
+                    request = request.header(name.as_str(), value.as_str());
+                }
+                Ok(request
+                    .call()?
+                    .body_mut()
+                    .with_config()
+                    .limit(LIMIT)
+                    .read_to_vec()?)
+            }
+            _ => bail!("unsupported URL scheme"),
+        }
+    }
+
     fn parse(&self, text: &str) -> Result<Response> {
         if self.json {
             let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -102,12 +171,79 @@ fn captures(pattern: Option<&Pattern>, input: &str) -> Result<Vec<String>> {
     Ok(output)
 }
 
+fn temp_file_name(url: &Url) -> String {
+    let raw = url.as_str();
+    let end = raw.find(['?', '#']).unwrap_or(raw.len());
+    let path = &raw[..end];
+    let start = path.rfind('/').map_or(0, |index| index + 1);
+    let mut name = path[start..].to_owned();
+    for character in ['\\', '/', ':', '*', '?', '"', '<', '>', '|'] {
+        name = name.replace(character, "_");
+    }
+    name = name
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let name = name.trim_end_matches([' ', '.']);
+    if name.is_empty() || name == "." || name == ".." {
+        "index".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+fn write_temp(url: &Url, bytes: &[u8]) -> Result<PathBuf> {
+    let directory = std::env::temp_dir().join("Rainmeter-Cache");
+    fs::create_dir_all(&directory)?;
+    let name = temp_file_name(url);
+    let (stem, extension) = match name.rfind('.') {
+        Some(index) => (&name[..index], &name[index..]),
+        None => (name.as_str(), ""),
+    };
+    let mut serial = 0_u32;
+    loop {
+        let candidate = if serial == 0 {
+            name.clone()
+        } else {
+            format!("{stem}_{serial}{extension}")
+        };
+        let path = directory.join(candidate);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error.into());
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                serial = serial
+                    .checked_add(1)
+                    .context("too many cached WebParser downloads")?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 enum Input {
     Parent {
         name: String,
         pattern: Option<Pattern>,
     },
     Fetch(Arc<Request>),
+}
+
+struct DownloadedFile {
+    path: PathBuf,
+    temporary: bool,
 }
 
 pub struct Web {
@@ -117,6 +253,12 @@ pub struct Web {
     second: usize,
     decode_references: u8,
     decode_code_points: bool,
+    download: bool,
+    download_file: Option<PathBuf>,
+    pending_download: Option<Arc<Request>>,
+    active_download: Option<Arc<Request>>,
+    downloaded_file: Option<DownloadedFile>,
+    download_error: bool,
     pub value: String,
     error: String,
     remaining: u32,
@@ -148,6 +290,27 @@ impl Web {
         let decode_code_points = opts
             .get("decodecodepoints")
             .is_some_and(|value| value.trim() == "1");
+        let download = opts
+            .get("download")
+            .is_some_and(|value| value.trim() == "1");
+        let mut download_file = download
+            .then(|| {
+                opts.get("downloadfile")
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+            })
+            .flatten();
+        if let (Some(folder), Some(file)) = (
+            opts.get("$downloadfolder").map(PathBuf::from),
+            download_file.as_mut(),
+        ) {
+            *file = confined_download_path(&folder, file.as_path())?;
+        }
+        let direct_download = download && pattern.is_none() && pointer.is_none();
+        let target = download_file.as_ref().map_or(DownloadTarget::Temp, |path| {
+            DownloadTarget::File(path.clone())
+        });
         let input = if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             Input::Parent {
                 name: name.to_ascii_lowercase(),
@@ -205,6 +368,7 @@ impl Web {
                 json: pointer.is_some(),
                 user_agent,
                 headers,
+                download: direct_download.then(|| target.clone()),
             }))
         };
         let index = |key| {
@@ -229,6 +393,12 @@ impl Web {
             second,
             decode_references,
             decode_code_points,
+            download,
+            download_file,
+            pending_download: None,
+            active_download: None,
+            downloaded_file: None,
+            download_error: false,
             value: String::new(),
             error: opts.get("errorstring").cloned().unwrap_or_default(),
             remaining: 0,
@@ -248,29 +418,84 @@ impl Web {
     pub fn inherit(&mut self, previous: &mut Self) {
         self.value = std::mem::take(&mut previous.value);
         self.remaining = previous.remaining.min(self.interval);
-        if let (Input::Fetch(next), Input::Fetch(old)) = (&mut self.input, &previous.input)
+        let same_download =
+            self.download == previous.download && self.download_file == previous.download_file;
+        if same_download {
+            self.downloaded_file = previous.downloaded_file.take();
+        } else if previous
+            .downloaded_file
+            .as_ref()
+            .is_some_and(|file| file.temporary)
+        {
+            self.value.clear();
+        }
+        let same_fetch = if let (Input::Fetch(next), Input::Fetch(old)) =
+            (&mut self.input, &previous.input)
             && next.url == old.url
             && next.json == old.json
             && next.user_agent == old.user_agent
             && next.headers == old.headers
+            && next.download == old.download
             && next.pattern.as_ref().map(Pattern::as_str)
                 == old.pattern.as_ref().map(Pattern::as_str)
         {
             *next = old.clone();
+            true
+        } else {
+            false
+        };
+        let same_parent = matches!(
+            (&self.input, &previous.input),
+            (
+                Input::Parent {
+                    name: next_name,
+                    pattern: next_pattern
+                },
+                Input::Parent {
+                    name: old_name,
+                    pattern: old_pattern
+                }
+            ) if next_name == old_name
+                && next_pattern.as_ref().map(Pattern::as_str)
+                    == old_pattern.as_ref().map(Pattern::as_str)
+        );
+        if same_download && (same_fetch || same_parent) {
+            self.pending_download = previous.pending_download.take();
+            self.active_download = previous.active_download.take();
         }
     }
 
     pub fn refetch(&mut self) -> Result<()> {
-        let Input::Fetch(request) = &mut self.input else {
-            bail!("WebParser refetch requires a parent measure")
-        };
-        *request = Arc::new(request.as_ref().clone());
+        if let Input::Fetch(request) = &mut self.input {
+            *request = Arc::new(request.as_ref().clone());
+        }
+        self.pending_download = None;
+        self.active_download = None;
+        self.download_error = false;
         self.remaining = 0;
         self.ready = false;
         Ok(())
     }
 
+    pub fn reset(&mut self) {
+        self.value.clear();
+        self.pending_download = None;
+        self.active_download = None;
+        self.download_error = false;
+        self.remove_downloaded_file();
+    }
+
     pub fn take_request(&mut self, allow_web: bool) -> Option<Arc<Request>> {
+        if let Some(request) = self.pending_download.take() {
+            if !allow_web && request.url.scheme() != "file" {
+                return None;
+            }
+            self.active_download = Some(request.clone());
+            return Some(request);
+        }
+        if self.active_download.is_some() {
+            return None;
+        }
         let Input::Fetch(request) = &self.input else {
             return None;
         };
@@ -285,7 +510,19 @@ impl Web {
     }
 
     pub fn owns(&self, request: &Arc<Request>) -> bool {
-        matches!(&self.input,Input::Fetch(current) if Arc::ptr_eq(request,current))
+        matches!(&self.input, Input::Fetch(current) if Arc::ptr_eq(request, current))
+            || self
+                .active_download
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(request, active))
+    }
+
+    pub fn download_enabled(&self) -> bool {
+        self.download
+    }
+
+    pub fn take_download_error(&mut self) -> bool {
+        std::mem::take(&mut self.download_error)
     }
 
     pub fn parent(&self) -> Option<&str> {
@@ -295,25 +532,46 @@ impl Web {
         }
     }
 
+    #[cfg(test)]
     pub fn apply_json<'a>(
         &mut self,
         data: Option<&'a serde_json::Value>,
+    ) -> Option<&'a serde_json::Value> {
+        self.apply_json_capture(data, None)
+    }
+
+    pub fn apply_json_capture<'a>(
+        &mut self,
+        data: Option<&'a serde_json::Value>,
+        template: Option<&Request>,
     ) -> Option<&'a serde_json::Value> {
         let selected = match self.pointer.as_deref() {
             Some("1") => data,
             Some(pointer) => data.and_then(|value| value.pointer(pointer)),
             None => None,
         };
-        self.value = match selected {
-            None => self.error.clone(),
-            Some(_) if self.pointer.as_deref() == Some("1") => String::new(),
-            Some(serde_json::Value::String(text)) => self.decode_value(text),
-            Some(value) => self.decode_value(&value.to_string()),
+        let value = match selected {
+            None => None,
+            Some(_) if self.pointer.as_deref() == Some("1") => Some(String::new()),
+            Some(serde_json::Value::String(text)) => Some(self.decode_value(text)),
+            Some(value) => Some(self.decode_value(&value.to_string())),
         };
+        if self.download {
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                self.queue_download(&value, template);
+            }
+        } else {
+            self.value = value.unwrap_or_else(|| self.error.clone());
+        }
         selected
     }
 
+    #[cfg(test)]
     pub fn apply(&mut self, data: Option<&[String]>) -> bool {
+        self.apply_capture(data, None)
+    }
+
+    pub fn apply_capture(&mut self, data: Option<&[String]>, template: Option<&Request>) -> bool {
         let value = match &self.input {
             Input::Parent { pattern, .. } => {
                 let value = data.and_then(|d| d.get(self.index));
@@ -328,10 +586,126 @@ impl Web {
             Input::Fetch(_) => data.and_then(|d| d.get(self.index)).cloned(),
         };
         let success = value.is_some();
-        self.value = value
-            .map(|value| self.decode_value(&value))
-            .unwrap_or_else(|| self.error.clone());
+        match value {
+            Some(value) => {
+                let value = self.decode_value(&value);
+                if self.download {
+                    self.queue_download(&value, template);
+                } else {
+                    self.value = value;
+                }
+            }
+            None if !self.download => self.value = self.error.clone(),
+            None => {}
+        }
         success
+    }
+
+    pub fn finish_download(&mut self, job: &Arc<Request>, path: String) {
+        let temporary = self.download_file.is_none();
+        let next = PathBuf::from(&path);
+        if let Some(previous) = self.downloaded_file.replace(DownloadedFile {
+            path: next.clone(),
+            temporary,
+        }) && previous.temporary
+            && previous.path != next
+        {
+            let _ = fs::remove_file(previous.path);
+        }
+        self.value = path;
+        self.download_error = false;
+        if self
+            .active_download
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, job))
+        {
+            self.active_download = None;
+        }
+    }
+
+    pub fn fail_download(&mut self, job: &Arc<Request>) {
+        if self
+            .active_download
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, job))
+        {
+            self.active_download = None;
+        }
+        self.clear_temporary_download();
+    }
+
+    fn queue_download(&mut self, raw: &str, template: Option<&Request>) {
+        let result = match template {
+            Some(template) => self.download_request(raw, template),
+            None => self.download_request_default(raw),
+        };
+        match result {
+            Ok(request) => {
+                self.download_error = false;
+                self.active_download = None;
+                self.pending_download = Some(Arc::new(request));
+            }
+            Err(error) => {
+                eprintln!("WebParser download: {error:#}");
+                self.download_error = true;
+                self.active_download = None;
+                self.pending_download = None;
+                self.clear_temporary_download();
+            }
+        }
+    }
+
+    fn download_request(&self, raw: &str, template: &Request) -> Result<Request> {
+        let url = resolve_download_url(&template.url, raw)?;
+        Ok(Request {
+            url,
+            pattern: None,
+            json: false,
+            user_agent: template.user_agent.clone(),
+            headers: template.headers.clone(),
+            download: Some(self.download_target()),
+        })
+    }
+
+    fn download_request_default(&self, raw: &str) -> Result<Request> {
+        let raw = raw.trim();
+        ensure!(!raw.is_empty(), "download URL is empty");
+        let url = Url::parse(raw)?;
+        ensure!(
+            matches!(url.scheme(), "file" | "http" | "https"),
+            "unsupported download protocol"
+        );
+        Ok(Request {
+            url,
+            pattern: None,
+            json: false,
+            user_agent: DEFAULT_USER_AGENT.into(),
+            headers: Vec::new(),
+            download: Some(self.download_target()),
+        })
+    }
+
+    fn download_target(&self) -> DownloadTarget {
+        self.download_file
+            .as_ref()
+            .map_or(DownloadTarget::Temp, |path| {
+                DownloadTarget::File(path.clone())
+            })
+    }
+
+    fn clear_temporary_download(&mut self) {
+        if self.download_file.is_none() {
+            self.value.clear();
+            self.remove_downloaded_file();
+        }
+    }
+
+    fn remove_downloaded_file(&mut self) {
+        if let Some(previous) = self.downloaded_file.take()
+            && previous.temporary
+        {
+            let _ = fs::remove_file(previous.path);
+        }
     }
 
     fn decode_value(&self, value: &str) -> String {
@@ -346,6 +720,56 @@ impl Web {
             value
         }
     }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        self.remove_downloaded_file();
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut output = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                output.pop();
+            }
+            Component::CurDir => {}
+            component => output.push(component.as_os_str()),
+        }
+    }
+    output
+}
+
+fn confined_download_path(folder: &Path, target: &Path) -> Result<PathBuf> {
+    let folder = normalize_path(folder);
+    let target = if target.is_absolute() {
+        target.to_owned()
+    } else {
+        folder.join(target)
+    };
+    let target = normalize_path(&target);
+    ensure!(
+        target.starts_with(&folder) && target != folder,
+        "DownloadFile must stay within the skin folder"
+    );
+    Ok(target)
+}
+
+fn resolve_download_url(base: &Url, raw: &str) -> Result<Url> {
+    let raw = raw.trim();
+    ensure!(!raw.is_empty(), "download URL is empty");
+    let url = match Url::parse(raw) {
+        Ok(url) => url,
+        Err(url::ParseError::RelativeUrlWithoutBase) => base.join(raw)?,
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        matches!(url.scheme(), "file" | "http" | "https"),
+        "unsupported download protocol"
+    );
+    Ok(url)
 }
 
 fn has_header(headers: &[(String, String)], name: &str) -> bool {
@@ -454,6 +878,27 @@ mod tests {
         net::TcpListener,
         thread,
     };
+
+    fn serve_once(
+        body: Vec<u8>,
+        status: &'static str,
+    ) -> Result<(std::net::SocketAddr, thread::JoinHandle<()>)> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        Ok((address, server))
+    }
 
     #[test]
     fn network_access_is_opt_in_and_rate_limits_requests() -> Result<()> {
@@ -591,6 +1036,64 @@ mod tests {
             r#"&bogus; &#xZZ; &#x110000; \uD800 \u000é \u0041"#.into()
         ])));
         assert_eq!(web.value, r#"&bogus; &#xZZ; &#x110000; \uD800 \u000é A"#);
+        Ok(())
+    }
+
+    #[test]
+    fn downloads_http_bytes_to_downloadfile_and_returns_path() -> Result<()> {
+        let bytes = vec![0, 1, 2, 127, 128, 255];
+        let (address, server) = serve_once(bytes.clone(), "200 OK")?;
+        let directory = tempfile::tempdir()?;
+        let target = directory.path().join("nested").join("image.bin");
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/image.bin")),
+            ("download".into(), "1".into()),
+            ("downloadfile".into(), target.to_string_lossy().into_owned()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        assert!(request.is_download());
+        let response = request.fetch()?;
+        server.join().unwrap();
+        let Response::Downloaded(path) = response else {
+            panic!("expected downloaded file");
+        };
+        assert_eq!(PathBuf::from(path), target);
+        assert_eq!(fs::read(&target)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn downloads_without_downloadfile_to_temp_cache() -> Result<()> {
+        let bytes = b"cached image bytes".to_vec();
+        let (address, server) = serve_once(bytes.clone(), "200 OK")?;
+        let unique = format!(
+            "webparser-download-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        );
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/{unique}?v=1")),
+            ("download".into(), "1".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        server.join().unwrap();
+        let Response::Downloaded(path) = response else {
+            panic!("expected downloaded file");
+        };
+        let path = PathBuf::from(path);
+        let cache = std::env::temp_dir().join("Rainmeter-Cache");
+        assert_eq!(path.parent(), Some(cache.as_path()));
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some(unique.as_str())
+        );
+        assert_eq!(fs::read(&path)?, bytes);
+        fs::remove_file(path)?;
         Ok(())
     }
 }

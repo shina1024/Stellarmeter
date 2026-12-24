@@ -51,8 +51,12 @@ impl Measures {
                 let Source::Web(web) = &mut measure.source else {
                     continue;
                 };
-                if section.name == name || web.parent() == Some(name) {
-                    web.value.clear();
+                if section.name == name
+                    || web
+                        .parent()
+                        .is_some_and(|parent| parent.eq_ignore_ascii_case(name))
+                {
+                    web.reset();
                     self.values
                         .insert(section.name.clone(), measure.web_reading()?);
                 }
@@ -73,6 +77,9 @@ impl Measures {
             return Ok(Vec::new());
         };
         let Some(response) = response else {
+            if job.is_download() {
+                return self.download_failure(root, job);
+            }
             return Ok(action(&self.entries[root].0, "onconnecterroraction")
                 .map(|command| MeasureUpdate {
                     name: name.into(),
@@ -81,30 +88,55 @@ impl Measures {
                 .into_iter()
                 .collect());
         };
+        if job.is_download() {
+            return match response {
+                Response::Downloaded(path) => self.download_success(root, job, path),
+                Response::DownloadError(_)
+                | Response::Captures(_)
+                | Response::Json(_)
+                | Response::ParseError(_) => self.download_failure(root, job),
+            };
+        }
         let results = if job.json {
             let data = match response {
                 Response::Json(data) => Some(data),
                 _ => None,
             };
-            self.json_results(root, data)
+            self.json_results(root, data, job)
         } else {
             let captures = match response {
                 Response::Captures(data) => Some(data.as_slice()),
                 _ => None,
             };
-            self.capture_results(root, name, captures)
+            self.capture_results(root, name, captures, job)
         };
         let mut updated = Vec::with_capacity(results.len());
         for (index, success) in results {
             let (section, measure) = &mut self.entries[index];
+            let (downloads, download_error) = match &mut measure.source {
+                Source::Web(web) => (web.download_enabled(), web.take_download_error()),
+                _ => (false, false),
+            };
             let next = measure.web_reading()?;
             let prev = &self.values[&section.name];
             let changed = prev.value != next.value || prev.text != next.text;
             self.values.insert(section.name.clone(), next);
             let mut actions = measure.events.received(section, &self.values, changed)?;
-            if !success && let Some(error) = action(section, "onregexperroraction") {
-                actions.push(error.clone());
+            if download_error {
+                if let Some(error) = action(section, "ondownloaderroraction") {
+                    actions.push(error.clone());
+                }
+            } else if !success {
+                if let Some(error) = action(section, "onregexperroraction") {
+                    actions.push(error.clone());
+                } else if root == index
+                    && !downloads
+                    && let Some(finish) = action(section, "finishaction")
+                {
+                    actions.push(finish.clone());
+                }
             } else if root == index
+                && !downloads
                 && let Some(finish) = action(section, "finishaction")
             {
                 actions.push(finish.clone());
@@ -117,11 +149,56 @@ impl Measures {
         Ok(updated)
     }
 
+    fn download_success(
+        &mut self,
+        index: usize,
+        job: &Arc<Request>,
+        path: &str,
+    ) -> Result<Vec<MeasureUpdate>> {
+        let (section, measure) = &mut self.entries[index];
+        let Source::Web(web) = &mut measure.source else {
+            return Ok(Vec::new());
+        };
+        web.finish_download(job, path.to_owned());
+        let next = measure.web_reading()?;
+        let prev = &self.values[&section.name];
+        let changed = prev.value != next.value || prev.text != next.text;
+        self.values.insert(section.name.clone(), next);
+        let mut actions = measure.events.received(section, &self.values, changed)?;
+        if let Some(finish) = action(section, "finishaction") {
+            actions.push(finish.clone());
+        }
+        Ok(vec![MeasureUpdate {
+            name: section.name.clone(),
+            actions,
+        }])
+    }
+
+    fn download_failure(&mut self, index: usize, job: &Arc<Request>) -> Result<Vec<MeasureUpdate>> {
+        let (section, measure) = &mut self.entries[index];
+        if let Source::Web(web) = &mut measure.source {
+            web.fail_download(job);
+        }
+        let next = measure.web_reading()?;
+        let prev = &self.values[&section.name];
+        let changed = prev.value != next.value || prev.text != next.text;
+        self.values.insert(section.name.clone(), next);
+        let mut actions = measure.events.received(section, &self.values, changed)?;
+        if let Some(error) = action(section, "ondownloaderroraction") {
+            actions.push(error.clone());
+        }
+        Ok(vec![MeasureUpdate {
+            name: section.name.clone(),
+            actions,
+        }])
+    }
+
     fn capture_results(
         &mut self,
         root: usize,
         name: &str,
         data: Option<&[String]>,
+        job: &Arc<Request>,
     ) -> Vec<(usize, bool)> {
         self.entries
             .iter_mut()
@@ -131,7 +208,7 @@ impl Measures {
                     return None;
                 };
                 (enabled(section) && (index == root || web.parent() == Some(name)))
-                    .then(|| (index, web.apply(data)))
+                    .then(|| (index, web.apply_capture(data, Some(job.as_ref()))))
             })
             .collect()
     }
@@ -140,6 +217,7 @@ impl Measures {
         &mut self,
         root: usize,
         data: Option<&serde_json::Value>,
+        job: &Arc<Request>,
     ) -> Vec<(usize, bool)> {
         let mut children = HashMap::<String, Vec<usize>>::new();
         for (i, (section, measure)) in self.entries.iter().enumerate() {
@@ -157,7 +235,7 @@ impl Measures {
             let Source::Web(web) = &mut measure.source else {
                 continue;
             };
-            let node = web.apply_json(parent);
+            let node = web.apply_json_capture(parent, Some(job.as_ref()));
             results.push((index, node.is_some()));
             if let Some(node) = node
                 && let Some(list) = children.remove(&section.name)

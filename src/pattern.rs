@@ -121,4 +121,19 @@ mod tests {
         assert!(result.is_err());
         Ok(())
     }
+
+    #[test]
+    fn ungreedy_flag_makes_capture_stop_at_markup() -> Result<()> {
+        let pattern = Pattern::new("(?siU)image=(.*)<")?;
+        let mut groups = Vec::new();
+        pattern.for_matches(
+            "<html><body>image=image.png</body></html>",
+            |_, captures| {
+                groups.push(captures.get(1)?.unwrap_or_default().to_owned());
+                Ok(false)
+            },
+        )?;
+        assert_eq!(groups, ["image.png"]);
+        Ok(())
+    }
 }
