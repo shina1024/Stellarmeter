@@ -98,8 +98,9 @@ impl Widget {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let zoom = self.presentation.zoom;
         let mut skin = Skin::load_in(&self.path, self.skin.ini.library())?;
+        let area = desktop::bounds(window)?;
         skin.ini.set_zoom_factor(zoom);
-        skin.ini.window_position(desktop::bounds(window)?);
+        self.presentation.position_vars(area, &mut skin.ini);
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);

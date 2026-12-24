@@ -33,7 +33,7 @@ pub fn install(cx: &mut App) {
 
 pub fn open_all(mut widgets: Vec<Widget>, cx: &mut App) {
     for widget in &mut widgets {
-        widget.load_persisted_zoom();
+        widget.load_persisted_state();
     }
     let screen = cx.primary_display().map(|d| d.bounds()).unwrap_or_default();
     let sizes: Vec<_> = widgets.iter().map(Widget::window_size).collect();
@@ -93,12 +93,21 @@ impl Widget {
         Self::load_in(path, flags, None)
     }
 
-    pub fn load_persisted_zoom(&mut self) {
+    pub fn load_persisted_state(&mut self) {
         let settings = crate::config::zoom_settings();
-        let percent = crate::desktop::saved_zoom(&self.path);
+        let saved = crate::desktop::saved_state(&self.path);
+        let percent = saved.zoom;
         let zoom = settings.factor(percent);
         self.presentation.zoom_override = percent;
         self.presentation.zoom = zoom;
+        self.presentation.snap_edges_override = saved.snap_edges;
+        if let Some(value) = saved.snap_edges {
+            self.presentation.snap_edges = value;
+        }
+        self.presentation.auto_select_screen_override = saved.auto_select_screen;
+        if let Some(value) = saved.auto_select_screen {
+            self.presentation.auto_select_screen = value;
+        }
         self.skin.ini.set_zoom_factor(zoom);
     }
 
@@ -117,13 +126,15 @@ impl Widget {
         let mut skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
         skin.measures.background_files = true;
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
+        let mut presentation = desktop::Presentation::new(flags);
+        presentation.configure(&skin.config);
         Ok(Self {
             skin,
             closing: false,
             active: false,
             path,
             flags,
-            presentation: desktop::Presentation::new(flags),
+            presentation,
             tooltips: Default::default(),
             mouse_capture: None,
             file_drop: Default::default(),
@@ -172,7 +183,13 @@ impl Widget {
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Stellarmeter");
             cx.new(|cx| {
-                match desktop::setup(window, &self.path, &mut self.presentation, position) {
+                match desktop::setup(
+                    window,
+                    &self.path,
+                    &mut self.presentation,
+                    position,
+                    &self.skin.ini.displays,
+                ) {
                     Ok(file) => {
                         let mut scale = window.scale_factor();
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, cx| {
@@ -190,9 +207,16 @@ impl Widget {
                                 }
                                 if previous != area {
                                     desktop::move_to(window, area.x, area.y)?;
+                                    area = desktop::bounds(window)?;
                                 }
-                                this.skin.ini.window_position(area);
-                                desktop::save(window, &file, this.presentation.zoom_override)
+                                this.presentation.position_vars(area, &mut this.skin.ini);
+                                desktop::save(
+                                    window,
+                                    &file,
+                                    this.presentation.zoom_override,
+                                    this.presentation.snap_edges_override,
+                                    this.presentation.auto_select_screen_override,
+                                )
                             });
                             if let Err(error) = position {
                                 eprintln!("Position: {error}")
@@ -216,7 +240,7 @@ impl Widget {
                     .detach();
 
                 if let Ok(area) = desktop::bounds(window) {
-                    self.skin.ini.window_position(area);
+                    self.presentation.position_vars(area, &mut self.skin.ini);
                 }
                 self.start_timer(window, cx);
                 cx.defer_in(window, |this, window, cx| {

@@ -62,15 +62,20 @@ pub(super) fn refresh_displays(cx: &mut App) {
         if !widget.skin.ini.update_displays(&displays, area) {
             return;
         }
+        widget.presentation.set_displays(&displays, area);
+        let mut area = area;
         if widget.presentation.keep_on_screen {
             let next = displays.constrain(area);
             if next != area {
                 match desktop::move_to(window, next.x, next.y) {
-                    Ok(()) => widget.skin.ini.window_position(next),
+                    Ok(()) => area = desktop::bounds(window).unwrap_or(next),
                     Err(error) => eprintln!("Moving skin after display change: {error:#}"),
                 }
             }
         }
+        widget
+            .presentation
+            .position_vars(area, &mut widget.skin.ini);
         widget.window_event(WindowEvent::DisplayChanged, window, cx);
         cx.notify();
     });

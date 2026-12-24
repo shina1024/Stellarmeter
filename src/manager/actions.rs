@@ -102,7 +102,7 @@ impl Manager {
             handle.update(cx, Widget::close)?;
         } else {
             let mut widget = Widget::load(entry.path.clone(), self.flags)?;
-            widget.load_persisted_zoom();
+            widget.load_persisted_state();
             let origin = self.origin(window, &widget, cx);
             let manager = window.window_handle().downcast::<Self>();
             let path = entry.path.clone();

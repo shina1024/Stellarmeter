@@ -55,6 +55,14 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
             WindowAction::Draggable(Switch::Off),
         ),
         (
+            "!SnapEdgesGroup -1 Desk",
+            WindowAction::SnapEdges(Switch::Toggle),
+        ),
+        (
+            "!AutoSelectScreenGroup 1 Desk",
+            WindowAction::AutoSelectScreen(Switch::On),
+        ),
+        (
             "!SetTransparencyGroup (255 / 2) Desk",
             WindowAction::Transparency(127),
         ),
@@ -223,6 +231,8 @@ fn invalid_operands_do_not_set_window_state() {
         "!Move 42",
         "!ZPos -3",
         "!KeepOnScreen 0.5",
+        "!SnapEdges 2",
+        "!AutoSelectScreen",
         "!Move 99999999999 2",
         "!Hide target extra",
     ] {

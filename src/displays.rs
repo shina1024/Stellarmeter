@@ -122,6 +122,18 @@ impl Displays {
             .max_by_key(|m| (m.bounds.overlap(window), m.primary))
     }
 
+    pub fn current_number(&self, window: Area) -> Option<usize> {
+        self.current(window).map(|monitor| monitor.number)
+    }
+
+    pub fn work_area(&self, window: Area) -> Option<Area> {
+        self.0
+            .iter()
+            .filter(|monitor| monitor.bounds.overlap(window) > 0)
+            .max_by_key(|monitor| (monitor.bounds.overlap(window), monitor.primary))
+            .map(|monitor| monitor.work)
+    }
+
     pub fn constrain(&self, mut area: Area) -> Area {
         let covered: i64 = self
             .0

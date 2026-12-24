@@ -27,3 +27,20 @@ fn fade_interpolates_from_the_current_alpha_and_stops_at_the_target() {
     assert_eq!(interpolate(64, 128, ms(300), ms(250)), 128);
     assert_eq!(interpolate(255, 0, ms(0), ms(0)), 0);
 }
+
+#[test]
+fn skin_defaults_configure_window_toggles() {
+    let mut config = crate::ini::Options::new();
+    config.insert("defaultdraggable".into(), "0".into());
+    config.insert("defaultkeeponscreen".into(), "0".into());
+    config.insert("defaultsnapedges".into(), "0".into());
+    config.insert("defaultautoselectscreen".into(), "1".into());
+    let mut state = Presentation::new(Flags::default());
+    state.configure(&config);
+    assert!(!state.draggable);
+    assert!(!state.keep_on_screen);
+    assert!(!state.snap_edges);
+    assert!(state.auto_select_screen);
+    assert_eq!(state.snap_edges_override, None);
+    assert_eq!(state.auto_select_screen_override, None);
+}

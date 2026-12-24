@@ -217,7 +217,7 @@ fn activate(
         return Ok(());
     }
     let mut widget = Widget::load_in(selected.to_owned(), source.flags, Some(&source.library))?;
-    widget.load_persisted_zoom();
+    widget.load_persisted_state();
     let previous = active.first().and_then(|h| {
         h.update(cx, |_, window, _| {
             let bounds = crate::desktop::frame_bounds(window).ok();

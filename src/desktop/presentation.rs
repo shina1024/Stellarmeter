@@ -1,4 +1,4 @@
-use super::{bounds, handle};
+use super::{bounds, handle, snap::WindowSnap};
 use crate::{Widget, bang::WindowAction, cli::Flags};
 use anyhow::{Result, ensure};
 use gpui::{Context, Task, Window};
@@ -12,9 +12,15 @@ pub struct Presentation {
     pub draggable: bool,
     pub placement: crate::placement::Placement,
     pub keep_on_screen: bool,
+    pub snap_edges: bool,
+    pub auto_select_screen: bool,
+    pub snap_edges_override: Option<bool>,
+    pub auto_select_screen_override: Option<bool>,
     pub zoom: f32,
     pub zoom_override: Option<u16>,
     pub(super) z: i8,
+    selected_display: Option<usize>,
+    snap: Option<WindowSnap>,
     original: u32,
     through: bool,
     visible: bool,
@@ -50,9 +56,15 @@ impl Presentation {
             draggable: true,
             placement: Default::default(),
             keep_on_screen: true,
+            snap_edges: true,
+            auto_select_screen: false,
+            snap_edges_override: None,
+            auto_select_screen_override: None,
             zoom: 1.0,
             zoom_override: None,
             z: if flags.desktop { -2 } else { 0 },
+            selected_display: None,
+            snap: None,
             original: 0,
             through: flags.through,
             visible: true,
@@ -69,6 +81,99 @@ impl Presentation {
         // SAFETY: hwnd belongs to the GPUI window being configured on this thread.
         self.original = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & CONTROLLED;
         self.styles(hwnd)
+    }
+
+    pub fn configure(&mut self, config: &crate::ini::Options) {
+        let flag = |keys: &[&str], default: bool| {
+            keys.iter()
+                .find_map(|key| config.get(*key))
+                .and_then(|raw| crate::formula::number(raw).ok())
+                .map_or(default, |value| value != 0.)
+        };
+        self.draggable = flag(&["defaultdraggable", "draggable"], true);
+        self.keep_on_screen = flag(&["defaultkeeponscreen", "keeponscreen"], true);
+        self.snap_edges = flag(&["defaultsnapedges", "snapedges"], true);
+        self.auto_select_screen = flag(&["defaultautoselectscreen", "autoselectscreen"], false);
+    }
+
+    pub(super) fn install_snap(
+        &mut self,
+        hwnd: HWND,
+        displays: &crate::displays::Displays,
+        selected_display: Option<usize>,
+    ) -> Result<()> {
+        self.selected_display = selected_display;
+        self.snap = Some(WindowSnap::new(
+            hwnd,
+            self.snap_edges,
+            self.keep_on_screen,
+            displays.clone(),
+        )?);
+        Ok(())
+    }
+
+    pub fn set_displays(
+        &mut self,
+        displays: &crate::displays::Displays,
+        area: crate::displays::Area,
+    ) {
+        if let Some(snap) = &mut self.snap {
+            snap.set_displays(displays.clone());
+        }
+        let current = displays.current_number(area);
+        if self.auto_select_screen || self.selected_display.is_none() {
+            self.selected_display = current;
+        }
+        if self
+            .selected_display
+            .and_then(|number| displays.get(Some(number)))
+            .is_none()
+        {
+            self.selected_display = current;
+        }
+    }
+
+    pub fn position_vars(&mut self, area: crate::displays::Area, ini: &mut crate::ini::Ini) {
+        let current = ini.displays.current_number(area);
+        if self.auto_select_screen || self.selected_display.is_none() {
+            self.selected_display = current;
+        }
+        if self
+            .selected_display
+            .and_then(|number| ini.displays.get(Some(number)))
+            .is_none()
+        {
+            self.selected_display = current;
+        }
+        ini.window_position_on(area, self.selected_display);
+    }
+
+    fn set_snap_edges(&mut self, enabled: bool) {
+        self.snap_edges = enabled;
+        self.snap_edges_override = Some(enabled);
+        if let Some(snap) = &mut self.snap {
+            snap.set_snap_edges(enabled);
+        }
+    }
+
+    fn set_auto_select_screen(
+        &mut self,
+        enabled: bool,
+        area: crate::displays::Area,
+        displays: &crate::displays::Displays,
+    ) {
+        self.auto_select_screen = enabled;
+        self.auto_select_screen_override = Some(enabled);
+        if enabled || self.selected_display.is_none() {
+            self.selected_display = displays.current_number(area);
+        }
+    }
+
+    fn set_keep_on_screen(&mut self, enabled: bool) {
+        self.keep_on_screen = enabled;
+        if let Some(snap) = &mut self.snap {
+            snap.set_keep_on_screen(enabled);
+        }
     }
 
     pub(super) fn accepts_hover(&self) -> bool {
@@ -258,7 +363,13 @@ impl Widget {
         self.skin.ini.set_zoom_factor(zoom);
         window.resize(self.window_size());
         if let Ok(file) = crate::desktop::position_file(&self.path)
-            && let Err(error) = crate::desktop::save(window, &file, percent)
+            && let Err(error) = crate::desktop::save(
+                window,
+                &file,
+                percent,
+                self.presentation.snap_edges_override,
+                self.presentation.auto_select_screen_override,
+            )
         {
             eprintln!("Save zoom: {error:#}");
         }
@@ -271,7 +382,8 @@ impl Widget {
             area = self.skin.ini.displays.constrain(area);
         }
         super::move_to(window, area.x, area.y)?;
-        self.skin.ini.window_position(bounds(window)?);
+        let area = bounds(window)?;
+        self.presentation.position_vars(area, &mut self.skin.ini);
         Ok(())
     }
 
@@ -330,9 +442,40 @@ impl Widget {
             }
             WindowAction::ZPos(_) => (),
             WindowAction::KeepOnScreen(mode) => {
-                state.keep_on_screen = mode.apply(state.keep_on_screen);
+                state.set_keep_on_screen(mode.apply(state.keep_on_screen));
                 if state.keep_on_screen {
                     self.move_skin(window, bounds(window)?)?;
+                }
+            }
+            WindowAction::SnapEdges(mode) => {
+                state.set_snap_edges(mode.apply(state.snap_edges));
+                if let Ok(file) = crate::desktop::position_file(&self.path)
+                    && let Err(error) = crate::desktop::save(
+                        window,
+                        &file,
+                        self.presentation.zoom_override,
+                        self.presentation.snap_edges_override,
+                        self.presentation.auto_select_screen_override,
+                    )
+                {
+                    eprintln!("Save settings: {error:#}");
+                }
+            }
+            WindowAction::AutoSelectScreen(mode) => {
+                let area = bounds(window)?;
+                let enabled = mode.apply(state.auto_select_screen);
+                state.set_auto_select_screen(enabled, area, &self.skin.ini.displays);
+                self.presentation.position_vars(area, &mut self.skin.ini);
+                if let Ok(file) = crate::desktop::position_file(&self.path)
+                    && let Err(error) = crate::desktop::save(
+                        window,
+                        &file,
+                        self.presentation.zoom_override,
+                        self.presentation.snap_edges_override,
+                        self.presentation.auto_select_screen_override,
+                    )
+                {
+                    eprintln!("Save settings: {error:#}");
                 }
             }
             WindowAction::Position(position, anchor) => {

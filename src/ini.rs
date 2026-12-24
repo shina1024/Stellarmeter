@@ -311,7 +311,13 @@ impl Ini {
     }
 
     pub fn window_position(&mut self, area: crate::displays::Area) {
-        self.displays.position(&mut self.builtins, area, self.zoom);
+        let selected = self.displays.current_number(area);
+        self.window_position_on(area, selected);
+    }
+
+    pub fn window_position_on(&mut self, area: crate::displays::Area, selected: Option<usize>) {
+        self.displays
+            .position_selected(&mut self.builtins, area, self.zoom, selected);
     }
 
     pub fn set_zoom_factor(&mut self, zoom: f32) {

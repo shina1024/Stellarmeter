@@ -25,6 +25,10 @@ const ID_QUIT: u32 = 1005;
 const ID_ZOOM_DEFAULT: u32 = 1100;
 const ID_ZOOM_BASE: u32 = 1101;
 const ID_ZOOM_CUSTOM: u32 = 1109;
+const ID_DRAGGABLE: u32 = 1200;
+const ID_SNAP_EDGES: u32 = 1201;
+const ID_KEEP_ON_SCREEN: u32 = 1202;
+const ID_AUTO_SELECT_SCREEN: u32 = 1203;
 const ID_VARIANT_BASE: u32 = 2000;
 const ID_CUSTOM_BASE: u32 = 3000;
 const ZOOMS: [u16; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
@@ -60,6 +64,17 @@ fn append_item(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u32, text: &str) -> Resu
 fn append_separator(menu: HMENU) -> Result<()> {
     // SAFETY: menu is live; separator items ignore the id and text arguments.
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())? };
+    Ok(())
+}
+
+fn append_toggle(menu: HMENU, id: u32, text: &str, checked: bool) -> Result<()> {
+    append_item(menu, MF_STRING, id, text)?;
+    if checked {
+        // SAFETY: menu is live and id identifies the item just appended.
+        unsafe {
+            CheckMenuItem(menu, id, MF_CHECKED.0);
+        }
+    }
     Ok(())
 }
 
@@ -163,6 +178,31 @@ fn build_menu(
 
     let zoom_settings = crate::config::zoom_settings();
     let settings_menu = Menu::new()?;
+    append_toggle(
+        settings_menu.0,
+        ID_DRAGGABLE,
+        "Draggable",
+        widget.presentation.draggable,
+    )?;
+    append_toggle(
+        settings_menu.0,
+        ID_SNAP_EDGES,
+        "Snap to edges",
+        widget.presentation.snap_edges,
+    )?;
+    append_toggle(
+        settings_menu.0,
+        ID_KEEP_ON_SCREEN,
+        "Keep on screen",
+        widget.presentation.keep_on_screen,
+    )?;
+    append_toggle(
+        settings_menu.0,
+        ID_AUTO_SELECT_SCREEN,
+        "Auto-select monitor",
+        widget.presentation.auto_select_screen,
+    )?;
+    append_separator(settings_menu.0)?;
     let zoom_menu = Menu::new()?;
     let current = (widget.presentation.zoom * 100.0).round() as u16;
     for (index, (id, label, checked)) in
@@ -305,6 +345,12 @@ fn execute_command(
         ID_REFRESH_ALL => widget.run_action("rainmeter", "[!RefreshApp]", window, cx),
         ID_UNLOAD => widget.run_action("rainmeter", "[!DeactivateConfig]", window, cx),
         ID_QUIT => widget.run_action("rainmeter", "[!Quit]", window, cx),
+        ID_DRAGGABLE => widget.run_action("rainmeter", "[!Draggable -1]", window, cx),
+        ID_SNAP_EDGES => widget.run_action("rainmeter", "[!SnapEdges -1]", window, cx),
+        ID_KEEP_ON_SCREEN => widget.run_action("rainmeter", "[!KeepOnScreen -1]", window, cx),
+        ID_AUTO_SELECT_SCREEN => {
+            widget.run_action("rainmeter", "[!AutoSelectScreen -1]", window, cx)
+        }
         ID_ZOOM_DEFAULT => widget.run_action("rainmeter", "[!SetZoomFactor Default]", window, cx),
         id if (ID_ZOOM_BASE..ID_ZOOM_BASE + ZOOMS.len() as u32).contains(&id) => {
             let percent = ZOOMS[(id - ID_ZOOM_BASE) as usize];

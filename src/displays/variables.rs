@@ -75,7 +75,20 @@ impl Displays {
     }
 
     pub fn position(&self, vars: &mut Options, window: Area, zoom: f32) {
-        let factor = if let Some(display) = self.current(window) {
+        self.position_selected(vars, window, zoom, self.current_number(window));
+    }
+
+    pub fn position_selected(
+        &self,
+        vars: &mut Options,
+        window: Area,
+        zoom: f32,
+        selected: Option<usize>,
+    ) {
+        let display = selected
+            .and_then(|number| self.get(Some(number)))
+            .or_else(|| self.current(window));
+        let factor = if let Some(display) = display {
             if vars
                 .get("$displaynumber")
                 .and_then(|s| s.parse::<usize>().ok())
@@ -275,6 +288,41 @@ mod tests {
         assert_eq!(vars["pscreenareax"], "0");
         assert_eq!(vars["$skinx"], "-112");
         assert_eq!(vars["$display1physicalw"], "1600");
+    }
+
+    #[test]
+    fn selected_display_can_stay_locked_while_the_window_moves() {
+        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let mut vars = Options::new();
+        screens.populate(&mut vars);
+        screens.position_selected(
+            &mut vars,
+            Area {
+                x: -112,
+                y: 30,
+                w: 140,
+                h: 75,
+            },
+            1.0,
+            Some(2),
+        );
+        assert_eq!(vars["$displaynumber"], "2");
+        assert_eq!(vars["screenareax"], "0");
+        assert_eq!(vars["$skinx"], "-112");
+        assert_eq!(
+            screens.work_area(Area {
+                x: -100,
+                y: 30,
+                w: 140,
+                h: 75,
+            }),
+            Some(Area {
+                x: -1600,
+                y: 0,
+                w: 1600,
+                h: 862,
+            })
+        );
     }
 
     #[test]

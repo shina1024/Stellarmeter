@@ -18,6 +18,8 @@ pub enum WindowAction {
     Position(Coordinates, Option<Coordinates>),
     Anchor(Coordinates),
     KeepOnScreen(Switch),
+    SnapEdges(Switch),
+    AutoSelectScreen(Switch),
     Blur(Switch),
     AddBlur,
     RemoveBlur,
@@ -47,7 +49,8 @@ pub(super) fn arity(verb: &str) -> Option<usize> {
         "show" | "hide" | "toggle" | "showfade" | "hidefade" | "togglefade" => 0,
         "showblur" | "hideblur" | "toggleblur" => 0,
         "fadeduration" | "settransparency" | "draggable" | "clickthrough" | "zpos"
-        | "keeponscreen" | "addblur" | "removeblur" | "setzoomfactor" => 1,
+        | "keeponscreen" | "snapedges" | "autoselectscreen" | "addblur" | "removeblur"
+        | "setzoomfactor" => 1,
         "move" | "setwindowposition" | "setanchor" => 2,
         _ => return None,
     })
@@ -82,6 +85,8 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
         ("draggable", [value]) => WindowAction::Draggable(switch(value)?),
         ("clickthrough", [value]) => WindowAction::ClickThrough(switch(value)?),
         ("keeponscreen", [value]) => WindowAction::KeepOnScreen(switch(value)?),
+        ("snapedges", [value]) => WindowAction::SnapEdges(switch(value)?),
+        ("autoselectscreen", [value]) => WindowAction::AutoSelectScreen(switch(value)?),
         ("zpos", [value]) => {
             let level = number(value)?;
             ensure!(

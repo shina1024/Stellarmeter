@@ -5,6 +5,7 @@ pub(crate) mod menu;
 pub(crate) mod mouse_capture;
 pub(crate) mod occlusion;
 mod presentation;
+mod snap;
 pub(crate) mod sound;
 pub(crate) mod wallpaper;
 use anyhow::{Context, Result, bail};
@@ -46,6 +47,15 @@ struct Saved {
     x: i32,
     y: i32,
     zoom: Option<u16>,
+    snap_edges: Option<bool>,
+    auto_select_screen: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct Persisted {
+    pub zoom: Option<u16>,
+    pub snap_edges: Option<bool>,
+    pub auto_select_screen: Option<bool>,
 }
 
 fn decode(data: &str) -> Option<Saved> {
@@ -56,7 +66,20 @@ fn decode(data: &str) -> Option<Saved> {
         .next()
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|zoom| (10..=500).contains(zoom));
-    Some(Saved { x, y, zoom })
+    let flag = |value: Option<&str>| match value.map(str::trim) {
+        Some("0") => Some(false),
+        Some("1") => Some(true),
+        _ => None,
+    };
+    let snap_edges = flag(parts.next());
+    let auto_select_screen = flag(parts.next());
+    Some(Saved {
+        x,
+        y,
+        zoom,
+        snap_edges,
+        auto_select_screen,
+    })
 }
 
 fn read(file: &Path) -> Option<Saved> {
@@ -76,8 +99,15 @@ fn restore(file: &Path) -> Option<(i32, i32)> {
     (!monitor.is_invalid()).then_some((saved.x, saved.y))
 }
 
-pub fn saved_zoom(path: &Path) -> Option<u16> {
-    read(&position_file(path).ok()?).and_then(|saved| saved.zoom)
+pub fn saved_state(path: &Path) -> Persisted {
+    let Some(saved) = position_file(path).ok().and_then(|file| read(&file)) else {
+        return Persisted::default();
+    };
+    Persisted {
+        zoom: saved.zoom,
+        snap_edges: saved.snap_edges,
+        auto_select_screen: saved.auto_select_screen,
+    }
 }
 
 pub fn setup(
@@ -85,6 +115,7 @@ pub fn setup(
     path: &Path,
     state: &mut Presentation,
     position: Option<(i32, i32)>,
+    displays: &crate::displays::Displays,
 ) -> Result<PathBuf> {
     let hwnd = handle(window)?;
     let file = position_file(path)?;
@@ -117,6 +148,8 @@ pub fn setup(
         }
         SetWindowPos(hwnd, Some(z), x, y, 0, 0, flags)?;
     }
+    let area = bounds(window)?;
+    state.install_snap(hwnd, displays, displays.current_number(area))?;
     Ok(file)
 }
 
@@ -166,11 +199,34 @@ pub fn frame_bounds(window: &Window) -> Result<crate::displays::Area> {
     Ok(bounds.into())
 }
 
-pub fn save(window: &Window, file: &Path, zoom: Option<u16>) -> Result<()> {
+pub fn save(
+    window: &Window,
+    file: &Path,
+    zoom: Option<u16>,
+    snap_edges: Option<bool>,
+    auto_select_screen: Option<bool>,
+) -> Result<()> {
     let bounds = frame_bounds(window)?;
-    let data = match zoom {
-        Some(zoom) => format!("{},{},{}", bounds.x, bounds.y, zoom),
-        None => format!("{},{}", bounds.x, bounds.y),
+    let data = if snap_edges.is_none() && auto_select_screen.is_none() {
+        match zoom {
+            Some(zoom) => format!("{},{},{}", bounds.x, bounds.y, zoom),
+            None => format!("{},{}", bounds.x, bounds.y),
+        }
+    } else {
+        let zoom = zoom.map(|zoom| zoom.to_string()).unwrap_or_default();
+        let flag = |value: Option<bool>| match value {
+            Some(true) => "1",
+            Some(false) => "0",
+            None => "",
+        };
+        format!(
+            "{},{},{},{},{}",
+            bounds.x,
+            bounds.y,
+            zoom,
+            flag(snap_edges),
+            flag(auto_select_screen)
+        )
     };
     if fs::read_to_string(file).ok().as_ref() != Some(&data) {
         fs::create_dir_all(file.parent().context("missing settings directory")?)?;
@@ -189,6 +245,16 @@ mod tests {
         assert_eq!((old.x, old.y, old.zoom), (10, -20, None));
         let zoomed = decode("10,-20,150").expect("zoomed position");
         assert_eq!((zoomed.x, zoomed.y, zoomed.zoom), (10, -20, Some(150)));
+        let flags = decode("10,-20,,0,1").expect("flag state");
+        assert_eq!(
+            (flags.zoom, flags.snap_edges, flags.auto_select_screen),
+            (None, Some(false), Some(true))
+        );
+        let both = decode("10,-20,125,1,0").expect("zoomed flag state");
+        assert_eq!(
+            (both.zoom, both.snap_edges, both.auto_select_screen),
+            (Some(125), Some(true), Some(false))
+        );
         assert_eq!(decode("10,-20,5").and_then(|saved| saved.zoom), None);
         assert_eq!(decode("10,-20,500").and_then(|saved| saved.zoom), Some(500));
         assert!(decode("bad").is_none());
