@@ -2,10 +2,12 @@ mod tooltip;
 pub use tooltip::Tooltips;
 pub(crate) mod keys;
 pub(crate) mod menu;
+pub(crate) mod mouse_capture;
 pub(crate) mod occlusion;
 mod presentation;
 use anyhow::{Context, Result, bail};
 use gpui::Window;
+pub use mouse_capture::{CaptureResult, MouseCapture};
 pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{

@@ -237,6 +237,16 @@ impl Bang {
             };
             return Ok(Self::Command(target.to_ascii_lowercase(), action));
         }
+        if let Some(verb) = command.strip_prefix("mouse:") {
+            let action = match verb {
+                "startcapture" => "StartCapture",
+                "stopcapture" => "StopCapture",
+                _ => bail!("unknown Mouse bang"),
+            };
+            ensure!(args.len() <= 1, "too many arguments for !Mouse:{verb}");
+            let target = args.first().copied().unwrap_or(current);
+            return Ok(Self::Command(target.to_ascii_lowercase(), action.into()));
+        }
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
         }
@@ -446,6 +456,42 @@ mod tests {
             bail!("expected kill command")
         };
         assert_eq!((name.as_str(), action.as_str()), ("runner", "Kill"));
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_capture_bangs_accept_target_and_current_section() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        for (command, expected_name, expected_action) in [
+            ("!Mouse:StartCapture Pointer", "pointer", "StartCapture"),
+            ("!Mouse:StartCapture", "current", "StartCapture"),
+            ("!Mouse:StopCapture Pointer", "pointer", "StopCapture"),
+            ("!Mouse:StopCapture", "current", "StopCapture"),
+        ] {
+            let Bang::Command(name, action) = Bang::parse(command, "current", &values, &ini)?
+            else {
+                bail!("expected Mouse command for {command}");
+            };
+            assert_eq!(
+                (name.as_str(), action.as_str()),
+                (expected_name, expected_action)
+            );
+        }
+        assert!(Bang::parse("!Mouse:Unknown", "current", &values, &ini).is_err());
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
+            r"!Mouse:StartCapture Pointer Suite\Clock",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected targeted Mouse command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(
+            matches!(*inner, Bang::Command(name, action) if name == "pointer" && action == "StartCapture")
+        );
         Ok(())
     }
 

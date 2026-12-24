@@ -373,19 +373,67 @@ impl Measures {
         })
     }
 
-    pub fn mouse_command(&mut self, name: &str, action: &str) -> Result<bool> {
-        let Some((_, measure)) = self
+    pub fn mouse_measure_active(&self, name: &str) -> bool {
+        self.entries.iter().any(|(section, measure)| {
+            section.name.eq_ignore_ascii_case(name)
+                && matches!(measure.source, Source::Mouse(_))
+                && !section.enabled("paused")
+                && !section.enabled("disabled")
+        })
+    }
+
+    pub fn mouse_command(
+        &mut self,
+        name: &str,
+        action: &str,
+    ) -> Result<Option<crate::measure::MouseCommandResult>> {
+        let Some((section, measure)) = self
             .entries
             .iter_mut()
             .find(|(section, _)| section.name == name)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Source::Mouse(mouse) = &mut measure.source else {
-            return Ok(false);
+            return Ok(None);
         };
-        mouse.command(action)?;
-        Ok(true)
+        let command = mouse.command(&section.name, action)?;
+        if matches!(
+            command,
+            crate::measure::MouseCommandResult::Capture(
+                crate::measure::MouseCaptureCommand::Start { .. }
+            )
+        ) && (section.enabled("paused") || section.enabled("disabled"))
+        {
+            anyhow::bail!("Mouse measure [{}] is paused or disabled", section.name);
+        }
+        Ok(Some(command))
+    }
+
+    pub fn mouse_capture_event(
+        &self,
+        name: &str,
+        button: &str,
+    ) -> Option<crate::measure::MouseEvent> {
+        let (section, measure) = self
+            .entries
+            .iter()
+            .find(|(section, _)| section.name.eq_ignore_ascii_case(name))?;
+        if section.enabled("paused") || section.enabled("disabled") {
+            return None;
+        }
+        let Source::Mouse(mouse) = &measure.source else {
+            return None;
+        };
+        let action = section
+            .options
+            .get(&format!("{button}mouseupaction"))
+            .filter(|value| !value.is_empty())?;
+        Some(crate::measure::MouseEvent {
+            name: section.name.clone(),
+            action: action.clone(),
+            relative_to_skin: mouse.relative_to_skin,
+        })
     }
 
     pub fn mouse_events(&mut self, event: &str) -> Vec<crate::measure::MouseEvent> {

@@ -50,6 +50,8 @@ fn local_arity(name: &str) -> Option<usize> {
         | "runcommand:run"
         | "runcommand:close"
         | "runcommand:kill"
+        | "mouse:startcapture"
+        | "mouse:stopcapture"
         | "nowplaying:play"
         | "nowplaying:pause"
         | "nowplaying:toggleplay"

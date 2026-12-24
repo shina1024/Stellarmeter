@@ -63,3 +63,83 @@ Text=Mouse
     );
     Ok(())
 }
+
+#[test]
+fn mouse_capture_bangs_emit_commands_and_require_active_measure() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Pointer]
+Measure=Mouse
+RequireDragging=1
+RelativeToSkin=0
+CaptureOverlayColor=0,0,0,64
+CaptureOverlayCursorName=CROSS
+LeftMouseUpAction=[!SetVariable Captured "$MouseX$,$MouseY$"]
+[Label]
+Meter=String
+Text=Mouse
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+
+    let effects = skin.execute("!Mouse:StartCapture Pointer", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Start {
+            name,
+            overlay,
+            cursor,
+            relative_to_skin,
+        }] if name == "pointer" && *overlay == 64 && cursor == "CROSS" && !relative_to_skin
+    ));
+    let effects = skin.execute(
+        r#"!CommandMeasure Pointer "StartCapture""#,
+        "label",
+        morning(),
+    )?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Start { .. }]
+    ));
+    let event = skin
+        .measures
+        .mouse_capture_event("pointer", "left")
+        .expect("expected capture event");
+    assert_eq!(
+        event.action,
+        r#"[!SetVariable Captured "$MouseX$,$MouseY$"]"#
+    );
+    let effects = skin.execute("!Mouse:StopCapture Pointer", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"
+    ));
+
+    let effects = skin.execute("!PauseMeasure Pointer", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"
+    ));
+    assert!(
+        skin.execute("!Mouse:StartCapture Pointer", "label", morning())
+            .is_err()
+    );
+    let effects = skin.execute(
+        "[!DisableMeasure Pointer][!EnableMeasure Pointer]",
+        "label",
+        morning(),
+    )?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"
+    ));
+    let effects = skin.execute("!Mouse:StopCapture Pointer", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Stop { .. }]
+    ));
+    Ok(())
+}

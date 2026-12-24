@@ -62,6 +62,8 @@ Counter.ini は定期更新を使わず、+1、-1、Reset、またはバーを�
 
 Focus.ini の下段をクリックして文字を入力し、Enter で確定、Esc で取り消します。入力内容はメモリ内にのみ保持します。
 
+Mouse.ini はポインターの移動・ドラッグ・ホイール・右クリックと、デスクトップ全体のクリック取得を試す例です。Capture next desktop click を押した後のクリック位置を表示し、Esc で取得を取り消します。
+
 Media.ini は Windows の現在のメディアセッションから曲名、アーティスト、アルバム、再生位置、長さ、状態を表示します。Previous、Play / Pause、Next の各ボタンで再生を操作できます。Windows のメディアセッションを使うため、再生中のアプリがない場合は空の表示になります。
 
 Studio の Controls.ini は操作パネルと時計を一緒に開きます。Load / unload で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。Fade は表示・非表示の切り替え、Dim は半透明化、Restore は通常表示への復帰です。色見本を押すと時計の色が変わります。
@@ -164,7 +166,7 @@ cargo run -- --check examples/Agenda.ini
 - Registry は Windows レジストリを読み取り専用で開きます。`RegHKey` は HKCU（既定）、HKLM、HKCR、HKCC、HKU と各正式名に対応します。`RegKey` と `RegValue` で文字列・複数文字列・DWORD・QWORD・バイナリを取得でき、`RegValue` を省くと既定値を読みます。`OutputType=SubKeyList` / `ValueList`、`OutputDelimiter`、`NumberConversionFormat=Locale` にも対応します。HKEY_PERFORMANCE_DATA と HKEY_DYN_DATA は未対応です。
 - ResMon は `ResCountType` に `GDI`（既定）、`USER`、`HANDLE`、`WINDOW` を指定し、GUI リソース、ハンドル、ウィンドウの数を取得します。`ProcessName` を指定すると対象を実行ファイル名で絞り込めます。従来の `Measure=Plugin` + `Plugin=ResMon.dll` も使えます。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、Memory、各メモリ Measure の `Total=1`（総量）、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
-- Mouse は `MouseMoveAction`、各ボタンの Down・Up・DoubleClick・Drag、`MouseScrollUp`・`MouseScrollDown`・`MouseScrollLeft`・`MouseScrollRight` を扱います。`$MouseX$`・`$MouseY$` は `RelativeToSkin=1`（既定）でスキン左上基準、`0` でデスクトップの論理座標になります。`Delay`（既定 16 ミリ秒、0 で毎回）で移動とドラッグを間引き、`RequireDragging=1` と `!CommandMeasure 名前 "Start"`・`"Stop"` でスキン外へ続くドラッグを追跡します。デスクトップ全体のクリックを取得する `!Mouse:StartCapture`・`!Mouse:StopCapture` は未対応です。
+- Mouse は `MouseMoveAction`、各ボタンの Down・Up・DoubleClick・Drag、`MouseScrollUp`・`MouseScrollDown`・`MouseScrollLeft`・`MouseScrollRight` を扱います。`$MouseX$`・`$MouseY$` は `RelativeToSkin=1`（既定）でスキン左上基準、`0` でデスクトップの論理座標になります。`Delay`（既定 16 ミリ秒、0 で毎回）で移動とドラッグを間引き、`RequireDragging=1` と `!CommandMeasure 名前 "Start"`・`"Stop"` でスキン外へ続くドラッグを追跡します。`!Mouse:StartCapture`・`!Mouse:StopCapture` は全モニターを覆う最前面オーバーレイで次のクリックを取得し、クリックを消費して対応する Up アクションを実行します。`CaptureOverlayColor`（既定 `0,0,0,0`）と `CaptureOverlayCursorName`（既定 `ARROW`、HAND・TEXT・HELP・BUSY・CROSS・PEN・NO・サイズ変更系・UPARROW・WAIT）で表示を設定でき、Esc、Pause・Disable、スキン終了でキャンセルします。開始時に押されていたボタンは一度離すまで取得せず、新しいキャプチャ開始は既存のキャプチャを置き換えます。
 - AdvancedCPU は `CPUInclude`、`CPUExclude` にプロセス名をセミコロン区切りで指定し、プロセスの CPU 使用時間を集計します。`TopProcess=1` で最も CPU を使うプロセスの値、`TopProcess=2` でそのプロセス名を返します。`Idle` は未使用 CPU のプレースホルダーなので、通常は `CPUExclude=Idle` を指定します。従来の `Measure=Plugin` + `Plugin=AdvancedCPU.dll` も使えます。
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）

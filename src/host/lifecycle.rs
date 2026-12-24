@@ -62,11 +62,13 @@ impl Widget {
         for request in effects.timers {
             self.schedule(request, window, cx);
         }
+        self.apply_mouse_capture(std::mem::take(&mut effects.mouse_capture), window, cx);
         if let Some(prompt) = effects.editor
             && let Err(error) = self.begin_edit(*prompt, window, cx)
         {
             eprintln!("InputText: {error:#}");
         }
+        self.cancel_inactive_mouse_capture();
         if effects.refresh
             && let Err(error) = self.reload(window, cx)
         {
@@ -154,6 +156,7 @@ impl Widget {
         self.jobs.clear();
         self.fields = Default::default();
         self.tooltips = Default::default();
+        self.mouse_capture = None;
         self.pings.clear();
         self.runs.clear();
         self.skin.measures.stop_runs();

@@ -1,4 +1,6 @@
+mod capture;
 mod mouse;
+pub use capture::ActiveMouseCapture;
 pub mod shape;
 use crate::{
     Widget,

@@ -7,6 +7,7 @@ mod events;
 pub(crate) mod files;
 mod looping;
 mod mouse;
+pub use mouse::{MouseCaptureCommand, MouseCommandResult};
 mod network;
 mod nowplaying;
 mod pdh;

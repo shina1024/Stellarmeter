@@ -17,6 +17,7 @@ pub struct Effects {
     pub writes: Vec<crate::persist::Change>,
     pub keys: Vec<crate::desktop::keys::Key>,
     pub window_messages: Vec<crate::measure::window::SendRequest>,
+    pub mouse_capture: Vec<crate::measure::MouseCaptureCommand>,
     pub editor: Option<Box<crate::editor::Prompt>>,
     pub context_menu: Option<crate::desktop::menu::Kind>,
 }
@@ -90,6 +91,13 @@ impl Skin {
                         .section_mut(&section.name)
                         .insert(key.into(), value.clone());
                     section.options.insert(key.into(), value);
+                    if state && matches!(key, "paused" | "disabled") {
+                        work.effects.mouse_capture.push(
+                            crate::measure::MouseCaptureCommand::Stop {
+                                name: section.name.clone(),
+                            },
+                        );
+                    }
                 }
             }
             Bang::Move(target, x, y) => {
@@ -129,7 +137,10 @@ impl Skin {
                     }
                     return Ok(());
                 }
-                if self.measures.mouse_command(&name, &action)? {
+                if let Some(result) = self.measures.mouse_command(&name, &action)? {
+                    if let crate::measure::MouseCommandResult::Capture(command) = result {
+                        work.effects.mouse_capture.push(command);
+                    }
                     return Ok(());
                 }
                 if self.measures.web_command(&name, &action)? {

@@ -301,6 +301,60 @@ LeftMouseDownAction=[!SetVariable State disabled]
 }
 
 #[test]
+fn mouse_capture_commands_require_active_measure_and_bypass_require_dragging() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Active]
+Measure=Mouse
+RequireDragging=1
+RelativeToSkin=0
+CaptureOverlayColor=0,0,0,64
+CaptureOverlayCursorName=CROSS
+LeftMouseUpAction=[!SetVariable State captured]
+[Paused]
+Measure=Mouse
+Paused=1
+[Disabled]
+Measure=Mouse
+Disabled=1
+"#,
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    assert!(measures.mouse_measure_active("active"));
+    assert!(!measures.mouse_measure_active("paused"));
+    assert!(!measures.mouse_measure_active("disabled"));
+    let Some(MouseCommandResult::Capture(MouseCaptureCommand::Start {
+        name,
+        overlay,
+        cursor,
+        relative_to_skin,
+    })) = measures.mouse_command("active", "StartCapture")?
+    else {
+        bail!("expected start capture");
+    };
+    assert_eq!(name, "active");
+    assert_eq!(overlay, 64);
+    assert_eq!(cursor, "CROSS");
+    assert!(!relative_to_skin);
+
+    let Some(event) = measures.mouse_capture_event("active", "left") else {
+        bail!("expected capture event");
+    };
+    assert_eq!(event.name, "active");
+    assert_eq!(event.action, "[!SetVariable State captured]");
+    assert!(!event.relative_to_skin);
+    assert!(measures.mouse_capture_event("active", "right").is_none());
+    assert!(measures.mouse_command("paused", "StartCapture").is_err());
+    assert!(measures.mouse_command("disabled", "StartCapture").is_err());
+    assert!(matches!(
+        measures.mouse_command("paused", "StopCapture")?,
+        Some(MouseCommandResult::Capture(MouseCaptureCommand::Stop { name })) if name == "paused"
+    ));
+    assert!(measures.mouse_command("missing", "StartCapture")?.is_none());
+    Ok(())
+}
+
+#[test]
 fn nowplaying_accepts_builtin_and_legacy_plugin_forms() -> Result<()> {
     let ini = Ini::parse(
         b"

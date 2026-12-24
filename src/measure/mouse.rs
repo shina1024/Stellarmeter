@@ -1,14 +1,34 @@
-use crate::{formula::number, ini::Options};
+use crate::{formula::number, ini::Options, meter::color};
 use anyhow::{Context, Result, bail, ensure};
 use std::time::{Duration, Instant};
 
 const DEFAULT_DELAY: u64 = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MouseCaptureCommand {
+    Start {
+        name: String,
+        overlay: u32,
+        cursor: String,
+        relative_to_skin: bool,
+    },
+    Stop {
+        name: String,
+    },
+}
+
+pub enum MouseCommandResult {
+    Handled,
+    Capture(MouseCaptureCommand),
+}
 
 #[derive(Clone, Debug)]
 pub struct Mouse {
     pub relative_to_skin: bool,
     pub require_dragging: bool,
     pub delay: Duration,
+    pub capture_overlay_color: u32,
+    pub capture_overlay_cursor: String,
     dragging: bool,
     last_move: Option<Instant>,
 }
@@ -27,10 +47,17 @@ impl Mouse {
             }
             None => Duration::from_millis(DEFAULT_DELAY),
         };
+        let capture_overlay_color = color(opts, "captureoverlaycolor", 0)?;
+        let capture_overlay_cursor = opts
+            .get("captureoverlaycursorname")
+            .cloned()
+            .unwrap_or_else(|| "ARROW".into());
         Ok(Self {
             relative_to_skin,
             require_dragging,
             delay,
+            capture_overlay_color,
+            capture_overlay_cursor,
             dragging: false,
             last_move: None,
         })
@@ -41,19 +68,29 @@ impl Mouse {
         self.last_move = previous.last_move;
     }
 
-    pub fn command(&mut self, action: &str) -> Result<()> {
+    pub fn command(&mut self, name: &str, action: &str) -> Result<MouseCommandResult> {
         match action.trim().to_ascii_lowercase().as_str() {
             "start" => {
                 self.dragging = true;
                 self.last_move = None;
+                Ok(MouseCommandResult::Handled)
             }
             "stop" => {
                 self.dragging = false;
                 self.last_move = None;
+                Ok(MouseCommandResult::Handled)
             }
+            "startcapture" => Ok(MouseCommandResult::Capture(MouseCaptureCommand::Start {
+                name: name.to_owned(),
+                overlay: self.capture_overlay_color,
+                cursor: self.capture_overlay_cursor.clone(),
+                relative_to_skin: self.relative_to_skin,
+            })),
+            "stopcapture" => Ok(MouseCommandResult::Capture(MouseCaptureCommand::Stop {
+                name: name.to_owned(),
+            })),
             _ => bail!("unknown Mouse command {action}"),
         }
-        Ok(())
     }
 
     pub fn ready(&self) -> bool {
@@ -85,17 +122,30 @@ mod tests {
         assert!(defaults.relative_to_skin);
         assert!(!defaults.require_dragging);
         assert_eq!(defaults.delay, Duration::from_millis(16));
+        assert_eq!(defaults.capture_overlay_color, 0);
+        assert_eq!(defaults.capture_overlay_cursor, "ARROW");
 
         let custom = Mouse::parse(&Options::from([
             ("relativetoskin".into(), "0".into()),
             ("requiredragging".into(), "1".into()),
             ("delay".into(), "0".into()),
+            ("captureoverlaycolor".into(), "FF000080".into()),
+            ("captureoverlaycursorname".into(), "CROSS".into()),
         ]))?;
         assert!(!custom.relative_to_skin);
         assert!(custom.require_dragging);
         assert_eq!(custom.delay, Duration::ZERO);
+        assert_eq!(custom.capture_overlay_color, 0xFF000080);
+        assert_eq!(custom.capture_overlay_cursor, "CROSS");
 
         assert!(Mouse::parse(&Options::from([("delay".into(), "-1".into())])).is_err());
+        assert!(
+            Mouse::parse(&Options::from([(
+                "captureoverlaycolor".into(),
+                "nope".into(),
+            )]))
+            .is_err()
+        );
         Ok(())
     }
 
@@ -109,16 +159,51 @@ mod tests {
         assert!(!mouse.ready());
         assert!(!mouse.movement_ready(start));
 
-        mouse.command("start")?;
+        assert!(matches!(
+            mouse.command("Mouse", "start")?,
+            MouseCommandResult::Handled
+        ));
         assert!(mouse.ready());
         assert!(mouse.movement_ready(start));
         assert!(!mouse.movement_ready(start + Duration::from_millis(49)));
         assert!(mouse.movement_ready(start + Duration::from_millis(50)));
 
-        mouse.command("stop")?;
+        assert!(matches!(
+            mouse.command("Mouse", "stop")?,
+            MouseCommandResult::Handled
+        ));
         assert!(!mouse.ready());
         assert!(!mouse.movement_ready(start + Duration::from_secs(1)));
-        assert!(mouse.command("unknown").is_err());
+        assert!(mouse.command("Mouse", "unknown").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn capture_commands_carry_the_measure_options() -> Result<()> {
+        let mut mouse = Mouse::parse(&Options::from([
+            ("relativetoskin".into(), "0".into()),
+            ("captureoverlaycolor".into(), "0,0,0,64".into()),
+            ("captureoverlaycursorname".into(), "CROSS".into()),
+        ]))?;
+        let MouseCommandResult::Capture(MouseCaptureCommand::Start {
+            name,
+            overlay,
+            cursor,
+            relative_to_skin,
+        }) = mouse.command("Pointer", "StartCapture")?
+        else {
+            bail!("expected start capture");
+        };
+        assert_eq!(name, "Pointer");
+        assert_eq!(overlay, 0x00000040);
+        assert_eq!(cursor, "CROSS");
+        assert!(!relative_to_skin);
+        let MouseCommandResult::Capture(MouseCaptureCommand::Stop { name }) =
+            mouse.command("Pointer", "StopCapture")?
+        else {
+            bail!("expected stop capture");
+        };
+        assert_eq!(name, "Pointer");
         Ok(())
     }
 }
