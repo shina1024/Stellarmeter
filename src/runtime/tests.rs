@@ -313,6 +313,22 @@ fn window_actions_are_ordered_without_deactivating_or_hiding_meters() -> Result<
 }
 
 #[test]
+fn legacy_blur_bangs_are_ordered_window_effects() -> Result<()> {
+    use crate::bang::{Switch, WindowAction::*};
+    let mut skin = example()?;
+    let effects = skin.execute(
+        r#"[!ShowBlur][!AddBlur "1,0,0,200,80"][!RemoveBlur "3,10,70,80,110"][!ToggleBlur]"#,
+        "progress",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.window,
+        [Blur(Switch::On), AddBlur, RemoveBlur, Blur(Switch::Toggle),]
+    );
+    Ok(())
+}
+
+#[test]
 fn explicit_refresh_and_close_are_distinct_window_effects() -> Result<()> {
     let mut skin = example()?;
     let action = layer(&skin, "progress").section.options["rightmouseupaction"].clone();

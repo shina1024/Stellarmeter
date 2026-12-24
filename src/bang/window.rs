@@ -18,6 +18,9 @@ pub enum WindowAction {
     Position(Coordinates, Option<Coordinates>),
     Anchor(Coordinates),
     KeepOnScreen(Switch),
+    Blur(Switch),
+    AddBlur,
+    RemoveBlur,
 }
 
 fn switch(raw: &str) -> Result<Switch> {
@@ -41,8 +44,9 @@ fn coordinate(raw: &str) -> Result<i32> {
 pub(super) fn arity(verb: &str) -> Option<usize> {
     Some(match verb {
         "show" | "hide" | "toggle" | "showfade" | "hidefade" | "togglefade" => 0,
+        "showblur" | "hideblur" | "toggleblur" => 0,
         "fadeduration" | "settransparency" | "draggable" | "clickthrough" | "zpos"
-        | "keeponscreen" => 1,
+        | "keeponscreen" | "addblur" | "removeblur" => 1,
         "move" | "setwindowposition" | "setanchor" => 2,
         _ => return None,
     })
@@ -92,6 +96,16 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
             Some(Coordinates::anchor(ax, ay)?),
         ),
         ("setanchor", [ax, ay]) => WindowAction::Anchor(Coordinates::anchor(ax, ay)?),
+        ("showblur" | "hideblur" | "toggleblur", []) => {
+            let show = match verb {
+                "showblur" => Switch::On,
+                "hideblur" => Switch::Off,
+                _ => Switch::Toggle,
+            };
+            WindowAction::Blur(show)
+        }
+        ("addblur", [_]) => WindowAction::AddBlur,
+        ("removeblur", [_]) => WindowAction::RemoveBlur,
         _ => bail!("invalid arguments for !{verb}"),
     })
 }

@@ -327,6 +327,7 @@ impl Widget {
                     },
                 )?;
             }
+            WindowAction::Blur(_) | WindowAction::AddBlur | WindowAction::RemoveBlur => (),
         }
         cx.notify();
         Ok(())

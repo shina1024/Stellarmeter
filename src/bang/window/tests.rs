@@ -63,6 +63,17 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
             "!FadeDurationGroup 0 Desk",
             WindowAction::FadeDuration(Duration::ZERO),
         ),
+        ("!ShowBlurGroup Desk", WindowAction::Blur(Switch::On)),
+        ("!HideBlurGroup Desk", WindowAction::Blur(Switch::Off)),
+        ("!ToggleBlurGroup Desk", WindowAction::Blur(Switch::Toggle)),
+        (
+            r#"!AddBlurGroup "1,0,0,200,80" Desk"#,
+            WindowAction::AddBlur,
+        ),
+        (
+            r#"!RemoveBlurGroup "3,10,70,80,110" Desk"#,
+            WindowAction::RemoveBlur,
+        ),
     ] {
         let Bang::Host(HostAction::Send(Target::Group(group), action)) = parse(command)? else {
             bail!("missing group")
@@ -78,6 +89,40 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
         parse("!Show *")?,
         Bang::Host(HostAction::Send(Target::All, _))
     ));
+    Ok(())
+}
+
+#[test]
+fn legacy_blur_bangs_accept_regions_and_optional_configs() -> Result<()> {
+    for (command, expected) in [
+        ("!ShowBlur", WindowAction::Blur(Switch::On)),
+        ("!HideBlur", WindowAction::Blur(Switch::Off)),
+        ("!ToggleBlur", WindowAction::Blur(Switch::Toggle)),
+        (r#"!AddBlur "1,0,0,200,80""#, WindowAction::AddBlur),
+        (
+            r#"!RemoveBlur "2,10,130,190,170,15""#,
+            WindowAction::RemoveBlur,
+        ),
+        ("!RainmeterShowBlur", WindowAction::Blur(Switch::On)),
+    ] {
+        assert!(
+            matches!(parse(command)?, Bang::Window(action) if action == expected),
+            "{command}"
+        );
+    }
+    for command in [
+        r#"!AddBlur "1,0,0,200,80" "Suite\Clock""#,
+        r#"!Skin:AddBlur "Suite\Clock" "1,0,0,200,80""#,
+    ] {
+        let Bang::Host(HostAction::Send(Target::Name(name), action)) = parse(command)? else {
+            bail!("missing blur target")
+        };
+        assert_eq!(name, r"Suite\Clock");
+        assert!(matches!(*action, Bang::Window(WindowAction::AddBlur)));
+    }
+    for command in ["!AddBlur", "!RemoveBlur", "!ShowBlur target extra"] {
+        assert!(parse(command).is_err(), "{command}");
+    }
     Ok(())
 }
 
