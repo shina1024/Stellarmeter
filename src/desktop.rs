@@ -5,6 +5,7 @@ pub(crate) mod menu;
 pub(crate) mod mouse_capture;
 pub(crate) mod occlusion;
 mod presentation;
+pub(crate) mod selection;
 mod snap;
 pub(crate) mod sound;
 pub(crate) mod wallpaper;
@@ -177,6 +178,10 @@ pub fn move_to(window: &Window, x: i32, y: i32) -> Result<()> {
 
 pub fn bounds(window: &Window) -> Result<crate::displays::Area> {
     let hwnd = handle(window)?;
+    handle_bounds(hwnd)
+}
+
+pub(crate) fn handle_bounds(hwnd: HWND) -> Result<crate::displays::Area> {
     let mut origin = POINT::default();
     let mut rect = RECT::default();
     // SAFETY: both output buffers are writable during the calls on the window's UI thread.
@@ -236,6 +241,30 @@ pub fn save(
     Ok(())
 }
 
+fn positioned(existing: Option<&str>, x: i32, y: i32) -> String {
+    let suffix = existing.and_then(|data| {
+        let mut parts = data.trim().splitn(3, ',');
+        parts.next()?;
+        parts.next()?;
+        parts.next()
+    });
+    match suffix {
+        Some(suffix) => format!("{x},{y},{suffix}"),
+        None => format!("{x},{y}"),
+    }
+}
+
+pub(crate) fn save_position(path: &Path, x: i32, y: i32) -> Result<()> {
+    let file = position_file(path)?;
+    let existing = fs::read_to_string(&file).ok();
+    let data = positioned(existing.as_deref(), x, y);
+    if existing.as_deref().map(str::trim) != Some(data.as_str()) {
+        fs::create_dir_all(file.parent().context("missing settings directory")?)?;
+        fs::write(file, data)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +288,13 @@ mod tests {
         assert_eq!(decode("10,-20,5").and_then(|saved| saved.zoom), None);
         assert_eq!(decode("10,-20,500").and_then(|saved| saved.zoom), Some(500));
         assert!(decode("bad").is_none());
+    }
+
+    #[test]
+    fn position_update_preserves_saved_options() {
+        assert_eq!(positioned(None, 10, 20), "10,20");
+        assert_eq!(positioned(Some("1,2"), 10, 20), "10,20");
+        assert_eq!(positioned(Some("1,2,150,1,0"), 10, 20), "10,20,150,1,0");
+        assert_eq!(positioned(Some("1,2,"), 10, 20), "10,20,");
     }
 }

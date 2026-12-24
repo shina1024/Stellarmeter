@@ -6,6 +6,8 @@ use std::{
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
+pub const DEFAULT_SELECTED_COLOR: u32 = 0xADD8E6FF;
+
 pub fn local_path(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     matches!(path.components().next(), Some(Component::Prefix(p))
@@ -85,6 +87,29 @@ pub fn zoom_settings() -> ZoomSettings {
         return ZoomSettings::default();
     };
     ZoomSettings::parse(&bytes).unwrap_or_default()
+}
+
+fn parse_selected_color(bytes: &[u8]) -> Option<u32> {
+    let ini = crate::ini::Ini::parse(bytes).ok()?;
+    let (_, section) = ini
+        .sections
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("rainmeter"))?;
+    let raw = section.get("selectedcolor")?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    crate::meter::color_value(raw).ok()
+}
+
+pub fn selected_color() -> u32 {
+    let Some(path) = settings().map(|dir| dir.join("Rainmeter.ini")) else {
+        return DEFAULT_SELECTED_COLOR;
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return DEFAULT_SELECTED_COLOR;
+    };
+    parse_selected_color(&bytes).unwrap_or(DEFAULT_SELECTED_COLOR)
 }
 
 pub fn library(directory: &Path) -> &Path {
@@ -251,5 +276,30 @@ mod tests {
             ZoomSettings::default()
         );
         Ok(())
+    }
+
+    #[test]
+    fn selected_color_reads_rgb_rgba_and_rejects_invalid_values() {
+        assert_eq!(
+            parse_selected_color(b"[Rainmeter]\nSelectedColor=112233\n"),
+            Some(0x112233FF)
+        );
+        assert_eq!(
+            parse_selected_color(b"[Rainmeter]\nSelectedColor=11223344\n"),
+            Some(0x11223344)
+        );
+        assert_eq!(
+            parse_selected_color(b"[Rainmeter]\nSelectedColor=0x112233\n"),
+            Some(0x112233FF)
+        );
+        assert_eq!(
+            parse_selected_color(b"[Rainmeter]\nSelectedColor=bad\n"),
+            None
+        );
+        assert_eq!(parse_selected_color(b"[Rainmeter]\nSelectedColor=\n"), None);
+        assert_eq!(
+            parse_selected_color(b"[Other]\nSelectedColor=112233\n"),
+            None
+        );
     }
 }

@@ -196,7 +196,10 @@ impl Widget {
         let Some(cx) = cx else {
             return root;
         };
-        if self.presentation.draggable && !self.skin.measures.has_mouse_drag_action() {
+        if self.presentation.selected {
+            return root;
+        }
+        if self.presentation.effective_draggable() && !self.skin.measures.has_mouse_drag_action() {
             let [x, y, w, h] = self.skin.drag_area();
             if w > 0. && h > 0. {
                 root = root.child(

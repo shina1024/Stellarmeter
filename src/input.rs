@@ -9,9 +9,9 @@ use crate::{
     mouse_actions::MouseActions,
 };
 use gpui::{
-    Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
-    ScrollEvent, Window, canvas, point, prelude::*, px,
+    Bounds, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+    Pixels, Point, ScrollEvent, Window, canvas, div, fill, point, prelude::*, px, rgba, size,
 };
 pub use mouse::{cursor, cursor_handle, load_cursor_file};
 
@@ -426,6 +426,266 @@ impl Widget {
             Err(error) => eprintln!("DragDrop: {error:#}"),
         }
     }
+
+    fn selection_mouse_down(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        if e.button == MouseButton::Left && e.modifiers.control && e.modifiers.alt {
+            self.selection_pending = true;
+            cx.stop_propagation();
+            return true;
+        }
+        self.selection_pending = false;
+        if !crate::desktop::selection::is_selected(cx, &self.path)
+            && crate::desktop::selection::deselect_all(cx)
+        {
+            crate::desktop::selection::refresh_windows(cx);
+        }
+        false
+    }
+
+    fn selection_mouse_up(
+        &mut self,
+        e: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if e.button == MouseButton::Left && e.modifiers.control && e.modifiers.alt {
+            self.selection_pending = false;
+            self.select_with_group(window, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if e.button == MouseButton::Left {
+            self.selection_pending = false;
+        }
+        false
+    }
+
+    fn select_with_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            self.dismiss_editor(window, cx);
+        }
+        crate::desktop::selection::select_with_group(cx, &self.path, &self.skin.drag_groups);
+        if let Some(focus) = &self.focus {
+            window.focus(focus, cx);
+        }
+        crate::desktop::selection::refresh_windows(cx);
+        cx.notify();
+    }
+
+    fn deselect_self(&mut self, cx: &mut Context<Self>) {
+        crate::desktop::selection::deselect(cx, &self.path);
+        crate::desktop::selection::refresh_windows(cx);
+        cx.notify();
+    }
+
+    fn selection_overlay_down(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if e.button != MouseButton::Left {
+            return;
+        }
+        if e.modifiers.control && e.modifiers.alt {
+            self.selection_pending = true;
+            return;
+        }
+        self.selection_pending = false;
+        let Ok(hwnd) = crate::desktop::handle(window) else {
+            return;
+        };
+        self.selection_drag = crate::desktop::selection::Drag::begin(cx, hwnd.0 as isize);
+    }
+
+    fn finish_selection_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.selection_drag.take() {
+            drag.update();
+            crate::desktop::selection::persist(cx);
+            cx.notify();
+        }
+    }
+
+    fn selection_overlay_move(
+        &mut self,
+        e: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.finish_selection_drag(cx);
+            return;
+        }
+        if let Some(drag) = &self.selection_drag
+            && drag.update()
+        {
+            cx.notify();
+        }
+    }
+
+    fn selection_overlay_up(
+        &mut self,
+        e: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if e.button == MouseButton::Left {
+            if e.modifiers.control && e.modifiers.alt {
+                self.selection_pending = false;
+                self.selection_drag = None;
+                self.deselect_self(cx);
+            } else {
+                self.selection_pending = false;
+                self.finish_selection_drag(cx);
+            }
+        } else if e.button == MouseButton::Right {
+            crate::desktop::menu::show_skin_menu(
+                self,
+                crate::desktop::menu::Kind::Selection,
+                window,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn selection_key(
+        &mut self,
+        e: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !crate::desktop::selection::is_selected(cx, &self.path) {
+            return;
+        }
+        let delta = if e.keystroke.modifiers.control { 10 } else { 1 };
+        let (dx, dy) = match e.keystroke.key.as_str() {
+            "left" => (-delta, 0),
+            "right" => (delta, 0),
+            "up" => (0, -delta),
+            "down" => (0, delta),
+            _ => return,
+        };
+        if crate::desktop::selection::nudge(cx, dx, dy) {
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn selection_overlay(&self, cx: &mut Context<Self>) -> Div {
+        let color = self.skin.selected_color;
+        let fill_color = with_alpha(color, 80);
+        let dash_color = with_alpha(color, 240);
+        let alternate = 0x000000F0;
+        let down = cx.listener(Widget::selection_overlay_down);
+        let moved = cx.listener(Widget::selection_overlay_move);
+        let up = cx.listener(Widget::selection_overlay_up);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .cursor(CursorStyle::Arrow)
+            .bg(rgba(fill_color))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        paint_selection_overlay(bounds, window, dash_color, alternate);
+                        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                down(e, window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                moved(e, window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                up(e, window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+fn with_alpha(color: u32, alpha: u8) -> u32 {
+    (color & 0xffff_ff00) | u32::from(alpha)
+}
+
+fn paint_selection_overlay(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    dash_color: u32,
+    alternate: u32,
+) {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0. || height <= 0. {
+        return;
+    }
+    let dash = 6_f32;
+    let thickness = 2_f32.min(width).min(height);
+    let mut index = 0usize;
+    let mut offset = 0_f32;
+    while offset < width {
+        let length = (width - offset).min(dash);
+        let color = if index.is_multiple_of(2) {
+            dash_color
+        } else {
+            alternate
+        };
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(px(offset), px(0.)),
+                size(px(length), px(thickness)),
+            ),
+            rgba(color),
+        ));
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(px(offset), px(height - thickness)),
+                size(px(length), px(thickness)),
+            ),
+            rgba(color),
+        ));
+        offset += dash;
+        index += 1;
+    }
+    index = 0;
+    offset = 0_f32;
+    while offset < height {
+        let length = (height - offset).min(dash);
+        let color = if index.is_multiple_of(2) {
+            dash_color
+        } else {
+            alternate
+        };
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(px(0.), px(offset)),
+                size(px(thickness), px(length)),
+            ),
+            rgba(color),
+        ));
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(px(width - thickness), px(offset)),
+                size(px(thickness), px(length)),
+            ),
+            rgba(color),
+        ));
+        offset += dash;
+        index += 1;
+    }
 }
 
 pub fn bind(
@@ -469,6 +729,9 @@ pub fn bind(
             this.dispatch(index, event, window.mouse_position(), window, cx);
         }))
         .on_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            if this.selection_mouse_down(e, cx) {
+                return;
+            }
             if let Some(index) = button_index
                 && e.button == MouseButton::Left
             {
@@ -483,6 +746,9 @@ pub fn bind(
         element = element.on_mouse_up(
             button,
             cx.listener(move |this, e: &MouseUpEvent, window, cx| {
+                if this.selection_mouse_up(e, window, cx) {
+                    return;
+                }
                 if let Some(index) = button_index
                     && e.button == MouseButton::Left
                 {
@@ -615,22 +881,33 @@ pub fn bind_file_drop(
 }
 
 pub fn bind_context(element: Div, cx: &mut Context<Widget>) -> gpui::Stateful<Div> {
-    element.id("skin-menu").on_mouse_up(
-        MouseButton::Right,
-        cx.listener(|this, e: &MouseUpEvent, window, cx| {
-            if cx.has_active_drag() {
-                return;
-            }
-            if !e.modifiers.control && this.has_right_click_action(None) {
-                return;
-            }
-            cx.stop_propagation();
-            crate::desktop::menu::show_skin_menu(
-                this,
-                crate::desktop::menu::Kind::Skin,
-                window,
-                cx,
-            );
-        }),
-    )
+    element
+        .id("skin-menu")
+        .on_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _window, cx| {
+            this.selection_mouse_down(e, cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                this.selection_mouse_up(e, window, cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                if cx.has_active_drag() {
+                    return;
+                }
+                if !e.modifiers.control && this.has_right_click_action(None) {
+                    return;
+                }
+                cx.stop_propagation();
+                crate::desktop::menu::show_skin_menu(
+                    this,
+                    crate::desktop::menu::Kind::Skin,
+                    window,
+                    cx,
+                );
+            }),
+        )
 }

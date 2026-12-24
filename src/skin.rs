@@ -59,6 +59,8 @@ pub struct Skin {
     pub measures: Measures,
     pub margins: Option<[u32; 4]>,
     pub drag_margins: [i32; 4],
+    pub drag_groups: Vec<String>,
+    pub selected_color: u32,
     pub bevel: Option<Bevel>,
 }
 
@@ -76,6 +78,8 @@ impl Skin {
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
         let config = context::resolve_config(&ini)?;
         let mouse_actions = MouseActions::new(&config);
+        let drag_groups = parse_drag_groups(config.get("draggroup").map(String::as_str));
+        let selected_color = parse_selected_color(&config, crate::config::selected_color())?;
         let (update, invisible_update) =
             parse_update(config.get("update").map(String::as_str).unwrap_or("1000"))?;
         let transition_update = config
@@ -151,6 +155,8 @@ impl Skin {
             measures,
             margins,
             drag_margins,
+            drag_groups,
+            selected_color,
             bevel,
         };
         if !skin.accurate_text() && skin.layers.iter().any(|l| l.meter.edit.is_some()) {
@@ -174,6 +180,8 @@ impl Skin {
         }
         self.config = context::resolve_config(&self.ini)?;
         self.mouse_actions.sync(&self.config);
+        self.drag_groups = parse_drag_groups(self.config.get("draggroup").map(String::as_str));
+        self.selected_color = parse_selected_color(&self.config, crate::config::selected_color())?;
         Ok(())
     }
 
@@ -269,6 +277,33 @@ fn parse_drag_margins(opts: &Options) -> Result<[i32; 4]> {
         "expected four values in DragMargins"
     );
     Ok(result)
+}
+
+fn parse_drag_groups(raw: Option<&str>) -> Vec<String> {
+    let mut groups = Vec::new();
+    for token in raw
+        .unwrap_or("")
+        .split('|')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        let name = token.to_ascii_lowercase();
+        if !groups.contains(&name) {
+            groups.push(name);
+        }
+    }
+    groups
+}
+
+fn parse_selected_color(opts: &Options, default: u32) -> Result<u32> {
+    let Some(value) = opts
+        .get("selectedcolor")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(default);
+    };
+    crate::meter::color_value(value).context("invalid SelectedColor")
 }
 
 fn parse_update(raw: &str) -> Result<(Option<Duration>, Option<Duration>)> {
@@ -407,6 +442,30 @@ mod tests {
         assert_eq!(skin.update, Some(Duration::from_millis(2040)));
         assert!(parse("1000 | Visible 500").is_err());
         assert!(parse("1000 | Invisible").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn drag_group_and_selected_color_are_parsed_and_updated() -> Result<()> {
+        let ini = Ini::parse(
+            b"[Rainmeter]\nDragGroup=Alpha | Beta|alpha\nSelectedColor=0x112233\n\
+              [Label]\nMeter=String\nText=Label\n",
+        )?;
+        let mut skin = Skin::from_ini(ini, Path::new("."))?;
+        assert_eq!(skin.drag_groups, ["alpha", "beta"]);
+        assert_eq!(skin.selected_color, 0x112233FF);
+        let clock = Clock {
+            now: Local
+                .with_ymd_and_hms(2026, 12, 24, 12, 0, 0)
+                .single()
+                .unwrap(),
+            locale: Locale::en_US,
+        };
+
+        skin.execute("!SetOption Rainmeter DragGroup Gamma", "label", clock)?;
+        assert_eq!(skin.drag_groups, ["gamma"]);
+        skin.execute("!SetOption Rainmeter SelectedColor 445566", "label", clock)?;
+        assert_eq!(skin.selected_color, 0x445566FF);
         Ok(())
     }
 }

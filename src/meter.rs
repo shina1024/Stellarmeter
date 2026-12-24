@@ -19,7 +19,7 @@ mod fill;
 mod gradient;
 mod graph;
 pub mod inline;
-pub use fill::{Fill, color, components, edges};
+pub use fill::{Fill, color, color_value, components, edges};
 mod label;
 mod matrix;
 pub mod textedit;

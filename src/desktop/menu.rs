@@ -1,4 +1,9 @@
-use crate::{Widget, skin::ContextEntry};
+use crate::{
+    Widget,
+    bang::{Bang, HostAction},
+    section::Target,
+    skin::ContextEntry,
+};
 use anyhow::Result;
 use gpui::{Context as GpuiContext, Window};
 use std::path::{Path, PathBuf};
@@ -14,6 +19,7 @@ use windows::{
 pub enum Kind {
     Skin,
     Custom,
+    Selection,
 }
 
 const ID_OPEN_FOLDER: u32 = 1000;
@@ -29,6 +35,9 @@ const ID_DRAGGABLE: u32 = 1200;
 const ID_SNAP_EDGES: u32 = 1201;
 const ID_KEEP_ON_SCREEN: u32 = 1202;
 const ID_AUTO_SELECT_SCREEN: u32 = 1203;
+const ID_SELECT_ALL: u32 = 1300;
+const ID_REFRESH_SELECTION: u32 = 1301;
+const ID_UNLOAD_SELECTION: u32 = 1302;
 const ID_VARIANT_BASE: u32 = 2000;
 const ID_CUSTOM_BASE: u32 = 3000;
 const ZOOMS: [u16; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
@@ -129,8 +138,23 @@ fn build_menu(
     kind: Kind,
     entries: &[ContextEntry],
     variants: &[PathBuf],
+    selected_count: usize,
 ) -> Result<Menu> {
     let top = Menu::new()?;
+    if kind == Kind::Selection {
+        let label = if selected_count == 1 {
+            "1 skin selected".to_owned()
+        } else {
+            format!("{selected_count} skins selected")
+        };
+        append_item(top.0, MF_STRING | MF_GRAYED, 0, &label)?;
+        append_separator(top.0)?;
+        append_item(top.0, MF_STRING, ID_SELECT_ALL, "Select all skins")?;
+        append_separator(top.0)?;
+        append_item(top.0, MF_STRING, ID_REFRESH_SELECTION, "Refresh selection")?;
+        append_item(top.0, MF_STRING, ID_UNLOAD_SELECTION, "Unload selection")?;
+        return Ok(top);
+    }
     if kind == Kind::Custom {
         append_entries(top.0, entries)?;
         return Ok(top);
@@ -268,11 +292,15 @@ pub fn show_skin_menu(
     window: &mut Window,
     cx: &mut GpuiContext<Widget>,
 ) {
-    let entries = match widget.skin.context_entries() {
-        Ok(entries) => entries,
-        Err(error) => {
-            eprintln!("Context menu: {error:#}");
-            return;
+    let entries = if kind == Kind::Selection {
+        Vec::new()
+    } else {
+        match widget.skin.context_entries() {
+            Ok(entries) => entries,
+            Err(error) => {
+                eprintln!("Context menu: {error:#}");
+                return;
+            }
         }
     };
     if kind == Kind::Custom && entries.is_empty() {
@@ -283,7 +311,12 @@ pub fn show_skin_menu(
     } else {
         Vec::new()
     };
-    let menu = match build_menu(widget, kind, &entries, &variants) {
+    let selected_count = if kind == Kind::Selection {
+        crate::desktop::selection::count(cx)
+    } else {
+        0
+    };
+    let menu = match build_menu(widget, kind, &entries, &variants, selected_count) {
         Ok(menu) => menu,
         Err(error) => {
             eprintln!("Context menu: {error:#}");
@@ -351,6 +384,27 @@ fn execute_command(
         ID_AUTO_SELECT_SCREEN => {
             widget.run_action("rainmeter", "[!AutoSelectScreen -1]", window, cx)
         }
+        ID_SELECT_ALL => {
+            if crate::desktop::selection::select_all(cx) {
+                crate::desktop::selection::refresh_windows(cx);
+            }
+        }
+        ID_REFRESH_SELECTION => {
+            let actions = selected_actions(cx, Bang::Refresh);
+            widget.post(
+                actions,
+                window.bounds(),
+                crate::desktop::selection::app_mut(cx),
+            );
+        }
+        ID_UNLOAD_SELECTION => {
+            let actions = selected_actions(cx, Bang::Close);
+            widget.post(
+                actions,
+                window.bounds(),
+                crate::desktop::selection::app_mut(cx),
+            );
+        }
         ID_ZOOM_DEFAULT => widget.run_action("rainmeter", "[!SetZoomFactor Default]", window, cx),
         id if (ID_ZOOM_BASE..ID_ZOOM_BASE + ZOOMS.len() as u32).contains(&id) => {
             let percent = ZOOMS[(id - ID_ZOOM_BASE) as usize];
@@ -386,6 +440,13 @@ fn execute_command(
         }
         _ => {}
     }
+}
+
+fn selected_actions(cx: &GpuiContext<Widget>, bang: Bang) -> Vec<HostAction> {
+    crate::desktop::selection::selected_paths(cx)
+        .into_iter()
+        .map(|path| HostAction::Send(Target::Path(path), Box::new(bang.clone())))
+        .collect()
 }
 
 #[cfg(test)]

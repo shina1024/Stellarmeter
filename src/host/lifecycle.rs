@@ -218,6 +218,13 @@ impl Widget {
             if self.closing {
                 return;
             }
+            if crate::desktop::selection::is_selected(cx, &self.path)
+                && !crate::desktop::selection::ctrl_alt_down()
+                && !crate::desktop::selection::foreground_is_selected(cx)
+                && crate::desktop::selection::deselect_all(cx)
+            {
+                crate::desktop::selection::refresh_windows(cx);
+            }
         }
         self.window_event(
             if active {
@@ -241,6 +248,8 @@ impl Widget {
         self.fields = Default::default();
         self.tooltips = Default::default();
         self.mouse_capture = None;
+        self.selection_drag = None;
+        self.selection_pending = false;
         self.file_drop = Default::default();
         self.pings.clear();
         self.runs.clear();
@@ -249,6 +258,8 @@ impl Widget {
             self.window_event(WindowEvent::Close, window, cx);
         }
         self.skin.measures.stop_runs();
+        crate::desktop::selection::unregister(cx, &self.path);
+        crate::desktop::selection::refresh_windows(cx);
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {

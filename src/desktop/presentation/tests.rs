@@ -44,3 +44,25 @@ fn skin_defaults_configure_window_toggles() {
     assert_eq!(state.snap_edges_override, None);
     assert_eq!(state.auto_select_screen_override, None);
 }
+
+#[test]
+fn selection_overrides_click_through_keep_on_screen_and_draggable() {
+    let mut state = Presentation::new(Flags::default());
+    state.through = true;
+    state.keep_on_screen = true;
+    state.draggable = false;
+    state.selected = true;
+    assert!(!state.effective_through());
+    assert!(!state.effective_keep_on_screen());
+    assert!(state.effective_draggable());
+    assert_eq!(state.style_bits() & WS_EX_TRANSPARENT.0, 0);
+
+    state.selected = false;
+    assert!(state.effective_through());
+    assert!(state.effective_keep_on_screen());
+    assert!(!state.effective_draggable());
+    assert_eq!(
+        state.style_bits() & WS_EX_TRANSPARENT.0,
+        WS_EX_TRANSPARENT.0
+    );
+}

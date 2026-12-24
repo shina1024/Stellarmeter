@@ -18,6 +18,7 @@ pub struct Presentation {
     pub auto_select_screen_override: Option<bool>,
     pub zoom: f32,
     pub zoom_override: Option<u16>,
+    pub selected: bool,
     pub(super) z: i8,
     selected_display: Option<usize>,
     snap: Option<WindowSnap>,
@@ -62,6 +63,7 @@ impl Presentation {
             auto_select_screen_override: None,
             zoom: 1.0,
             zoom_override: None,
+            selected: false,
             z: if flags.desktop { -2 } else { 0 },
             selected_display: None,
             snap: None,
@@ -187,18 +189,42 @@ impl Presentation {
     }
 
     pub(super) fn accepts_hover(&self) -> bool {
-        self.visible && !self.through
+        self.visible && !self.effective_through()
+    }
+
+    fn effective_through(&self) -> bool {
+        self.through && !self.selected
+    }
+
+    pub fn effective_keep_on_screen(&self) -> bool {
+        self.keep_on_screen && !self.selected
+    }
+
+    pub fn effective_draggable(&self) -> bool {
+        self.draggable || self.selected
+    }
+
+    pub(crate) fn set_selected(&mut self, selected: bool, hwnd: HWND) -> Result<()> {
+        if self.selected == selected {
+            return Ok(());
+        }
+        self.selected = selected;
+        if let Some(snap) = &mut self.snap {
+            snap.set_selected(selected);
+        }
+        self.styles(hwnd)
     }
 
     fn style_bits(&self) -> u32 {
         let mut bits = self.original;
-        if self.through || self.z < 0 {
+        let through = self.effective_through();
+        if through || self.z < 0 {
             bits |= WS_EX_NOACTIVATE.0;
         }
-        if self.through {
+        if through {
             bits |= WS_EX_TRANSPARENT.0;
         }
-        if self.through || self.opacity < 255 {
+        if through || self.opacity < 255 {
             bits |= WS_EX_LAYERED.0;
         }
         bits
@@ -388,7 +414,7 @@ impl Widget {
     }
 
     fn move_skin(&mut self, window: &Window, mut area: crate::displays::Area) -> Result<()> {
-        if self.presentation.keep_on_screen {
+        if self.presentation.effective_keep_on_screen() {
             area = self.skin.ini.displays.constrain(area);
         }
         super::move_to(window, area.x, area.y)?;
@@ -453,7 +479,7 @@ impl Widget {
             WindowAction::ZPos(_) => (),
             WindowAction::KeepOnScreen(mode) => {
                 state.set_keep_on_screen(mode.apply(state.keep_on_screen));
-                if state.keep_on_screen {
+                if state.effective_keep_on_screen() {
                     self.move_skin(window, bounds(window)?)?;
                 }
             }

@@ -151,6 +151,7 @@ fn matches(widget: &Widget, target: &Target) -> bool {
             .config
             .get("group")
             .is_some_and(|value| crate::section::group_matches(value, group)),
+        Target::Path(path) => same_file(&widget.path, path),
     }
 }
 

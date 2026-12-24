@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub use reference::{expand, expand_input};
+use std::path::PathBuf;
 
 pub struct Section {
     pub name: String,
@@ -65,6 +66,7 @@ impl Section {
                 .options
                 .get("group")
                 .is_some_and(|groups| group_matches(groups, group)),
+            Target::Path(_) => false,
         }
     }
 
@@ -133,6 +135,7 @@ pub enum Target {
     All,
     Name(String),
     Group(String),
+    Path(PathBuf),
 }
 
 pub struct Schedule {

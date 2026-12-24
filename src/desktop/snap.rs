@@ -57,6 +57,7 @@ fn other_windows(hwnd: HWND) -> Vec<HWND> {
 struct State {
     snap_edges: bool,
     keep_on_screen: bool,
+    selected: bool,
     displays: Displays,
     cursor_regions: Vec<CursorRegion>,
     scale_factor: f32,
@@ -84,6 +85,7 @@ impl WindowSnap {
         let mut state = Box::new(State {
             snap_edges,
             keep_on_screen,
+            selected: false,
             displays,
             cursor_regions: Vec::new(),
             scale_factor: 1.,
@@ -105,6 +107,10 @@ impl WindowSnap {
 
     pub(super) fn set_keep_on_screen(&mut self, enabled: bool) {
         self.state.keep_on_screen = enabled;
+    }
+
+    pub(super) fn set_selected(&mut self, selected: bool) {
+        self.state.selected = selected;
     }
 
     pub(super) fn set_displays(&mut self, displays: Displays) {
@@ -217,7 +223,7 @@ fn adjust(state: &State, hwnd: HWND, wp: &mut WINDOWPOS) {
     let override_keys = unsafe {
         GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
     };
-    if state.snap_edges && !override_keys {
+    if state.snap_edges && !state.selected && !override_keys {
         // SAFETY: GetDpiForWindow reads the DPI of this live window.
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let snap = if dpi == 0 {
@@ -235,7 +241,7 @@ fn adjust(state: &State, hwnd: HWND, wp: &mut WINDOWPOS) {
             snap_to_work(&mut area, work, snap);
         }
     }
-    if state.keep_on_screen {
+    if state.keep_on_screen && !state.selected {
         area = state.displays.constrain(area);
     }
     wp.x = area.x.saturating_sub(dx);
@@ -254,6 +260,9 @@ fn cursor_at(regions: &[CursorRegion], x: f32, y: f32) -> Option<isize> {
 }
 
 fn apply_custom_cursor(state: &State, hwnd: HWND) -> bool {
+    if state.selected {
+        return false;
+    }
     // SAFETY: IsWindowEnabled reads this live window's enabled state.
     if !unsafe { IsWindowEnabled(hwnd).as_bool() } || state.cursor_regions.is_empty() {
         return false;

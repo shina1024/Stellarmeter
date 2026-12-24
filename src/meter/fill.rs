@@ -70,13 +70,13 @@ pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
 }
 
 pub fn color_value(value: &str) -> Result<u32> {
-    if value.is_ascii() && !value.contains(',') && matches!(value.len(), 6 | 8) {
-        let raw = u32::from_str_radix(value, 16)?;
-        return Ok(if value.len() == 6 {
-            raw << 8 | 255
-        } else {
-            raw
-        });
+    let hex = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    if hex.is_ascii() && !hex.contains(',') && matches!(hex.len(), 6 | 8) {
+        let raw = u32::from_str_radix(hex, 16)?;
+        return Ok(if hex.len() == 6 { raw << 8 | 255 } else { raw });
     }
     let mut parts = [0, 0, 0, 255];
     let mut count = 0;

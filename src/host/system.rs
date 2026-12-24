@@ -64,7 +64,7 @@ pub(super) fn refresh_displays(cx: &mut App) {
         }
         widget.presentation.set_displays(&displays, area);
         let mut area = area;
-        if widget.presentation.keep_on_screen {
+        if widget.presentation.effective_keep_on_screen() {
             let next = displays.constrain(area);
             if next != area {
                 match desktop::move_to(window, next.x, next.y) {

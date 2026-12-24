@@ -28,6 +28,7 @@ pub fn install(cx: &mut App) {
     system::install(cx);
     cx.set_global(Opening::default());
     cx.set_global(dispatch::Dispatcher::default());
+    cx.set_global(desktop::selection::Selection::default());
     cx.on_window_closed(|cx, _| quit_if_idle(cx)).detach();
 }
 
@@ -89,6 +90,19 @@ fn arrange(screen: Bounds<Pixels>, sizes: &[Size<Pixels>]) -> Vec<Point<Pixels>>
 }
 
 impl Widget {
+    pub(crate) fn sync_selection_registration(&self, window: &Window, cx: &mut Context<Self>) {
+        let Ok(hwnd) = desktop::handle(window) else {
+            return;
+        };
+        desktop::selection::register(
+            cx,
+            &self.path,
+            hwnd.0 as isize,
+            &self.skin.drag_groups,
+            cx.weak_entity(),
+        );
+    }
+
     pub fn load(path: PathBuf, flags: Flags) -> Result<Self> {
         Self::load_in(path, flags, None)
     }
@@ -135,6 +149,9 @@ impl Widget {
             path,
             flags,
             presentation,
+            selection_drag: None,
+            selection_pending: false,
+            focus: None,
             tooltips: Default::default(),
             mouse_capture: None,
             file_drop: Default::default(),
@@ -183,6 +200,7 @@ impl Widget {
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title("Stellarmeter");
             cx.new(|cx| {
+                self.focus = Some(cx.focus_handle());
                 match desktop::setup(
                     window,
                     &self.path,
@@ -197,12 +215,16 @@ impl Widget {
                                 scale = window.scale_factor();
                                 cx.defer(system::refresh_displays);
                             }
+                            let selected = desktop::selection::is_selected(cx, &this.path);
                             let position = desktop::bounds(window).and_then(|previous| {
-                                let mut area = this
-                                    .presentation
-                                    .placement
-                                    .resize(previous, window.scale_factor());
-                                if this.presentation.keep_on_screen {
+                                let mut area = if selected {
+                                    previous
+                                } else {
+                                    this.presentation
+                                        .placement
+                                        .resize(previous, window.scale_factor())
+                                };
+                                if this.presentation.effective_keep_on_screen() {
                                     area = this.skin.ini.displays.constrain(area);
                                 }
                                 if previous != area {

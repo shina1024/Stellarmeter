@@ -362,8 +362,12 @@ impl Widget {
             }
             root = root.child(outer.child(layer));
         }
-        if let Some(cx) = cx {
-            if self.presentation.draggable && !self.skin.measures.has_mouse_drag_action() {
+        if let Some(cx) = cx
+            && !self.presentation.selected
+        {
+            if self.presentation.effective_draggable()
+                && !self.skin.measures.has_mouse_drag_action()
+            {
                 let [x, y, w, h] = self.skin.drag_area();
                 if w > 0. && h > 0. {
                     root = root.child(
@@ -500,6 +504,13 @@ impl Widget {
 
 impl Render for Widget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_selection_registration(window, cx);
+        let selected = crate::desktop::selection::is_selected(cx, &self.path);
+        if let Ok(hwnd) = crate::desktop::handle(window)
+            && let Err(error) = self.presentation.set_selected(selected, hwnd)
+        {
+            eprintln!("Selection style: {error:#}");
+        }
         if self
             .tooltips
             .scale_changed(window.scale_factor() * self.presentation.zoom)
@@ -514,9 +525,31 @@ impl Render for Widget {
         }
         self.textures.sync(self.images(), window);
         let zoom = self.presentation.zoom;
-        let regions = self.cursor_regions(zoom);
+        let regions = if selected {
+            Vec::new()
+        } else {
+            self.cursor_regions(zoom)
+        };
         self.presentation
             .set_cursor_regions(regions, window.scale_factor());
+        if selected {
+            let surface = self.surface(window, Some(cx)).opacity(0.9);
+            let overlay = self.selection_overlay(cx);
+            let root = div()
+                .size_full()
+                .relative()
+                .child(div().absolute().size_full().bg(rgba(0x0000001A)))
+                .child(surface)
+                .child(overlay);
+            if let Some(focus) = &self.focus {
+                return root
+                    .id("skin-selection-root")
+                    .track_focus(focus)
+                    .on_key_down(cx.listener(Widget::selection_key))
+                    .into_any_element();
+            }
+            return root.into_any_element();
+        }
         let mut root = self.surface(window, Some(cx));
         let interactive =
             input::interactive(&self.skin.config) || self.skin.measures.has_mouse_measure();
