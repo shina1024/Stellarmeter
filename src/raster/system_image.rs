@@ -38,25 +38,33 @@ pub fn index(path: &Path, folder: bool) -> Option<i32> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let _com = Com::enter().ok()?;
-    let mut info = SHFILEINFOW::default();
     let attributes = if folder {
         FILE_ATTRIBUTE_DIRECTORY
     } else {
         FILE_ATTRIBUTE_NORMAL
     };
     let path = HSTRING::from(path.as_os_str());
-    // SAFETY: The UTF-16 path and writable SHFILEINFOW live through this call.
-    // Only the system index is requested, so the returned image list is borrowed.
-    let list = unsafe {
-        SHGetFileInfoW(
-            &path,
-            attributes,
-            Some(&mut info),
-            size_of::<SHFILEINFOW>() as u32,
-            SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
-        )
-    };
-    (list != 0 && info.iIcon >= 0).then_some(info.iIcon)
+    for flags in [
+        SHGFI_SYSICONINDEX,
+        SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
+    ] {
+        let mut info = SHFILEINFOW::default();
+        // SAFETY: The UTF-16 path and writable SHFILEINFOW live through this call.
+        // Only the system index is requested, so the returned image list is borrowed.
+        let list = unsafe {
+            SHGetFileInfoW(
+                &path,
+                attributes,
+                Some(&mut info),
+                size_of::<SHFILEINFOW>() as u32,
+                flags,
+            )
+        };
+        if list != 0 && info.iIcon >= 0 {
+            return Some(info.iIcon);
+        }
+    }
+    None
 }
 
 pub fn spec(name: &str) -> Option<&str> {
@@ -105,6 +113,8 @@ mod tests {
     #[test]
     fn shell_icon_sizes_produce_transparent_rgba_images() -> Result<()> {
         let folder = index(Path::new("example"), true).context("missing folder icon")?;
+        let executable = index(&std::env::current_exe()?, false).context("missing file icon")?;
+        assert!(executable >= 0);
         for name in ["Small", "Medium", "Large", "ExtraLarge"] {
             let image = load(&format!("{folder},{}", size(name)))?;
             assert_eq!(image.width(), image.height());
