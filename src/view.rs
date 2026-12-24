@@ -308,7 +308,7 @@ impl Widget {
             root = root.child(outer.child(layer));
         }
         if let Some(cx) = cx {
-            if self.presentation.draggable {
+            if self.presentation.draggable && !self.skin.measures.has_mouse_drag_action() {
                 let [x, y, w, h] = self.skin.drag_area();
                 if w > 0. && h > 0. {
                     root = root.child(
@@ -393,19 +393,24 @@ impl Render for Widget {
         self.prepare_composites(window, cx);
         self.textures.sync(self.images(), window);
         let mut root = self.surface(window, Some(cx));
-        let interactive = input::interactive(&self.skin.config);
+        let interactive =
+            input::interactive(&self.skin.config) || self.skin.measures.has_mouse_measure();
         if let Some(editor) = &mut self.editor {
             root = root.child(editor.draw(window, cx));
         }
         if interactive {
-            input::bind(
+            let root = input::bind(
                 root,
                 None,
                 false,
                 input::cursor(&self.skin.config, &self.skin.config),
                 cx,
-            )
-            .into_any_element()
+            );
+            if self.skin.measures.has_mouse_measure() {
+                input::bind_mouse_measure(root, cx).into_any_element()
+            } else {
+                root.into_any_element()
+            }
         } else {
             input::bind_context(root, cx).into_any_element()
         }

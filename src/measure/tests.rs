@@ -246,6 +246,61 @@ Plugin=MediaKey.dll
 }
 
 #[test]
+fn mouse_measure_dispatches_active_events_fallbacks_and_movement_delay() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Active]
+Measure=Mouse
+RelativeToSkin=0
+Delay=50
+MouseMoveAction=[!SetVariable State move]
+LeftMouseDownAction=[!SetVariable State down]
+LeftMouseDoubleClickAction=
+LeftMouseDragAction=[!SetVariable State drag]
+[Paused]
+Measure=Mouse
+Paused=1
+MouseMoveAction=[!SetVariable State paused]
+[Disabled]
+Measure=Mouse
+Disabled=1
+LeftMouseDownAction=[!SetVariable State disabled]
+"#,
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let double = measures.mouse_events("leftmousedoubleclickaction");
+    assert_eq!(double.len(), 1);
+    assert_eq!(double[0].name, "active");
+    assert_eq!(double[0].action, "[!SetVariable State down]");
+    assert!(!double[0].relative_to_skin);
+    assert!(measures.mouse_events("leftmousedownaction").len() == 1);
+    assert!(measures.has_mouse_action(&["leftmousedownaction"]));
+    assert!(!measures.has_mouse_action(&["rightmouseupaction"]));
+
+    let start = std::time::Instant::now();
+    let moved = measures.mouse_move_events(Some("left"), start);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|event| event.action.as_str())
+            .collect::<Vec<_>>(),
+        ["[!SetVariable State move]", "[!SetVariable State drag]"]
+    );
+    assert!(
+        measures
+            .mouse_move_events(Some("left"), start + std::time::Duration::from_millis(49))
+            .is_empty()
+    );
+    assert_eq!(
+        measures
+            .mouse_move_events(None, start + std::time::Duration::from_millis(50))
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn nowplaying_accepts_builtin_and_legacy_plugin_forms() -> Result<()> {
     let ini = Ini::parse(
         b"

@@ -129,6 +129,9 @@ impl Skin {
                     }
                     return Ok(());
                 }
+                if self.measures.mouse_command(&name, &action)? {
+                    return Ok(());
+                }
                 if self.measures.web_command(&name, &action)? {
                     return Ok(());
                 }

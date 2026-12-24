@@ -6,6 +6,7 @@ mod coretemp;
 mod events;
 pub(crate) mod files;
 mod looping;
+mod mouse;
 mod network;
 mod nowplaying;
 mod pdh;
@@ -72,6 +73,7 @@ enum Source {
     Ram { total: bool },
     Swap { total: bool },
     Memory { total: bool },
+    Mouse(mouse::Mouse),
     Network(Network),
     PerfMon(perfmon::PerfMon),
     NowPlaying(nowplaying::NowPlaying),
@@ -96,6 +98,12 @@ pub struct Reading {
 }
 
 pub type Readings = HashMap<String, Reading>;
+
+pub struct MouseEvent {
+    pub name: String,
+    pub action: String,
+    pub relative_to_skin: bool,
+}
 
 mod collection;
 pub use collection::{Clock, FileCommand, Interrupted, MeasureUpdate, Measures, Pass};
@@ -203,6 +211,7 @@ impl Measure {
             "memory" => Source::Memory {
                 total: opts.get("total").is_some_and(|value| value == "1"),
             },
+            "mouse" => Source::Mouse(mouse::Mouse::parse(opts)?),
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
             "netout" => Source::Network(Network::parse(opts, Direction::Out)?),
             "nettotal" => Source::Network(Network::parse(opts, Direction::Total)?),
@@ -249,7 +258,7 @@ impl Measure {
     fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
-            Source::ActionTimer | Source::MediaKey => (0., 1.),
+            Source::ActionTimer | Source::MediaKey | Source::Mouse(_) => (0., 1.),
             Source::AdvancedCPU(cpu) => {
                 let (value, total, next_text) = cpu.read();
                 text = next_text;

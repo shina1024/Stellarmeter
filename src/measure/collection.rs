@@ -14,6 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, Locale};
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub struct Clock {
@@ -146,6 +147,7 @@ impl Measures {
                     (Source::RunCommand(next), Source::RunCommand(previous)) => {
                         next.inherit(previous)
                     }
+                    (Source::Mouse(next), Source::Mouse(previous)) => next.inherit(previous),
                     _ => {}
                 }
                 *measure = new;
@@ -347,5 +349,128 @@ impl Measures {
         };
         nowplaying.command(action)?;
         Ok(true)
+    }
+
+    pub fn has_mouse_measure(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|(_, measure)| matches!(measure.source, Source::Mouse(_)))
+    }
+
+    pub fn has_mouse_drag_action(&self) -> bool {
+        self.entries.iter().any(|(section, measure)| {
+            matches!(measure.source, Source::Mouse(_))
+                && !section.enabled("paused")
+                && !section.enabled("disabled")
+                && ["left", "right", "middle", "x1", "x2"]
+                    .iter()
+                    .any(|button| {
+                        section
+                            .options
+                            .get(&format!("{button}mousedragaction"))
+                            .is_some_and(|value| !value.is_empty())
+                    })
+        })
+    }
+
+    pub fn mouse_command(&mut self, name: &str, action: &str) -> Result<bool> {
+        let Some((_, measure)) = self
+            .entries
+            .iter_mut()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(false);
+        };
+        let Source::Mouse(mouse) = &mut measure.source else {
+            return Ok(false);
+        };
+        mouse.command(action)?;
+        Ok(true)
+    }
+
+    pub fn mouse_events(&mut self, event: &str) -> Vec<crate::measure::MouseEvent> {
+        let fallback = event
+            .strip_suffix("mousedoubleclickaction")
+            .map(|button| format!("{button}mousedownaction"));
+        let mut events = Vec::new();
+        for (section, measure) in &mut self.entries {
+            if section.enabled("paused") || section.enabled("disabled") {
+                continue;
+            }
+            let Source::Mouse(mouse) = &measure.source else {
+                continue;
+            };
+            if !mouse.ready() {
+                continue;
+            }
+            let action = section
+                .options
+                .get(event)
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    fallback
+                        .as_ref()
+                        .and_then(|key| section.options.get(key))
+                        .filter(|value| !value.is_empty())
+                });
+            if let Some(action) = action {
+                events.push(crate::measure::MouseEvent {
+                    name: section.name.clone(),
+                    action: action.clone(),
+                    relative_to_skin: mouse.relative_to_skin,
+                });
+            }
+        }
+        events
+    }
+
+    pub fn mouse_move_events(
+        &mut self,
+        pressed: Option<&str>,
+        now: Instant,
+    ) -> Vec<crate::measure::MouseEvent> {
+        let drag = pressed.map(|button| format!("{button}mousedragaction"));
+        let mut events = Vec::new();
+        for (section, measure) in &mut self.entries {
+            if section.enabled("paused") || section.enabled("disabled") {
+                continue;
+            }
+            let Source::Mouse(mouse) = &mut measure.source else {
+                continue;
+            };
+            if !mouse.movement_ready(now) {
+                continue;
+            }
+            for key in [
+                "mousemoveaction".to_owned(),
+                drag.clone().unwrap_or_default(),
+            ] {
+                if let Some(action) = section.options.get(&key).filter(|value| !value.is_empty()) {
+                    events.push(crate::measure::MouseEvent {
+                        name: section.name.clone(),
+                        action: action.clone(),
+                        relative_to_skin: mouse.relative_to_skin,
+                    });
+                }
+            }
+        }
+        events
+    }
+
+    pub fn has_mouse_action(&self, actions: &[&str]) -> bool {
+        self.entries.iter().any(|(section, measure)| {
+            let Source::Mouse(mouse) = &measure.source else {
+                return false;
+            };
+            mouse.ready()
+                && !section.enabled("paused")
+                && !section.enabled("disabled")
+                && actions.iter().any(|key| {
+                    section
+                        .options
+                        .get(*key)
+                        .is_some_and(|value| !value.is_empty())
+                })
+        })
     }
 }

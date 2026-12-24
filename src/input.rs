@@ -6,8 +6,8 @@ use crate::{
     meter::{ButtonEvent, Kind},
 };
 use gpui::{
-    Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Point, ScrollEvent, Window, prelude::*, px,
+    Context, CursorStyle, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window, canvas, prelude::*, px,
 };
 pub use mouse::cursor;
 
@@ -80,6 +80,15 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if e.button == MouseButton::Left
+            && self.skin.measures.has_mouse_drag_action()
+            && let Ok(hwnd) = crate::desktop::handle(window)
+        {
+            // SAFETY: hwnd belongs to the live widget window on this UI thread.
+            unsafe {
+                windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            }
+        }
         if e.button == MouseButton::Left
             && let Some(index) = index
             && self.skin.layers[index].meter.edit.is_some()
@@ -175,6 +184,51 @@ impl Widget {
         );
     }
 
+    fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let pressed = e.pressed_button.map(button_name);
+        let events = self
+            .skin
+            .measures
+            .mouse_move_events(pressed, std::time::Instant::now());
+        self.run_mouse_events(events, e.position, window, cx);
+    }
+
+    fn mouse_measure_event(
+        &mut self,
+        event: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let events = self.skin.measures.mouse_events(event);
+        self.run_mouse_events(events, position, window, cx)
+    }
+
+    fn run_mouse_events(
+        &mut self,
+        events: Vec<crate::measure::MouseEvent>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if events.is_empty() {
+            return false;
+        }
+        let origin = window.bounds().origin;
+        let bounds = [0, 0, self.skin.width as i32, self.skin.height as i32];
+        for event in events {
+            let command = mouse::expand_mouse(
+                &event.action,
+                position,
+                origin,
+                bounds,
+                event.relative_to_skin,
+            );
+            self.run_action(&event.name, &command, window, cx);
+        }
+        true
+    }
+
     fn dispatch(
         &mut self,
         index: Option<usize>,
@@ -223,9 +277,16 @@ impl Widget {
             .iter()
             .any(|key| options.get(*key).is_some_and(|value| !value.is_empty()))
         };
-        index
-            .and_then(|index| self.skin.layers.get(index))
-            .is_some_and(|layer| has(&layer.section.options))
+        let measure = self.skin.measures.has_mouse_action(&[
+            "rightmouseupaction",
+            "rightmousedownaction",
+            "rightmousedoubleclickaction",
+            "rightmousedragaction",
+        ]);
+        measure
+            || index
+                .and_then(|index| self.skin.layers.get(index))
+                .is_some_and(|layer| has(&layer.section.options))
             || has(&self.skin.config)
     }
 
@@ -308,6 +369,84 @@ pub fn bind(
         );
     }
     element
+}
+
+pub fn bind_mouse_measure(
+    element: gpui::Stateful<Div>,
+    cx: &mut Context<Widget>,
+) -> gpui::Stateful<Div> {
+    let moved = cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+        this.mouse_move(e, window, cx);
+    });
+    let down = cx.listener(|this, e: &MouseDownEvent, window, cx| {
+        let button = button_name(e.button);
+        let event = if e.click_count == 2 {
+            format!("{button}mousedoubleclickaction")
+        } else {
+            format!("{button}mousedownaction")
+        };
+        this.mouse_measure_event(&event, e.position, window, cx);
+    });
+    let up = cx.listener(|this, e: &MouseUpEvent, window, cx| {
+        if e.button == MouseButton::Right && e.modifiers.control {
+            return;
+        }
+        this.mouse_measure_event(
+            &format!("{}mouseupaction", button_name(e.button)),
+            e.position,
+            window,
+            cx,
+        );
+    });
+    let scrolled = cx.listener(|this, e: &ScrollEvent, window, cx| {
+        let delta = e.delta.pixel_delta(px(1.));
+        let direction = if delta.y > px(0.) {
+            "up"
+        } else if delta.y < px(0.) {
+            "down"
+        } else if delta.x > px(0.) {
+            "right"
+        } else {
+            "left"
+        };
+        this.mouse_measure_event(
+            &format!("mousescroll{direction}action"),
+            e.position,
+            window,
+            cx,
+        );
+    });
+    element.child(
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        moved(e, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        down(e, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        up(e, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        scrolled(e, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
 }
 
 pub fn bind_context(element: Div, cx: &mut Context<Widget>) -> gpui::Stateful<Div> {

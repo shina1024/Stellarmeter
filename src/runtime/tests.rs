@@ -2,6 +2,7 @@ mod conditions;
 mod files;
 mod inputtext;
 mod lifecycle;
+mod mouse;
 mod scripts;
 mod strings;
 mod svg;

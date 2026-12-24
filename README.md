@@ -164,6 +164,7 @@ cargo run -- --check examples/Agenda.ini
 - Registry は Windows レジストリを読み取り専用で開きます。`RegHKey` は HKCU（既定）、HKLM、HKCR、HKCC、HKU と各正式名に対応します。`RegKey` と `RegValue` で文字列・複数文字列・DWORD・QWORD・バイナリを取得でき、`RegValue` を省くと既定値を読みます。`OutputType=SubKeyList` / `ValueList`、`OutputDelimiter`、`NumberConversionFormat=Locale` にも対応します。HKEY_PERFORMANCE_DATA と HKEY_DYN_DATA は未対応です。
 - ResMon は `ResCountType` に `GDI`（既定）、`USER`、`HANDLE`、`WINDOW` を指定し、GUI リソース、ハンドル、ウィンドウの数を取得します。`ProcessName` を指定すると対象を実行ファイル名で絞り込めます。従来の `Measure=Plugin` + `Plugin=ResMon.dll` も使えます。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、Memory、各メモリ Measure の `Total=1`（総量）、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
+- Mouse は `MouseMoveAction`、各ボタンの Down・Up・DoubleClick・Drag、`MouseScrollUp`・`MouseScrollDown`・`MouseScrollLeft`・`MouseScrollRight` を扱います。`$MouseX$`・`$MouseY$` は `RelativeToSkin=1`（既定）でスキン左上基準、`0` でデスクトップの論理座標になります。`Delay`（既定 16 ミリ秒、0 で毎回）で移動とドラッグを間引き、`RequireDragging=1` と `!CommandMeasure 名前 "Start"`・`"Stop"` でスキン外へ続くドラッグを追跡します。デスクトップ全体のクリックを取得する `!Mouse:StartCapture`・`!Mouse:StopCapture` は未対応です。
 - AdvancedCPU は `CPUInclude`、`CPUExclude` にプロセス名をセミコロン区切りで指定し、プロセスの CPU 使用時間を集計します。`TopProcess=1` で最も CPU を使うプロセスの値、`TopProcess=2` でそのプロセス名を返します。`Idle` は未使用 CPU のプレースホルダーなので、通常は `CPUExclude=Idle` を指定します。従来の `Measure=Plugin` + `Plugin=AdvancedCPU.dll` も使えます。
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズ、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）

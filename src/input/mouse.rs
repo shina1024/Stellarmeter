@@ -53,6 +53,24 @@ pub fn expand(raw: &str, point: Point<Pixels>, [x, y, width, height]: [i32; 4]) 
     out
 }
 
+pub fn expand_mouse(
+    raw: &str,
+    point: Point<Pixels>,
+    origin: Point<Pixels>,
+    [x, y, width, height]: [i32; 4],
+    relative_to_skin: bool,
+) -> String {
+    if relative_to_skin {
+        expand(raw, point, [x, y, width, height])
+    } else {
+        expand(
+            raw,
+            gpui::point(origin.x + point.x, origin.y + point.y),
+            [0, 0, width, height],
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +98,19 @@ mod tests {
             ("mouseactioncursorname".into(), "Cross".into()),
         ]);
         assert_eq!(cursor(&local, &config), CursorStyle::Crosshair);
+    }
+
+    #[test]
+    fn mouse_measure_coordinates_use_skin_or_desktop_logical_pixels() {
+        let origin = point(px(100.), px(50.));
+        let local = point(px(10.), px(5.));
+        assert_eq!(
+            expand_mouse("$MouseX$,$MouseY$", local, origin, [0, 0, 50, 20], true),
+            "10,5"
+        );
+        assert_eq!(
+            expand_mouse("$MouseX$,$MouseY$", local, origin, [0, 0, 50, 20], false),
+            "110,55"
+        );
     }
 }

@@ -1,0 +1,124 @@
+use crate::{formula::number, ini::Options};
+use anyhow::{Context, Result, bail, ensure};
+use std::time::{Duration, Instant};
+
+const DEFAULT_DELAY: u64 = 16;
+
+#[derive(Clone, Debug)]
+pub struct Mouse {
+    pub relative_to_skin: bool,
+    pub require_dragging: bool,
+    pub delay: Duration,
+    dragging: bool,
+    last_move: Option<Instant>,
+}
+
+impl Mouse {
+    pub fn parse(opts: &Options) -> Result<Self> {
+        let relative_to_skin = opts.get("relativetoskin").is_none_or(|value| value != "0");
+        let require_dragging = opts
+            .get("requiredragging")
+            .is_some_and(|value| value == "1");
+        let delay = match opts.get("delay") {
+            Some(raw) => {
+                let millis = number(raw).context("invalid Delay")?;
+                ensure!((0.0..=u32::MAX as f64).contains(&millis), "invalid Delay");
+                Duration::from_millis(millis.trunc() as u64)
+            }
+            None => Duration::from_millis(DEFAULT_DELAY),
+        };
+        Ok(Self {
+            relative_to_skin,
+            require_dragging,
+            delay,
+            dragging: false,
+            last_move: None,
+        })
+    }
+
+    pub fn inherit(&mut self, previous: &Self) {
+        self.dragging = previous.dragging;
+        self.last_move = previous.last_move;
+    }
+
+    pub fn command(&mut self, action: &str) -> Result<()> {
+        match action.trim().to_ascii_lowercase().as_str() {
+            "start" => {
+                self.dragging = true;
+                self.last_move = None;
+            }
+            "stop" => {
+                self.dragging = false;
+                self.last_move = None;
+            }
+            _ => bail!("unknown Mouse command {action}"),
+        }
+        Ok(())
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.require_dragging || self.dragging
+    }
+
+    pub fn movement_ready(&mut self, now: Instant) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        if self
+            .last_move
+            .is_some_and(|last| now.saturating_duration_since(last) < self.delay)
+        {
+            return false;
+        }
+        self.last_move = Some(now);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_parses_defaults_overrides_and_rejects_invalid_delay() -> Result<()> {
+        let defaults = Mouse::parse(&Options::new())?;
+        assert!(defaults.relative_to_skin);
+        assert!(!defaults.require_dragging);
+        assert_eq!(defaults.delay, Duration::from_millis(16));
+
+        let custom = Mouse::parse(&Options::from([
+            ("relativetoskin".into(), "0".into()),
+            ("requiredragging".into(), "1".into()),
+            ("delay".into(), "0".into()),
+        ]))?;
+        assert!(!custom.relative_to_skin);
+        assert!(custom.require_dragging);
+        assert_eq!(custom.delay, Duration::ZERO);
+
+        assert!(Mouse::parse(&Options::from([("delay".into(), "-1".into())])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn start_stop_and_delay_gate_drag_movement() -> Result<()> {
+        let mut mouse = Mouse::parse(&Options::from([
+            ("requiredragging".into(), "1".into()),
+            ("delay".into(), "50".into()),
+        ]))?;
+        let start = Instant::now();
+        assert!(!mouse.ready());
+        assert!(!mouse.movement_ready(start));
+
+        mouse.command("start")?;
+        assert!(mouse.ready());
+        assert!(mouse.movement_ready(start));
+        assert!(!mouse.movement_ready(start + Duration::from_millis(49)));
+        assert!(mouse.movement_ready(start + Duration::from_millis(50)));
+
+        mouse.command("stop")?;
+        assert!(!mouse.ready());
+        assert!(!mouse.movement_ready(start + Duration::from_secs(1)));
+        assert!(mouse.command("unknown").is_err());
+        Ok(())
+    }
+}
