@@ -1,5 +1,6 @@
 mod advanced_cpu;
 mod audio;
+mod audio_level;
 mod average;
 pub use audio::AudioAction;
 mod coretemp;
@@ -53,6 +54,7 @@ enum Source {
     ActionTimer,
     AdvancedCPU(advanced_cpu::AdvancedCPU),
     Audio(audio::Audio),
+    AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
     MediaKey,
     WindowMessage(window::WindowMessage),
@@ -96,6 +98,7 @@ pub struct Reading {
     pub timestamp: Option<i64>,
     pub substitutions: Substitutions,
     pub(crate) files: Option<std::sync::Arc<files::Snapshot>>,
+    pub(crate) audio_level: Option<std::sync::Arc<audio_level::Snapshot>>,
 }
 
 pub type Readings = HashMap<String, Reading>;
@@ -157,6 +160,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "speedfan" | "speedfanplugin" => Ok("speedfan".to_owned()),
         "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
+        "audiolevel" | "audiolevelplugin" => Ok("audiolevel".to_owned()),
         "folderinfo" | "fileview" => Ok(name.to_owned()),
         "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
@@ -170,6 +174,7 @@ impl Measure {
         let source = match measure_type(opts)?.as_str() {
             "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
+            "audiolevel" => Source::AudioLevel(audio_level::AudioLevel::parse(opts)?),
             "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts)?),
             "cpu" => {
                 let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
@@ -266,6 +271,12 @@ impl Measure {
                 (value, total)
             }
             Source::Audio(audio) => audio.read(&mut text)?,
+            Source::AudioLevel(level) => {
+                let next = level.read(values)?;
+                let mut reading = self.reading(next.value, 1., next.text)?;
+                reading.audio_level = next.snapshot;
+                return Ok(reading);
+            }
             Source::CoreTemp(core) => {
                 let (value, total, next_text) = core.read();
                 text = next_text;
@@ -395,6 +406,7 @@ impl Measure {
         };
         Ok(Reading {
             files: None,
+            audio_level: None,
             timestamp: None,
             min: self.min,
             max,

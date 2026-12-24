@@ -13,6 +13,7 @@ use windows::{
             CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ,
             StructuredStorage::{PROPVARIANT, PropVariantClear, PropVariantToStringAlloc},
         },
+        UI::Shell::PropertiesSystem::IPropertyStore,
     },
     core::{GUID, HRESULT, Interface, PCWSTR, PWSTR},
 };
@@ -420,7 +421,7 @@ fn parse_leading_i32(raw: &str) -> Option<i32> {
     raw[..end].parse::<i32>().ok()
 }
 
-fn create_enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
+pub(super) fn create_enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
     // SAFETY: COM is initialized by the caller and MMDeviceEnumerator is a documented COM class.
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
@@ -489,13 +490,22 @@ fn register_device(device_id: &str) -> windows::core::Result<()> {
     Ok(())
 }
 
-fn task_string(ptr: PWSTR) -> Option<String> {
+pub(super) fn task_string(ptr: PWSTR) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
     let _guard = TaskString(ptr);
     // SAFETY: the pointer is a live NUL-terminated UTF-16 string from a COM task allocation.
     unsafe { ptr.to_string() }.ok()
+}
+
+pub(super) fn property_string(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
+    // SAFETY: store is live and key is a valid property key for this store.
+    let value = unsafe { store.GetValue(key) }.ok()?;
+    let value = PropVariant(value);
+    // SAFETY: value is initialized and converted to a COM task-allocated string.
+    let ptr = unsafe { PropVariantToStringAlloc(&value.0) }.ok()?;
+    task_string(ptr)
 }
 
 #[cfg(test)]

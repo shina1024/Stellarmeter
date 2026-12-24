@@ -127,6 +127,9 @@ impl Measures {
                         next.inherit(previous)
                     }
                     (Source::Audio(next), Source::Audio(previous)) => next.inherit(previous),
+                    (Source::AudioLevel(next), Source::AudioLevel(previous)) => {
+                        next.inherit(previous)
+                    }
                     (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
                     (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
                     (Source::Loop(next), Source::Loop(previous))
@@ -155,6 +158,9 @@ impl Measures {
             let mut commands = Vec::new();
             let paused = section.enabled("paused");
             let disabled = section.enabled("disabled");
+            if disabled && let Source::AudioLevel(level) = &mut measure.source {
+                level.disable();
+            }
             if self.scripts
                 && let Source::Script(script) = &mut measure.source
             {
@@ -224,6 +230,25 @@ impl Measures {
                     .filter(|action| !action.is_empty())
             {
                 actions.push(action.clone());
+            }
+            if let Source::AudioLevel(level) = &mut measure.source {
+                let (started, ended) = level.take_audio_events();
+                if started
+                    && let Some(action) = section
+                        .options
+                        .get("onaudiostartaction")
+                        .filter(|action| !action.is_empty())
+                {
+                    actions.push(action.clone());
+                }
+                if ended
+                    && let Some(action) = section
+                        .options
+                        .get("onaudioendaction")
+                        .filter(|action| !action.is_empty())
+                {
+                    actions.push(action.clone());
+                }
             }
             files::finish(measure, section, &mut actions);
             if !actions.is_empty() || !commands.is_empty() {

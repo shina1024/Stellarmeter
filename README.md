@@ -33,6 +33,7 @@ cargo run -- examples/Svg.ini
 cargo run -- examples/Counter.ini
 cargo run -- examples/Focus.ini
 cargo run -- examples/Media.ini
+cargo run -- examples/AudioLevel.ini
 cargo run -- examples/Studio/Controls/Controls.ini
 cargo run -- examples/Stopwatch.ini
 cargo run -- --allow-script examples/Calendar.ini
@@ -65,6 +66,8 @@ Focus.ini の下段をクリックして文字を入力し、Enter で確定、E
 Mouse.ini はポインターの移動・ドラッグ・ホイール・右クリックと、デスクトップ全体のクリック取得を試す例です。Capture next desktop click を押した後のクリック位置を表示し、Esc で取得を取り消します。
 
 Media.ini は Windows の現在のメディアセッションから曲名、アーティスト、アルバム、再生位置、長さ、状態を表示します。Previous、Play / Pause、Next の各ボタンで再生を操作できます。Windows のメディアセッションを使うため、再生中のアプリがない場合は空の表示になります。
+
+AudioLevel.ini は既定の出力デバイスの音声を解析し、左右の RMS、ピーク、8 個の対数周波数バンド、1 kHz 付近の FFT、デバイス名と形式を表示します。音声の再生開始と終了で OnAudioStartAction・OnAudioEndAction が切り替わります。
 
 Studio の Controls.ini は操作パネルと時計を一緒に開きます。Load / unload で時計を開閉し、Next face または時計の時刻をクリックすると、時分のみの表示と秒・日付付きの表示を切り替えられます。Fade は表示・非表示の切り替え、Dim は半透明化、Restore は通常表示への復帰です。色見本を押すと時計の色が変わります。
 
@@ -177,6 +180,7 @@ cargo run -- --check examples/Agenda.ini
 - CoreTemp は `CoreTempType` に `Temperature`、`MaxTemperature`、`TjMax`、`Load`、`Vid`、`CpuSpeed`、`BusSpeed`、`BusMultiplier`、`CpuName`、`CoreSpeed`、`CoreBusMultiplier`、`Tdp`、`Power` を指定し、Core Temp の共有メモリから値を読み取ります。`CoreTempIndex` と、従来の `Measure=Plugin` + `Plugin=CoreTemp.dll` に対応します。
 - SpeedFan は `SpeedFanType` に `Temperature`、`Fan`、`Voltage`、`SpeedFanScale` に `C`、`F`、`K`、`SpeedFanNumber` を指定し、SpeedFan の共有メモリから値を読み取ります。従来の `Measure=Plugin` + `Plugin=SpeedFanPlugin.dll` に対応します。
 - Audio はデフォルト出力デバイスのマスター音量を 0～100 で返し、ミュート時は -1 を返します。文字列はデフォルト出力デバイス名です。`Measure=Plugin` + `Plugin=Win7AudioPlugin.dll`（`Win7Audio.dll` も可）に対応します。`!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` と、`!CommandMeasure` の `ToggleNext`、`TogglePrevious`、`SetOutputIndex`、`SetVolume`、`ChangeVolume`、`Mute`、`Unmute`、`ToggleMute` を扱います。
+- AudioLevel は `Port=Output`（既定）または `Input`、任意のデバイス `ID` を指定し、親メジャーで WASAPI の音声を取得します。子メジャーは `Parent`、`Type`（RMS・Peak・FFT・Band・FFTFreq・BandFreq・Format・DeviceStatus・DeviceName・DeviceID・DeviceList）、`Channel`（L/FL/0、R/FR/1、C/2、LFE/Sub/3、BL/4、BR/5、SL/6、SR/7、Sum/Avg）、`FFTIdx`、`BandIdx` を指定します。RMS・Peak・FFT の Attack・Decay・Gain、`FFTSize`、`FFTOverlap`、`Bands`、`FreqMin`、`FreqMax`、`Sensitivity`、`OnAudioStartAction`、`OnAudioEndAction` に対応します。PCM 16b 整数と PCM 32b 浮動小数を扱い、従来の `Measure=Plugin` + `Plugin=AudioLevel.dll` も使えます。
 - NowPlaying は `PlayerName=Windows` または `Spotify` で Windows のメディアセッション（SMTC）から曲情報を取得します。`PlayerType` に Title、Artist、Album、Genre、Number、Cover、Duration、Position、Progress、State、Status、Repeat、Shuffle を指定でき、子メジャーは `PlayerName=[親メジャー]` で参照します。Duration と Position は `MM:SS`（`DisableLeadingZero=1` で `M:SS`）を返し、`TrackChangeAction` に対応します。`!NowPlaying:Play` などの Bang と `!CommandMeasure` で Play、Pause、PlayPause、Stop、Next、Previous、SetPosition、SetShuffle、SetRepeat を操作できます。SMTC の制限により File、Year、Rating、Volume、Lyrics と、Windows・Spotify 以外のレガシープレイヤーは未対応です。`Measure=Plugin` + `Plugin=NowPlaying.dll` も同じ実装で扱います。
 - WebParser の URL・RegExp・StringIndex・StringIndex2・UpdateRate・ErrorString と親子参照。取得上限は 4 MiB、タイムアウトは 12 秒です。
 - JSON の取得には `JSONPointer` が使えます。`JSONPointer=1` で取得結果を子に渡し、`URL=[親Measure名]` と `JSONPointer=/items/0/name` で配列の先頭要素の名前を選択できます。子のポインターは親が選択した値を起点とし、キー名の大文字・小文字を区別します。`RegExp` を併記した場合は正規表現が優先されます。
