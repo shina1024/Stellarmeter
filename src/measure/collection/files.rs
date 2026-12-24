@@ -24,6 +24,7 @@ pub(super) fn finish(
 
 pub enum FileCommand {
     Open(String),
+    Properties(String),
     Changed(Vec<MeasureUpdate>),
 }
 
@@ -58,6 +59,11 @@ impl Measures {
             Navigation::Ignore => return Ok(empty()),
             Navigation::Open(path) => {
                 return Ok(Some(FileCommand::Open(path.to_string_lossy().into_owned())));
+            }
+            Navigation::Properties(path) => {
+                return Ok(Some(FileCommand::Properties(
+                    path.to_string_lossy().into_owned(),
+                )));
             }
             Navigation::Page(page) => owner.page(page),
             Navigation::Read(path) => {

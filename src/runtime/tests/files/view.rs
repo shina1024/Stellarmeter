@@ -83,6 +83,10 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
         let effects = run(&mut skin, "name", command)?;
         assert_eq!(Path::new(&effects.open[0][0]), path);
     }
+    let effects = run(&mut skin, "name", "Properties")?;
+    assert_eq!(Path::new(&effects.properties[0]), path);
+    let effects = run(&mut skin, "Main", "Properties")?;
+    assert_eq!(Path::new(&effects.properties[0]), dir.path().join("data"));
     Ok(())
 }
 

@@ -278,6 +278,7 @@ impl Listing {
             };
             match verb.as_str() {
                 "open" => return Ok(Navigation::Open(entry.full_path())),
+                "properties" => return Ok(Navigation::Properties(entry.full_path())),
                 "followpath" if self.recursive == Recursion::Files => {
                     return Ok(Navigation::Ignore);
                 }
@@ -298,6 +299,13 @@ impl Listing {
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(1)
             .max(1);
+        if verb == "properties" {
+            return Ok(if self.folder.as_os_str().is_empty() {
+                Navigation::Ignore
+            } else {
+                Navigation::Properties(self.folder.clone())
+            });
+        }
         let last = self.entries.len().saturating_sub(self.count);
         let offset = match verb.as_str() {
             "update" => return Ok(Navigation::Read(None)),

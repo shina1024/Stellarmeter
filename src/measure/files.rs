@@ -254,6 +254,7 @@ impl FileMeasure {
 pub(super) enum Navigation {
     Ignore,
     Open(PathBuf),
+    Properties(PathBuf),
     Read(Option<PathBuf>),
     Page(view::Listing),
 }

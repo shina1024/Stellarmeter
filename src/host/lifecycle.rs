@@ -1,5 +1,5 @@
 use crate::{Widget, runtime::WindowEvent};
-use gpui::{Context, Window};
+use gpui::{AppContext, Context, Window};
 
 impl Widget {
     fn external_effects(
@@ -23,6 +23,19 @@ impl Widget {
                 eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
             } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
                 eprintln!("Launch: {error:#}");
+            }
+        }
+        for path in effects.properties.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
+            } else {
+                let path = std::path::PathBuf::from(path);
+                cx.background_spawn(async move {
+                    if let Err(error) = crate::launch::properties(&path) {
+                        eprintln!("Properties: {error:#}");
+                    }
+                })
+                .detach();
             }
         }
         for key in effects.keys.drain(..) {
