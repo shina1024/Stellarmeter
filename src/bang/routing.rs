@@ -10,6 +10,7 @@ pub enum HostAction {
     },
     Send(Target, Box<Bang>),
     RefreshApp,
+    Restart,
     Quit,
 }
 
@@ -100,6 +101,7 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         ));
     }
     match (command, args) {
+        ("restart", _) => return Ok(Bang::Host(HostAction::Restart)),
         ("editskin" | "skin:edit", []) => return Ok(Bang::EditSkin),
         ("editskin" | "skin:edit", [config]) => {
             ensure!(!config.is_empty(), "invalid arguments for !{command}");
@@ -213,6 +215,11 @@ mod tests {
             }
         ));
         assert!(action("!ActivateConfig C A.ini extra").is_err());
+        assert!(matches!(action("!Restart")?, HostAction::Restart));
+        assert!(matches!(
+            action("!RainmeterRestart ignored")?,
+            HostAction::Restart
+        ));
         Ok(())
     }
 

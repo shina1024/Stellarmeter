@@ -10,6 +10,7 @@ use gpui::{App, Bounds, Global, Pixels, WindowHandle, point, px};
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 const LIMIT: usize = 256;
@@ -101,6 +102,20 @@ fn dispatch(cx: &mut App) {
             cx.quit();
             return;
         }
+        HostAction::Restart => match restart() {
+            Ok(()) => {
+                bus.quitting = true;
+                bus.queue.clear();
+                for handle in windows(&Target::All, cx) {
+                    if let Err(error) = handle.update(cx, Widget::close) {
+                        eprintln!("Closing skin: {error:#}");
+                    }
+                }
+                cx.quit();
+                return;
+            }
+            Err(error) => Err(error),
+        },
         HostAction::RefreshApp => {
             bus.rescan = true;
             send(Target::All, Bang::Refresh, cx)
@@ -110,6 +125,13 @@ fn dispatch(cx: &mut App) {
         eprintln!("Skin command: {error:#}");
     }
     resume(cx);
+}
+
+fn restart() -> Result<()> {
+    Command::new(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .spawn()?;
+    Ok(())
 }
 
 fn matches(widget: &Widget, target: &Target) -> bool {
