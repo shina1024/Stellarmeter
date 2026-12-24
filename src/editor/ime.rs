@@ -68,6 +68,7 @@ impl EntityInputHandler for Widget {
     ) {
         if let Some(editor) = &mut self.editor {
             editor.buffer.replace(range, text);
+            editor.caret_line = None;
             cx.notify();
         } else {
             self.edit_field(|field| field.replace(range, text), window, cx);
@@ -84,6 +85,7 @@ impl EntityInputHandler for Widget {
     ) {
         if let Some(editor) = &mut self.editor {
             editor.buffer.compose(range, text, selected);
+            editor.caret_line = None;
             cx.notify();
         } else {
             self.edit_field(|field| field.compose(range, text, selected), window, cx);
@@ -108,6 +110,26 @@ impl EntityInputHandler for Widget {
         }
         let editor = self.editor.as_ref()?;
         let bytes = editor.buffer.bytes(range);
+        if let Some(layout) = &editor.multi {
+            let right = editor.right();
+            let start = layout.position_for_index(
+                editor.display_index(bytes.start),
+                None,
+                right,
+                editor.alignment,
+            );
+            let end = layout.position_for_index(
+                editor.display_index(bytes.end),
+                None,
+                right,
+                editor.alignment,
+            );
+            let origin = point(bounds.left() + gpui::px(2.), bounds.top() - editor.scroll_y);
+            return Some(Bounds::from_corners(
+                point(origin.x + start.x, origin.y + start.y),
+                point(origin.x + end.x, origin.y + end.y + layout.line_height),
+            ));
+        }
         let layout = editor.layout.as_ref()?;
         let x = bounds.left() + gpui::px(2.) - editor.scroll;
         Some(Bounds::from_corners(
@@ -124,20 +146,29 @@ impl EntityInputHandler for Widget {
 
     fn character_index_for_point(
         &mut self,
-        point: Point<Pixels>,
+        position: Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
         if self.editor.is_none() {
             let field = self.active_field()?;
-            let byte = field.buffer_index(self.field_layout()?.hit(point));
+            let byte = field.buffer_index(self.field_layout()?.hit(position));
             return Some(field.state.buffer.utf16(0..byte).end);
         }
         let editor = self.editor.as_ref()?;
-        let index = editor
-            .layout
-            .as_ref()?
-            .closest_index_for_x(point.x - editor.x - gpui::px(2.) + editor.scroll);
+        let index = if let Some(layout) = &editor.multi {
+            let right = editor.right();
+            let local = point(
+                position.x - editor.x - gpui::px(2.),
+                position.y - editor.y + editor.scroll_y,
+            );
+            layout.hit_position(local, right, editor.alignment).0
+        } else {
+            editor
+                .layout
+                .as_ref()?
+                .closest_index_for_x(position.x - editor.x - gpui::px(2.) + editor.scroll)
+        };
         let index = editor.buffer_index(index);
         Some(editor.buffer.utf16(0..index).end)
     }

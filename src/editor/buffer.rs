@@ -10,6 +10,7 @@ pub struct Buffer {
     pub limit: usize,
     pub numeric: bool,
     pub multiline: bool,
+    pub newline_units: usize,
 }
 
 fn byte_at(text: &str, units: usize) -> usize {
@@ -24,6 +25,14 @@ fn byte_at(text: &str, units: usize) -> usize {
 }
 
 impl Buffer {
+    fn units(&self, c: char) -> usize {
+        if c == '\n' {
+            self.newline_units.max(1)
+        } else {
+            1
+        }
+    }
+
     pub fn selection(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
     }
@@ -47,12 +56,26 @@ impl Buffer {
             .filter(|c| !c.is_control() || self.multiline && *c == '\n')
             .collect();
         if self.limit > 0 {
-            let existing =
-                self.text[..range.start].chars().count() + self.text[range.end..].chars().count();
-            if let Some((end, _)) = content
-                .char_indices()
-                .nth(self.limit.saturating_sub(existing))
-            {
+            let existing = self.text[..range.start]
+                .chars()
+                .map(|c| self.units(c))
+                .sum::<usize>()
+                + self.text[range.end..]
+                    .chars()
+                    .map(|c| self.units(c))
+                    .sum::<usize>();
+            let available = self.limit.saturating_sub(existing);
+            let mut used = 0;
+            let mut end = content.len();
+            for (index, c) in content.char_indices() {
+                let units = self.units(c);
+                if used + units > available {
+                    end = index;
+                    break;
+                }
+                used += units;
+            }
+            if end < content.len() {
                 content.truncate(end);
             }
         }
@@ -175,5 +198,17 @@ mod tests {
         buf.replace(None, "-2.5");
         buf.replace(None, ".");
         assert_eq!(buf.text, "-2.5");
+    }
+
+    #[test]
+    fn newline_units_count_crlf_for_input_text() {
+        let mut buf = Buffer {
+            multiline: true,
+            newline_units: 2,
+            limit: 5,
+            ..Default::default()
+        };
+        buf.replace(None, "ab\r\ncd");
+        assert_eq!(buf.text, "ab\nc");
     }
 }

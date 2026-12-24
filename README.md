@@ -264,9 +264,9 @@ cargo run -- --check examples/Agenda.ini
 
 InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の `ExecuteBatch All`、単一番号、番号範囲に対応します。`$UserInput$` を含む Command ごとに入力欄が開き、同じ Command 内の複数の bang には同じ値が渡ります。入力のない Command はそのまま実行します。Esc で残りのバッチを中止し、OnDismissAction を実行します。
 
-InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password=1` のように指定すると、その入力欄だけ設定を上書きできます。InputNumber、InputLimit、FocusDismiss、StringAlign、StringStyle にも対応します。Password は表示をマスクし、コピーと切り取りを抑止します。入力値はメジャーとスキンのアクションから読み取れるため、信頼できるスキンで使用してください。入力欄はスキン内の単一行です。独立ウィンドウの TopMost と Ctrl+Enter での改行には未対応です。
+InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password=1` のように指定すると、その入力欄だけ設定を上書きできます。InputNumber、InputLimit、FocusDismiss、StringAlign、StringStyle にも対応します。Password は表示をマスクし、コピーと切り取りを抑止します。入力値はメジャーとスキンのアクションから読み取れるため、信頼できるスキンで使用してください。パスワード以外は長い行を折り返し、Ctrl+Enter で改行を入力できます。改行は InputLimit で2文字として数え、確定時は CRLF になります。独立ウィンドウと TopMost には未対応です。
 
-任意の DLL プラグインのロード、ごみ箱の削除操作などは未実装です。
+任意の DLL プラグインのロードなどは未実装です。
 
 ### TextEdit メーター
 

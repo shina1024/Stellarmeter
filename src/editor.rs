@@ -3,10 +3,15 @@ pub use batch::{Batch, Prompt};
 mod buffer;
 mod draw;
 mod ime;
+mod layout;
 pub(crate) use self::buffer::Buffer;
 use crate::{Widget, formula::number, meter::color};
 use anyhow::{Result, ensure};
-use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, ShapedLine, Window, px};
+use gpui::{
+    ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, ShapedLine, Window, point, px,
+};
+use layout::MultiLayout;
+use std::sync::Arc;
 
 pub struct Editor {
     prompt: Prompt,
@@ -27,7 +32,10 @@ pub struct Editor {
     font_size: Pixels,
     dismiss: bool,
     layout: Option<ShapedLine>,
+    multi: Option<Arc<MultiLayout>>,
     scroll: Pixels,
+    scroll_y: Pixels,
+    caret_line: Option<usize>,
 }
 
 impl Editor {
@@ -39,9 +47,12 @@ impl Editor {
             Ok(px(value as f32))
         };
 
+        let password = opts.get("password").is_some_and(|v| v == "1");
         let mut buffer = Buffer {
             limit: opts.get("inputlimit").map_or(Ok(0), |s| s.parse())?,
             numeric: opts.get("inputnumber").is_some_and(|s| s == "1"),
+            multiline: !password,
+            newline_units: 2,
             ..Default::default()
         };
         buffer.replace(None, opts.get("defaultvalue").map_or("", String::as_str));
@@ -62,7 +73,7 @@ impl Editor {
         let background = color(opts, "solidcolor", 0xffffffff)?;
         let foreground = (color(opts, "fontcolor", 0x000000ff)? & !255) | (background & 255);
         Ok(Self {
-            password: opts.get("password").is_some_and(|v| v == "1"),
+            password,
             italic: style.contains("italic"),
             alignment,
             buffer,
@@ -82,9 +93,20 @@ impl Editor {
             font_size: dimension("fontsize", 10.)?.max(px(1.)) * (96. / 72.),
             dismiss: opts.get("focusdismiss").is_none_or(|s| s != "0"),
             layout: None,
+            multi: None,
             scroll: px(0.),
+            scroll_y: px(0.),
+            caret_line: None,
             prompt,
         })
+    }
+}
+
+fn submitted(buffer: &Buffer) -> String {
+    if buffer.multiline {
+        buffer.text.replace('\n', "\r\n")
+    } else {
+        buffer.text.clone()
     }
 }
 
@@ -119,7 +141,7 @@ impl Widget {
         if submit {
             match self
                 .skin
-                .submit_input(editor.prompt, editor.buffer.text, self.clock())
+                .submit_input(editor.prompt, submitted(&editor.buffer), self.clock())
             {
                 Ok(effects) => self.apply_effects(effects, window, cx),
                 Err(error) => eprintln!("InputText: {error:#}"),
@@ -133,33 +155,58 @@ impl Widget {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        let b = &mut editor.buffer;
-        if b.marked.is_some() {
+        if editor.buffer.marked.is_some() {
             return;
         }
         let modifiers = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
         let shift = modifiers.shift;
         match (modifiers.control, key) {
+            (true, "enter") if editor.buffer.multiline => {
+                editor.buffer.replace(None, "\n");
+                editor.caret_line = None;
+            }
             (false, "enter") => self.end_edit(true, window, cx),
             (false, "escape") => self.end_edit(false, window, cx),
-            (false, "backspace" | "delete") => b.delete(key == "backspace"),
-            (false, "left" | "right") => b.navigate(key == "left", shift),
-            (false, "home") => b.move_caret(0, shift),
-            (false, "end") => b.move_caret(b.text.len(), shift),
-            (true, "a") => {
-                b.anchor = 0;
-                b.caret = b.text.len();
+            (false, "backspace" | "delete") => {
+                editor.buffer.delete(key == "backspace");
+                editor.caret_line = None;
             }
-            (true, "c" | "x") if !editor.password && !b.selection().is_empty() => {
-                cx.write_to_clipboard(ClipboardItem::new_string(b.text[b.selection()].to_owned()));
+            (false, "left" | "right") => {
+                editor.buffer.navigate(key == "left", shift);
+                editor.caret_line = None;
+            }
+            (false, "up" | "down") if editor.buffer.multiline => {
+                editor.move_vertical(key == "up", shift)
+            }
+            (false, "home") => editor.move_line_edge(true, shift),
+            (false, "end") => editor.move_line_edge(false, shift),
+            (true, "home") => {
+                editor.buffer.move_caret(0, shift);
+                editor.caret_line = None;
+            }
+            (true, "end") => {
+                editor.buffer.move_caret(editor.buffer.text.len(), shift);
+                editor.caret_line = None;
+            }
+            (true, "a") => {
+                editor.buffer.anchor = 0;
+                editor.buffer.caret = editor.buffer.text.len();
+                editor.caret_line = None;
+            }
+            (true, "c" | "x") if !editor.password && !editor.buffer.selection().is_empty() => {
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    editor.buffer.text[editor.buffer.selection()].to_owned(),
+                ));
                 if key == "x" {
-                    b.replace(None, "");
+                    editor.buffer.replace(None, "");
+                    editor.caret_line = None;
                 }
             }
             (true, "v") => {
                 if let Some(value) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    b.replace(None, &value);
+                    editor.buffer.replace(None, &value);
+                    editor.caret_line = None;
                 }
             }
             _ => return,
@@ -167,5 +214,67 @@ impl Widget {
         cx.stop_propagation();
         window.prevent_default();
         cx.notify();
+    }
+}
+
+impl Editor {
+    fn move_vertical(&mut self, up: bool, extend: bool) {
+        let Some(layout) = &self.multi else {
+            return;
+        };
+        let display = self.display_index(self.buffer.caret);
+        let right = self.right();
+        let pos = layout.position_for_index(display, self.caret_line, right, self.alignment);
+        let y = if up {
+            (pos.y - layout.line_height).max(px(0.))
+        } else {
+            pos.y + layout.line_height
+        };
+        let (target, line) = layout.hit_position(point(pos.x, y), right, self.alignment);
+        let byte = self.buffer_index(target);
+        self.buffer.move_caret(byte, extend);
+        self.caret_line = Some(line);
+    }
+
+    fn move_line_edge(&mut self, start: bool, extend: bool) {
+        if let Some(layout) = &self.multi {
+            let (line_start, line_end, line) =
+                layout.line_edges(self.display_index(self.buffer.caret), self.caret_line);
+            let target = if start { line_start } else { line_end };
+            let byte = self.buffer_index(target);
+            self.buffer.move_caret(byte, extend);
+            self.caret_line = Some(line);
+            return;
+        }
+        let caret = self.buffer.caret;
+        let index = if start {
+            self.buffer.text[..caret]
+                .rfind('\n')
+                .map_or(0, |index| index + 1)
+        } else {
+            self.buffer.text[caret..]
+                .find('\n')
+                .map_or(self.buffer.text.len(), |index| caret + index)
+        };
+        self.buffer.move_caret(index, extend);
+        self.caret_line = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiline_input_submission_uses_crlf() {
+        let mut multiline = Buffer {
+            multiline: true,
+            ..Default::default()
+        };
+        multiline.replace(None, "one\r\ntwo");
+        assert_eq!(submitted(&multiline), "one\r\ntwo");
+        let mut single = Buffer::default();
+        single.replace(None, "one\ntwo");
+        assert_eq!(submitted(&single), "onetwo");
     }
 }
