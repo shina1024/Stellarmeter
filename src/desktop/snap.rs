@@ -3,19 +3,21 @@ use anyhow::{Result, bail};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-    Graphics::Gdi::ClientToScreen,
+    Graphics::Gdi::{ClientToScreen, ScreenToClient},
     UI::{
         HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, IsWindowEnabled, VK_CONTROL, VK_SHIFT},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetClientRect, GetWindowRect, IsWindow, SWP_NOMOVE, WINDOWPOS, WM_NCDESTROY,
-            WM_WINDOWPOSCHANGING,
+            GetClientRect, GetCursorPos, GetWindowRect, HCURSOR, HTCAPTION, HTCLIENT, IsWindow,
+            SWP_NOMOVE, SetCursor, WINDOWPOS, WM_NCDESTROY, WM_SETCURSOR, WM_WINDOWPOSCHANGING,
         },
     },
 };
 
 const SUBCLASS_ID: usize = 0x5354_534E;
+const WM_USER: u32 = 0x0400;
+const GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
 static WINDOWS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
 
 fn registry() -> &'static Mutex<Vec<isize>> {
@@ -56,6 +58,15 @@ struct State {
     snap_edges: bool,
     keep_on_screen: bool,
     displays: Displays,
+    cursor_regions: Vec<CursorRegion>,
+    scale_factor: f32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CursorRegion {
+    pub bounds: [f32; 4],
+    pub priority: u32,
+    pub cursor: isize,
 }
 
 pub(super) struct WindowSnap {
@@ -74,6 +85,8 @@ impl WindowSnap {
             snap_edges,
             keep_on_screen,
             displays,
+            cursor_regions: Vec::new(),
+            scale_factor: 1.,
         });
         let data = std::ptr::from_mut(state.as_mut()) as usize;
         register(hwnd);
@@ -96,6 +109,11 @@ impl WindowSnap {
 
     pub(super) fn set_displays(&mut self, displays: Displays) {
         self.state.displays = displays;
+    }
+
+    pub(super) fn set_cursor_regions(&mut self, regions: Vec<CursorRegion>, scale_factor: f32) {
+        self.state.cursor_regions = regions;
+        self.state.scale_factor = scale_factor;
     }
 }
 
@@ -224,6 +242,51 @@ fn adjust(state: &State, hwnd: HWND, wp: &mut WINDOWPOS) {
     wp.y = area.y.saturating_sub(dy);
 }
 
+fn cursor_at(regions: &[CursorRegion], x: f32, y: f32) -> Option<isize> {
+    regions
+        .iter()
+        .filter(|region| {
+            let [left, top, width, height] = region.bounds;
+            left <= x && x < left + width && top <= y && y < top + height
+        })
+        .max_by_key(|region| region.priority)
+        .map(|region| region.cursor)
+}
+
+fn apply_custom_cursor(state: &State, hwnd: HWND) -> bool {
+    // SAFETY: IsWindowEnabled reads this live window's enabled state.
+    if !unsafe { IsWindowEnabled(hwnd).as_bool() } || state.cursor_regions.is_empty() {
+        return false;
+    }
+    let mut point = POINT::default();
+    // SAFETY: GetCursorPos and ScreenToClient write to the initialized local POINT.
+    let positioned = unsafe { GetCursorPos(&mut point) }.is_ok()
+        && unsafe { ScreenToClient(hwnd, &mut point).as_bool() };
+    if !positioned {
+        return false;
+    }
+    let scale = if state.scale_factor.is_finite() && state.scale_factor > 0. {
+        state.scale_factor
+    } else {
+        1.
+    };
+    let at = cursor_at(
+        &state.cursor_regions,
+        point.x as f32 / scale,
+        point.y as f32 / scale,
+    );
+    if let Some(cursor) = at
+        && cursor != 0
+    {
+        // SAFETY: cursor is a non-null handle loaded by LoadCursorFromFileW or LoadCursorW and kept valid for this process.
+        unsafe {
+            SetCursor(Some(HCURSOR(cursor as *mut _)));
+        }
+        return true;
+    }
+    false
+}
+
 unsafe extern "system" fn subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -232,6 +295,21 @@ unsafe extern "system" fn subclass_proc(
     _id: usize,
     data: usize,
 ) -> LRESULT {
+    if msg == WM_SETCURSOR && lparam.0 != 0 && data != 0 {
+        // SAFETY: data points to the live State owned by the WindowSnap that installed this subclass.
+        let state = unsafe { &*(data as *const State) };
+        let hit = (lparam.0 & 0xFFFF) as u32;
+        if (hit == HTCLIENT || hit == HTCAPTION) && apply_custom_cursor(state, hwnd) {
+            return LRESULT(1);
+        }
+    }
+    if msg == GPUI_CURSOR_STYLE_CHANGED && lparam.0 != 0 && data != 0 {
+        // SAFETY: data points to the live State owned by the WindowSnap that installed this subclass.
+        let state = unsafe { &*(data as *const State) };
+        if apply_custom_cursor(state, hwnd) {
+            return LRESULT(0);
+        }
+    }
     if msg == WM_WINDOWPOSCHANGING && lparam.0 != 0 && data != 0 {
         // SAFETY: data points to the live State owned by the WindowSnap that installed this subclass.
         let state = unsafe { &*(data as *const State) };
@@ -306,5 +384,38 @@ mod tests {
         area.y = 755;
         snap_to_work(&mut area, work, 10);
         assert_eq!((area.x, area.y), (-200, 760));
+    }
+
+    #[test]
+    fn cursor_regions_use_bounds_and_priority() {
+        let regions = [
+            CursorRegion {
+                bounds: [0., 0., 100., 100.],
+                priority: 0,
+                cursor: 1,
+            },
+            CursorRegion {
+                bounds: [20., 20., 40., 40.],
+                priority: 2,
+                cursor: 2,
+            },
+        ];
+        assert_eq!(cursor_at(&regions, 10., 10.), Some(1));
+        assert_eq!(cursor_at(&regions, 30., 30.), Some(2));
+        assert_eq!(cursor_at(&regions, 100., 10.), None);
+
+        let blocked = [
+            CursorRegion {
+                bounds: [0., 0., 100., 100.],
+                priority: 0,
+                cursor: 1,
+            },
+            CursorRegion {
+                bounds: [20., 20., 40., 40.],
+                priority: 2,
+                cursor: 0,
+            },
+        ];
+        assert_eq!(cursor_at(&blocked, 30., 30.), Some(0));
     }
 }

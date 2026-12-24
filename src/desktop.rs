@@ -13,6 +13,7 @@ use gpui::Window;
 pub use mouse_capture::{CaptureResult, MouseCapture};
 pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub(crate) use snap::CursorRegion;
 use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},

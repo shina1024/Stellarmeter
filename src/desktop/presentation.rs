@@ -133,6 +133,16 @@ impl Presentation {
         }
     }
 
+    pub(crate) fn set_cursor_regions(
+        &mut self,
+        regions: Vec<super::CursorRegion>,
+        scale_factor: f32,
+    ) {
+        if let Some(snap) = &mut self.snap {
+            snap.set_cursor_regions(regions, scale_factor);
+        }
+    }
+
     pub fn position_vars(&mut self, area: crate::displays::Area, ini: &mut crate::ini::Ini) {
         let current = ini.displays.current_number(area);
         if self.auto_select_screen || self.selected_display.is_none() {

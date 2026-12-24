@@ -3,7 +3,7 @@ use crate::{
     measure::{MouseCaptureCommand, MouseEvent},
 };
 use gpui::{Context, Window, point, px};
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 pub struct ActiveMouseCapture {
     pub(super) name: String,
@@ -27,7 +27,8 @@ impl Widget {
                     relative_to_skin,
                 } => {
                     self.mouse_capture = None;
-                    match crate::desktop::MouseCapture::new(overlay, &cursor) {
+                    let base = self.path.parent().unwrap_or_else(|| Path::new(""));
+                    match crate::desktop::MouseCapture::new(overlay, &cursor, base) {
                         Ok(overlay) => {
                             let watched = Rc::clone(overlay.result());
                             self.mouse_capture = Some(ActiveMouseCapture {

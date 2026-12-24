@@ -9,8 +9,55 @@ use crate::{
 pub use composite::{Composites, Fonts};
 use gpui::{Context, prelude::*, *};
 pub(crate) use label::edit::TextLayout;
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 pub use zoom::Zoom;
+
+fn push_cursor_regions(
+    skin: &Skin,
+    index: usize,
+    state: &crate::layer::Layer,
+    zoom: f32,
+    priority: u32,
+    cursor: isize,
+    regions: &mut Vec<crate::desktop::CursorRegion>,
+) {
+    if let Kind::Shape(drawing) = &state.meter.kind {
+        if state.hidden {
+            return;
+        }
+        let m = &state.meter;
+        let clip = state.container.and_then(|p| skin.visible_bounds(p));
+        if state.container.is_some() && clip.is_none() {
+            return;
+        }
+        for &[dx, dy, w, h] in drawing.hitboxes.iter().flatten() {
+            let (mut x, mut y) = (
+                (m.x + m.padding[0] + dx) * zoom,
+                (m.y + m.padding[1] + dy) * zoom,
+            );
+            let (mut right, mut bottom) = (x + w * zoom, y + h * zoom);
+            if let Some([cx, cy, cw, ch]) = clip {
+                x = x.max(cx * zoom);
+                y = y.max(cy * zoom);
+                right = right.min((cx + cw) * zoom);
+                bottom = bottom.min((cy + ch) * zoom);
+            }
+            if right > x && bottom > y {
+                regions.push(crate::desktop::CursorRegion {
+                    bounds: [x, y, right - x, bottom - y],
+                    priority,
+                    cursor,
+                });
+            }
+        }
+    } else if let Some([x, y, w, h]) = skin.visible_bounds(index) {
+        regions.push(crate::desktop::CursorRegion {
+            bounds: [x * zoom, y * zoom, w * zoom, h * zoom],
+            priority,
+            cursor,
+        });
+    }
+}
 
 #[derive(Default)]
 pub struct Textures(Vec<Arc<RenderImage>>);
@@ -401,6 +448,54 @@ impl Widget {
         }
         root
     }
+
+    fn cursor_regions(&self, zoom: f32) -> Vec<crate::desktop::CursorRegion> {
+        let base = self.path.parent().unwrap_or_else(|| Path::new(""));
+        let mut regions = Vec::new();
+        if input::interactive(&self.skin.config)
+            && let Some(cursor) = input::cursor_handle(
+                &self.skin.config,
+                &self.skin.config,
+                &self.skin.mouse_actions,
+                false,
+                base,
+            )
+        {
+            regions.push(crate::desktop::CursorRegion {
+                bounds: [0., 0., self.skin.width * zoom, self.skin.height * zoom],
+                priority: 0,
+                cursor,
+            });
+        }
+        for (index, state) in self.skin.layers.iter().enumerate() {
+            let button = matches!(state.meter.kind, Kind::Button(_));
+            let field = state.meter.edit.is_some() && self.skin.accurate_text();
+            if !button && !field && !input::interactive(&state.section.options) {
+                continue;
+            }
+            let cursor = input::cursor_handle(
+                &state.section.options,
+                &self.skin.config,
+                &state.mouse_actions,
+                button,
+                base,
+            )
+            .unwrap_or(0);
+            push_cursor_regions(
+                &self.skin,
+                index,
+                state,
+                zoom,
+                index as u32 + 1,
+                cursor,
+                &mut regions,
+            );
+        }
+        if regions.iter().all(|region| region.cursor == 0) {
+            regions.clear();
+        }
+        regions
+    }
 }
 
 impl Render for Widget {
@@ -418,6 +513,10 @@ impl Render for Widget {
             self.prepare_zoom(window, cx);
         }
         self.textures.sync(self.images(), window);
+        let zoom = self.presentation.zoom;
+        let regions = self.cursor_regions(zoom);
+        self.presentation
+            .set_cursor_regions(regions, window.scale_factor());
         let mut root = self.surface(window, Some(cx));
         let interactive =
             input::interactive(&self.skin.config) || self.skin.measures.has_mouse_measure();

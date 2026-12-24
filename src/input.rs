@@ -13,7 +13,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
     ScrollEvent, Window, canvas, point, prelude::*, px,
 };
-pub use mouse::cursor;
+pub use mouse::{cursor, cursor_handle, load_cursor_file};
 
 #[derive(Default)]
 pub struct FileDropState {

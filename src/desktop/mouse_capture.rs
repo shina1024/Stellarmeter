@@ -1,5 +1,9 @@
 use anyhow::{Result, ensure};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -118,13 +122,33 @@ fn cursor_id(name: &str) -> Option<PCWSTR> {
     })
 }
 
-fn load_cursor(name: &str) -> Result<HCURSOR> {
-    let id = cursor_id(name).unwrap_or_else(|| {
-        eprintln!("CaptureOverlayCursorName: unknown cursor {name:?}, using ARROW");
-        IDC_ARROW
-    });
-    // SAFETY: id is a system cursor resource identifier and the returned handle is shared.
-    Ok(unsafe { LoadCursorW(None, id)? })
+fn cursor_path(name: &str, base: &Path) -> Option<PathBuf> {
+    let name = name.trim().trim_matches('"');
+    if name.is_empty() {
+        return None;
+    }
+    let path = Path::new(name);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    };
+    path.is_file().then_some(path)
+}
+
+fn load_cursor(name: &str, base: &Path) -> Result<HCURSOR> {
+    if let Some(id) = cursor_id(name) {
+        // SAFETY: id is a system cursor resource identifier and the returned handle is shared.
+        return Ok(unsafe { LoadCursorW(None, id)? });
+    }
+    if let Some(handle) =
+        cursor_path(name, base).and_then(|path| crate::input::load_cursor_file(&path))
+    {
+        return Ok(HCURSOR(handle as *mut _));
+    }
+    eprintln!("CaptureOverlayCursorName: unknown cursor {name:?}, using ARROW");
+    // SAFETY: IDC_ARROW is a system cursor resource identifier and the returned handle is shared.
+    Ok(unsafe { LoadCursorW(None, IDC_ARROW)? })
 }
 
 fn held_buttons() -> u8 {
@@ -145,7 +169,7 @@ fn held_buttons() -> u8 {
 }
 
 impl MouseCapture {
-    pub fn new(color: u32, cursor_name: &str) -> Result<Self> {
+    pub fn new(color: u32, cursor_name: &str, base: &Path) -> Result<Self> {
         // SAFETY: GetSystemMetrics takes no pointers and returns global desktop metrics.
         let x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
         let y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
@@ -155,7 +179,7 @@ impl MouseCapture {
             width > 0 && height > 0,
             "capture overlay has an empty virtual screen"
         );
-        let cursor = load_cursor(cursor_name)?;
+        let cursor = load_cursor(cursor_name, base)?;
         // SAFETY: CreateSolidBrush takes a COLORREF value and returns a new GDI brush.
         let brush = unsafe { CreateSolidBrush(colorref(color)) };
         ensure!(!brush.0.is_null(), "could not create capture overlay brush");
@@ -400,5 +424,19 @@ mod tests {
         assert_eq!(cursor_id("CROSS"), Some(IDC_CROSS));
         assert_eq!(cursor_id("pen"), Some(PCWSTR(32631 as _)));
         assert_eq!(cursor_id("unknown"), None);
+
+        let dir = std::env::temp_dir().join(format!(
+            "stellarmeter-capture-cursor-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("custom.cur");
+        std::fs::write(&file, b"cursor").unwrap();
+        assert_eq!(cursor_path("custom.cur", &dir), Some(file));
+        assert_eq!(cursor_path("missing.cur", &dir), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

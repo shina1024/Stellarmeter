@@ -1,5 +1,54 @@
 use crate::{ini::Options, mouse_actions::MouseActions};
 use gpui::{CursorStyle, Pixels, Point};
+use std::{
+    collections::HashMap,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+use windows::{
+    Win32::UI::WindowsAndMessaging::{
+        IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
+        IDC_SIZENWSE, IDC_SIZEWE, IDC_UPARROW, LoadCursorFromFileW, LoadCursorW,
+    },
+    core::PCWSTR,
+};
+
+static CURSOR_FILES: OnceLock<Mutex<HashMap<PathBuf, isize>>> = OnceLock::new();
+
+fn cursor_setting<'a>(opts: &'a Options, config: &'a Options, key: &str) -> Option<&'a str> {
+    opts.get(key)
+        .or_else(|| config.get(key))
+        .map(String::as_str)
+}
+
+fn cursor_enabled(opts: &Options, config: &Options, actions: &MouseActions, button: bool) -> bool {
+    if cursor_setting(opts, config, "mouseactioncursor").is_some_and(|s| s == "0") {
+        return false;
+    }
+    button || actions.has_enabled_button_action(opts)
+}
+
+fn builtin_cursor(name: &str) -> Option<CursorStyle> {
+    let normalized = name.trim().to_ascii_lowercase().replace(['_', '-'], "");
+    Some(match normalized.as_str() {
+        "arrow" => CursorStyle::Arrow,
+        "hand" => CursorStyle::PointingHand,
+        "text" => CursorStyle::IBeam,
+        "cross" => CursorStyle::Crosshair,
+        "no" => CursorStyle::OperationNotAllowed,
+        "sizeall" => CursorStyle::OpenHand,
+        "sizewe" => CursorStyle::ResizeLeftRight,
+        "sizens" => CursorStyle::ResizeUpDown,
+        "sizenwse" => CursorStyle::ResizeUpLeftDownRight,
+        "sizenesw" => CursorStyle::ResizeUpRightDownLeft,
+        "sizeup" => CursorStyle::ResizeUp,
+        "sizedown" => CursorStyle::ResizeDown,
+        "sizeleft" => CursorStyle::ResizeLeft,
+        "sizeright" => CursorStyle::ResizeRight,
+        _ => return None,
+    })
+}
 
 pub fn cursor(
     opts: &Options,
@@ -7,27 +56,98 @@ pub fn cursor(
     actions: &MouseActions,
     button: bool,
 ) -> CursorStyle {
-    let setting = |key: &str| opts.get(key).or_else(|| config.get(key));
-    if setting("mouseactioncursor").is_some_and(|s| s == "0") {
+    if !cursor_enabled(opts, config, actions, button) {
         return CursorStyle::Arrow;
     }
-    if !button && !actions.has_enabled_button_action(opts) {
-        return CursorStyle::Arrow;
+    cursor_setting(opts, config, "mouseactioncursorname")
+        .and_then(builtin_cursor)
+        .unwrap_or(CursorStyle::PointingHand)
+}
+
+pub fn cursor_file(
+    opts: &Options,
+    config: &Options,
+    actions: &MouseActions,
+    button: bool,
+    base: &Path,
+) -> Option<PathBuf> {
+    if !cursor_enabled(opts, config, actions, button) {
+        return None;
     }
-    match setting("mouseactioncursorname")
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
+    let name = cursor_setting(opts, config, "mouseactioncursorname")?;
+    if builtin_cursor(name).is_some() {
+        return None;
+    }
+    let name = name.trim().trim_matches('"');
+    if name.is_empty() {
+        return None;
+    }
+    let path = Path::new(name);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    };
+    path.is_file().then_some(path)
+}
+
+fn system_cursor(name: &str) -> Option<isize> {
+    let normalized = name.trim().to_ascii_lowercase().replace(['_', '-'], "");
+    let id = match normalized.as_str() {
+        "arrow" => IDC_ARROW,
+        "hand" => IDC_HAND,
+        "text" => IDC_IBEAM,
+        "cross" => IDC_CROSS,
+        "no" => IDC_NO,
+        "sizeall" => IDC_SIZEALL,
+        "sizewe" | "sizeleft" | "sizeright" => IDC_SIZEWE,
+        "sizens" | "sizedown" => IDC_SIZENS,
+        "sizenwse" => IDC_SIZENWSE,
+        "sizenesw" => IDC_SIZENESW,
+        "sizeup" => IDC_UPARROW,
+        _ => return None,
+    };
+    // SAFETY: id is a shared system cursor identifier and LoadCursorW returns a shared handle.
+    let cursor = unsafe { LoadCursorW(None, id) }.ok()?;
+    Some(cursor.0 as isize)
+}
+
+pub fn cursor_handle(
+    opts: &Options,
+    config: &Options,
+    actions: &MouseActions,
+    button: bool,
+    base: &Path,
+) -> Option<isize> {
+    if !cursor_enabled(opts, config, actions, button) {
+        return None;
+    }
+    let name = cursor_setting(opts, config, "mouseactioncursorname")?;
+    if builtin_cursor(name).is_some() {
+        return system_cursor(name);
+    }
+    cursor_file(opts, config, actions, button, base).and_then(|path| load_cursor_file(&path))
+}
+
+pub fn load_cursor_file(path: &Path) -> Option<isize> {
+    let cache = CURSOR_FILES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cursors) = cache.lock()
+        && let Some(handle) = cursors.get(path)
     {
-        Some("text") => CursorStyle::IBeam,
-        Some("cross") => CursorStyle::Crosshair,
-        Some("no") => CursorStyle::OperationNotAllowed,
-        Some("size_all") => CursorStyle::OpenHand,
-        Some("size_we") => CursorStyle::ResizeLeftRight,
-        Some("size_ns") => CursorStyle::ResizeUpDown,
-        Some("size_nesw") => CursorStyle::ResizeUpRightDownLeft,
-        Some("size_nwse") => CursorStyle::ResizeUpLeftDownRight,
-        _ => CursorStyle::PointingHand,
+        return Some(*handle);
     }
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: wide is a NUL-terminated UTF-16 path and LoadCursorFromFileW reads it synchronously.
+    let cursor = unsafe { LoadCursorFromFileW(PCWSTR(wide.as_ptr())) }.ok()?;
+    let handle = cursor.0 as isize;
+    if let Ok(mut cursors) = cache.lock() {
+        cursors.insert(path.to_path_buf(), handle);
+    }
+    Some(handle)
 }
 
 pub fn expand(raw: &str, point: Point<Pixels>, [x, y, width, height]: [i32; 4]) -> String {
@@ -150,6 +270,63 @@ mod tests {
             cursor(&hover_only, &config, &hover_actions, false),
             CursorStyle::Arrow
         );
+    }
+
+    #[test]
+    fn cursor_names_cover_rainmeter_builtins_and_custom_files() {
+        let options = Options::from([("leftmouseupaction".into(), "[!Redraw]".into())]);
+        let actions = MouseActions::new(&options);
+        let config = Options::from([("mouseactioncursorname".into(), "Arrow".into())]);
+        assert_eq!(
+            cursor(&options, &config, &actions, false),
+            CursorStyle::Arrow
+        );
+        let config = Options::from([("mouseactioncursorname".into(), "SizeAll".into())]);
+        assert_eq!(
+            cursor(&options, &config, &actions, false),
+            CursorStyle::OpenHand
+        );
+        let config = Options::from([("mouseactioncursorname".into(), "SizeWE".into())]);
+        assert_eq!(
+            cursor(&options, &config, &actions, false),
+            CursorStyle::ResizeLeftRight
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "stellarmeter-cursor-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("custom.cur");
+        std::fs::write(&file, b"cursor").unwrap();
+        let options = Options::from([
+            ("mouseactioncursorname".into(), "custom.cur".into()),
+            ("leftmouseupaction".into(), "[!Redraw]".into()),
+        ]);
+        let actions = MouseActions::new(&options);
+        assert_eq!(
+            cursor_file(&options, &Options::new(), &actions, false, &dir),
+            Some(file)
+        );
+        let disabled = Options::from([
+            ("mouseactioncursor".into(), "0".into()),
+            ("mouseactioncursorname".into(), "custom.cur".into()),
+            ("leftmouseupaction".into(), "[!Redraw]".into()),
+        ]);
+        assert_eq!(
+            cursor_file(
+                &disabled,
+                &Options::new(),
+                &MouseActions::new(&disabled),
+                false,
+                &dir
+            ),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
