@@ -4,6 +4,7 @@ mod files;
 mod inputtext;
 mod lifecycle;
 mod mouse;
+mod mouse_actions;
 mod scripts;
 mod strings;
 mod svg;

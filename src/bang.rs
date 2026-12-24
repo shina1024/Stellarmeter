@@ -7,6 +7,7 @@ pub type Input = Option<std::sync::Arc<[String]>>;
 pub use routing::HostAction;
 pub use window::WindowAction;
 
+use crate::mouse_actions::MouseActionMode;
 use crate::{ini::Ini, measure::Readings, section::Target};
 use anyhow::{Context, Result, bail, ensure};
 
@@ -19,6 +20,7 @@ pub enum Bang {
     Option(Target, String, String),
     Visibility(Target, Switch),
     Move(Target, String, String),
+    MouseAction(Target, String, MouseActionMode),
     MeasureState(Target, &'static str, Switch),
     UpdateMeter(Target),
     UpdateMeasure(Target),
@@ -269,6 +271,20 @@ impl Bang {
         }
         let group = command.ends_with("group");
         let name = command.strip_suffix("group").unwrap_or(command);
+        if let Some(mode) = MouseActionMode::from_verb(name) {
+            let (target, options) = if group {
+                let [options, group] = args else {
+                    bail!("invalid arguments for !{command}");
+                };
+                (mouse_group_target(group), *options)
+            } else {
+                let [meter, options] = args else {
+                    bail!("invalid arguments for !{command}");
+                };
+                (mouse_meter_target(meter), *options)
+            };
+            return Ok(Self::MouseAction(target, options.into(), mode));
+        }
         let target = |s: &str| {
             if s == "*" {
                 Target::All
@@ -371,6 +387,28 @@ impl Bang {
             _ => bail!("unknown bang or invalid arguments: !{command}"),
         };
         Ok(result)
+    }
+}
+
+fn mouse_meter_target(name: &str) -> Target {
+    if name.eq_ignore_ascii_case("rainmeter") {
+        Target::Name("rainmeter".into())
+    } else if name == "*" {
+        Target::All
+    } else if let Some((key, group)) = name.split_once('=')
+        && key.eq_ignore_ascii_case("group")
+    {
+        Target::Group(group.into())
+    } else {
+        Target::Name(name.into())
+    }
+}
+
+fn mouse_group_target(name: &str) -> Target {
+    if name.eq_ignore_ascii_case("rainmeter") {
+        Target::Name("rainmeter".into())
+    } else {
+        Target::Group(name.into())
     }
 }
 
@@ -505,6 +543,138 @@ mod tests {
         assert_eq!(config, r"Suite\Clock");
         assert!(
             matches!(*inner, Bang::Command(name, action) if name == "pointer" && action == "StartCapture")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_action_bangs_parse_meter_group_and_skin_group_targets() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::MouseAction(Target::Name(meter), options, mode) =
+            parse(r#"!DisableMouseAction Target "LeftMouseUpAction|MouseOverAction""#)?
+        else {
+            bail!("expected meter mouse action");
+        };
+        assert_eq!(
+            (meter.as_str(), options.as_str(), mode),
+            (
+                "Target",
+                "LeftMouseUpAction|MouseOverAction",
+                MouseActionMode::Disable
+            )
+        );
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!ClearMouseAction Target "*" "Suite\Clock""#)?
+        else {
+            bail!("expected targeted clear mouse action");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::MouseAction(Target::Name(ref meter), ref options, MouseActionMode::Clear)
+                if meter == "Target" && options == "*"
+        ));
+
+        let Bang::MouseAction(Target::Name(meter), options, mode) =
+            parse(r#"!EnableMouseAction Rainmeter "MouseOverAction""#)?
+        else {
+            bail!("expected skin-level mouse action");
+        };
+        assert_eq!(
+            (meter.as_str(), options.as_str(), mode),
+            ("rainmeter", "MouseOverAction", MouseActionMode::Enable)
+        );
+
+        let Bang::MouseAction(Target::All, options, mode) =
+            parse(r#"!ToggleMouseAction * "LeftMouseUpAction""#)?
+        else {
+            bail!("expected all-meter mouse action");
+        };
+        assert_eq!(
+            (options.as_str(), mode),
+            ("LeftMouseUpAction", MouseActionMode::Toggle)
+        );
+
+        let Bang::MouseAction(Target::Group(group), options, mode) =
+            parse(r#"!DisableMouseAction "Group=Buttons" "*""#)?
+        else {
+            bail!("expected Group= meter mouse action");
+        };
+        assert_eq!(
+            (group.as_str(), options.as_str(), mode),
+            ("Buttons", "*", MouseActionMode::Disable)
+        );
+
+        for (verb, expected_mode) in [
+            ("DisableMouseActionGroup", MouseActionMode::Disable),
+            ("ClearMouseActionGroup", MouseActionMode::Clear),
+            ("EnableMouseActionGroup", MouseActionMode::Enable),
+            ("ToggleMouseActionGroup", MouseActionMode::Toggle),
+        ] {
+            let Bang::MouseAction(Target::Group(group), options, mode) = parse(&format!(
+                r#"!{verb} "MouseOverAction|MouseLeaveAction" Buttons"#
+            ))?
+            else {
+                bail!("expected meter group mouse action");
+            };
+            assert_eq!(
+                (group.as_str(), options.as_str(), mode),
+                ("Buttons", "MouseOverAction|MouseLeaveAction", expected_mode)
+            );
+        }
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!ToggleMouseActionGroup "*" Buttons "Suite\Clock""#)?
+        else {
+            bail!("expected targeted meter group mouse action");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::MouseAction(Target::Group(ref group), ref options, MouseActionMode::Toggle)
+                if group == "Buttons" && options == "*"
+        ));
+
+        for (verb, expected_mode) in [
+            ("DisableMouseActionSkinGroup", MouseActionMode::Disable),
+            ("ClearMouseActionSkinGroup", MouseActionMode::Clear),
+            ("EnableMouseActionSkinGroup", MouseActionMode::Enable),
+            ("ToggleMouseActionSkinGroup", MouseActionMode::Toggle),
+        ] {
+            let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+                parse(&format!(r#"!{verb} "LeftMouseUpAction" Widgets"#))?
+            else {
+                bail!("expected skin group mouse action");
+            };
+            assert_eq!(group, "Widgets");
+            assert!(matches!(
+                *inner,
+                Bang::MouseAction(Target::Name(ref meter), ref options, mode)
+                    if meter == "rainmeter" && options == "LeftMouseUpAction" && mode == expected_mode
+            ));
+        }
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!Skin:ClearMouseAction "Suite\Clock" Target "MouseOverAction""#)?
+        else {
+            bail!("expected skin-prefixed mouse action");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::MouseAction(Target::Name(ref meter), ref options, MouseActionMode::Clear)
+                if meter == "Target" && options == "MouseOverAction"
+        ));
+
+        assert!(parse("!DisableMouseAction Target").is_err());
+        assert!(parse(r#"!DisableMouseActionGroup "LeftMouseUpAction""#).is_err());
+        assert!(parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction""#).is_err());
+        assert!(
+            parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction" Widgets extra"#).is_err()
         );
         Ok(())
     }

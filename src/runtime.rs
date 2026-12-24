@@ -117,6 +117,26 @@ impl Skin {
                 }
                 work.meters(target);
             }
+            Bang::MouseAction(target, options, mode) => {
+                let mut changed = false;
+                if matches!(
+                    &target,
+                    crate::section::Target::Name(name) if name.eq_ignore_ascii_case("rainmeter")
+                ) {
+                    changed = self.mouse_actions.apply(mode, &options);
+                } else {
+                    for layer in self
+                        .layers
+                        .iter_mut()
+                        .filter(|layer| layer.section.matches(&target))
+                    {
+                        changed |= layer.mouse_actions.apply(mode, &options);
+                    }
+                }
+                if changed {
+                    work.effects.redraw = true;
+                }
+            }
             Bang::UpdateMeter(target) => work.meters(target),
             Bang::UpdateMeasure(target) => work.measures(target),
             Bang::Update => {

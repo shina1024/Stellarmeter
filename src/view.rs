@@ -345,7 +345,12 @@ impl Widget {
                         drawing: drawing.clone(),
                         origin: (m.x + m.padding[0], m.y + m.padding[1]),
                         clip,
-                        cursor: input::cursor(&state.section.options, &self.skin.config),
+                        cursor: input::cursor(
+                            &state.section.options,
+                            &self.skin.config,
+                            &state.mouse_actions,
+                            button,
+                        ),
                     };
                     root = root.child(input::shape::bind(area, cx));
                     continue;
@@ -364,7 +369,12 @@ impl Widget {
                     hitbox,
                     Some(index),
                     button,
-                    input::cursor(&state.section.options, &self.skin.config),
+                    input::cursor(
+                        &state.section.options,
+                        &self.skin.config,
+                        &state.mouse_actions,
+                        button,
+                    ),
                     cx,
                 );
                 if field {
@@ -405,7 +415,12 @@ impl Render for Widget {
                 root,
                 None,
                 false,
-                input::cursor(&self.skin.config, &self.skin.config),
+                input::cursor(
+                    &self.skin.config,
+                    &self.skin.config,
+                    &self.skin.mouse_actions,
+                    false,
+                ),
                 cx,
             );
             if has_mouse {

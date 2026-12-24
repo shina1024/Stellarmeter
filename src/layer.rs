@@ -2,6 +2,7 @@ use crate::{
     ini::Ini,
     measure::Readings,
     meter::{Kind, Meter},
+    mouse_actions::MouseActions,
     section::Section,
 };
 use anyhow::Result;
@@ -9,6 +10,7 @@ use anyhow::Result;
 pub struct Layer {
     pub section: Section,
     pub meter: Meter,
+    pub mouse_actions: MouseActions,
     pub hidden: bool,
     pub container: Option<usize>,
     pub children: Vec<usize>,
@@ -24,8 +26,10 @@ pub struct Layer {
 impl Layer {
     pub fn new(section: Section, prev: Option<&Self>, values: &Readings) -> Result<Self> {
         let meter = Meter::parse(&section.options, prev.map(|p| &p.meter), values)?;
+        let mouse_actions = MouseActions::new(&section.options);
         Ok(Self {
             meter,
+            mouse_actions,
             hidden: section.enabled("hidden"),
             container: None,
             children: Vec::new(),
@@ -103,6 +107,7 @@ impl Layer {
         } else if reflow {
             return Ok(false);
         }
+        self.mouse_actions.sync(&self.section.options);
         let bounds = self.meter.content_size();
         match &mut self.meter.kind {
             Kind::Graph(graph) => {

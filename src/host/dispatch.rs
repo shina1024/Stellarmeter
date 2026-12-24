@@ -120,11 +120,11 @@ fn matches(widget: &Widget, target: &Target) -> bool {
             .ini
             .variable("currentconfig")
             .is_some_and(|config| config::same_name(name, config)),
-        Target::Group(group) => widget.skin.config.get("group").is_some_and(|value| {
-            value
-                .split('|')
-                .any(|part| group.eq_ignore_ascii_case(part.trim()))
-        }),
+        Target::Group(group) => widget
+            .skin
+            .config
+            .get("group")
+            .is_some_and(|value| crate::section::group_matches(value, group)),
     }
 }
 

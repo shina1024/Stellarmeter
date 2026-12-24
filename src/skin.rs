@@ -6,6 +6,7 @@ use crate::{
     layer::Layer,
     measure::{Clock, Measures},
     meter::{Bevel, Fill, components, edges},
+    mouse_actions::MouseActions,
     section::Section,
 };
 use anyhow::{Context, Result, ensure};
@@ -53,6 +54,7 @@ pub struct Skin {
     pub layers: Vec<Layer>,
     pub ini: Ini,
     pub config: Options,
+    pub mouse_actions: MouseActions,
     pub measures: Measures,
     pub margins: Option<[u32; 4]>,
     pub drag_margins: [i32; 4],
@@ -72,6 +74,7 @@ impl Skin {
     }
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
         let config = context::resolve_config(&ini)?;
+        let mouse_actions = MouseActions::new(&config);
         let (update, invisible_update) =
             parse_update(config.get("update").map(String::as_str).unwrap_or("1000"))?;
         let transition_update = config
@@ -142,6 +145,7 @@ impl Skin {
             layers,
             ini,
             config,
+            mouse_actions,
             measures,
             margins,
             drag_margins,
@@ -167,6 +171,7 @@ impl Skin {
             options.insert(key.into(), value.into());
         }
         self.config = context::resolve_config(&self.ini)?;
+        self.mouse_actions.sync(&self.config);
         Ok(())
     }
 

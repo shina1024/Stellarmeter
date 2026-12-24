@@ -19,6 +19,7 @@ mod manager;
 mod measure;
 mod meter;
 mod metrics;
+mod mouse_actions;
 mod pattern;
 mod persist;
 mod placement;

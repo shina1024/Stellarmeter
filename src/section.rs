@@ -64,7 +64,7 @@ impl Section {
             Target::Group(group) => self
                 .options
                 .get("group")
-                .is_some_and(|s| s.split('|').any(|n| group.eq_ignore_ascii_case(n.trim()))),
+                .is_some_and(|groups| group_matches(groups, group)),
         }
     }
 
@@ -82,6 +82,35 @@ impl Section {
 
     pub fn advance(&mut self, skipped: u64) {
         self.schedule.advance(skipped);
+    }
+}
+
+pub fn group_matches(groups: &str, selector: &str) -> bool {
+    let selector = selector.trim();
+    if selector.is_empty() {
+        return false;
+    }
+    let members = groups.split('|').map(str::trim).collect::<Vec<_>>();
+    if selector.contains('&') {
+        selector
+            .split('&')
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .all(|group| {
+                members
+                    .iter()
+                    .any(|member| member.eq_ignore_ascii_case(group))
+            })
+    } else {
+        selector
+            .split('|')
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .any(|group| {
+                members
+                    .iter()
+                    .any(|member| member.eq_ignore_ascii_case(group))
+            })
     }
 }
 
@@ -185,4 +214,19 @@ fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)>
         }
     }
     Ok((options, geometry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::group_matches;
+
+    #[test]
+    fn group_selectors_support_any_and_all_membership() {
+        assert!(group_matches("First|Second", "second"));
+        assert!(group_matches("First|Second", "First | Third"));
+        assert!(!group_matches("First|Second", "First&Third"));
+        assert!(group_matches("First|Second|Third", "First & third"));
+        assert!(!group_matches("", "First"));
+        assert!(!group_matches("First", ""));
+    }
 }

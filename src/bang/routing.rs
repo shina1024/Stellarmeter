@@ -65,7 +65,8 @@ fn local_arity(name: &str) -> Option<usize> {
         | "nowplaying:openplayer"
         | "nowplaying:closeplayer"
         | "nowplaying:toggleplayer" => 1,
-        "commandmeasure" | "setvariable" => 2,
+        "commandmeasure" | "setvariable" | "disablemouseaction" | "clearmouseaction"
+        | "enablemouseaction" | "togglemouseaction" => 2,
         "nowplaying:setposition"
         | "nowplaying:setrating"
         | "nowplaying:setvolume"
@@ -78,6 +79,15 @@ fn local_arity(name: &str) -> Option<usize> {
 }
 
 pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang> {
+    if let Some(verb) = command.strip_suffix("skingroup")
+        && let Some(mode) = crate::mouse_actions::MouseActionMode::from_verb(verb)
+    {
+        ensure!(args.len() == 2, "invalid arguments for !{command}");
+        return Ok(deliver(
+            Target::Group(args[1].into()),
+            Bang::MouseAction(Target::Name("rainmeter".into()), args[0].into(), mode),
+        ));
+    }
     if let Some(verb) = command.strip_suffix("group")
         && super::window::arity(verb).is_some()
         && let Some((group, local)) = args.split_last()

@@ -6,6 +6,7 @@ use crate::{
     Widget,
     ini::Options,
     meter::{ButtonEvent, Kind},
+    mouse_actions::MouseActions,
 };
 use gpui::{
     Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
@@ -281,27 +282,22 @@ impl Widget {
         }
         let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
         let layer = index.and_then(|i| self.skin.layers.get(i));
-        let (name, options, bounds) =
-            if let Some(layer) = layer.filter(|l| l.section.options.contains_key(event)) {
-                (
-                    layer.section.name.as_str(),
-                    &layer.section.options,
-                    layer.bounds(),
-                )
-            } else if hover && index.is_some() {
-                return false;
-            } else {
-                (
-                    "rainmeter",
-                    &self.skin.config,
-                    [0, 0, self.skin.width as i32, self.skin.height as i32],
-                )
-            };
-        let Some(raw) = options.get(event).filter(|s| !s.is_empty()) else {
+        let (name, raw, bounds) = if let Some(layer) = layer
+            && let Some(raw) = layer.mouse_actions.action(&layer.section.options, event)
+        {
+            (layer.section.name.clone(), raw.to_owned(), layer.bounds())
+        } else if hover && index.is_some() {
+            return false;
+        } else if let Some(raw) = self.skin.mouse_actions.action(&self.skin.config, event) {
+            (
+                "rainmeter".to_owned(),
+                raw.to_owned(),
+                [0, 0, self.skin.width as i32, self.skin.height as i32],
+            )
+        } else {
             return false;
         };
-        let command = mouse::expand(raw, position, bounds);
-        let name = name.to_owned();
+        let command = mouse::expand(&raw, position, bounds);
         if index.is_some() && !hover {
             cx.stop_propagation();
         }
@@ -310,14 +306,16 @@ impl Widget {
     }
 
     fn has_right_click_action(&self, index: Option<usize>) -> bool {
-        let has = |options: &Options| {
-            [
-                "rightmouseupaction",
-                "rightmousedownaction",
-                "rightmousedoubleclickaction",
-            ]
-            .iter()
-            .any(|key| options.get(*key).is_some_and(|value| !value.is_empty()))
+        let has = |options: &Options, actions: &MouseActions| {
+            actions.has_action(
+                options,
+                &[
+                    "rightmouseupaction",
+                    "rightmousedownaction",
+                    "rightmousedoubleclickaction",
+                ],
+                true,
+            )
         };
         let measure = self.skin.measures.has_mouse_action(&[
             "rightmouseupaction",
@@ -328,8 +326,8 @@ impl Widget {
         measure
             || index
                 .and_then(|index| self.skin.layers.get(index))
-                .is_some_and(|layer| has(&layer.section.options))
-            || has(&self.skin.config)
+                .is_some_and(|layer| has(&layer.section.options, &layer.mouse_actions))
+            || has(&self.skin.config, &self.skin.mouse_actions)
     }
 
     pub fn run_action(

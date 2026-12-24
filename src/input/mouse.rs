@@ -1,9 +1,17 @@
-use crate::ini::Options;
+use crate::{ini::Options, mouse_actions::MouseActions};
 use gpui::{CursorStyle, Pixels, Point};
 
-pub fn cursor(opts: &Options, config: &Options) -> CursorStyle {
+pub fn cursor(
+    opts: &Options,
+    config: &Options,
+    actions: &MouseActions,
+    button: bool,
+) -> CursorStyle {
     let setting = |key: &str| opts.get(key).or_else(|| config.get(key));
     if setting("mouseactioncursor").is_some_and(|s| s == "0") {
+        return CursorStyle::Arrow;
+    }
+    if !button && !actions.has_enabled_button_action(opts) {
         return CursorStyle::Arrow;
     }
     match setting("mouseactioncursorname")
@@ -92,12 +100,56 @@ mod tests {
     #[test]
     fn cursor_inherits_the_skin_default_and_may_be_overridden() {
         let config = Options::from([("mouseactioncursor".into(), "0".into())]);
-        assert_eq!(cursor(&Options::new(), &config), CursorStyle::Arrow);
+        let none = MouseActions::default();
+        assert_eq!(
+            cursor(&Options::new(), &config, &none, false),
+            CursorStyle::Arrow
+        );
         let local = Options::from([
             ("mouseactioncursor".into(), "1".into()),
             ("mouseactioncursorname".into(), "Cross".into()),
+            ("leftmouseupaction".into(), "[!Redraw]".into()),
         ]);
-        assert_eq!(cursor(&local, &config), CursorStyle::Crosshair);
+        let actions = MouseActions::new(&local);
+        assert_eq!(
+            cursor(&local, &config, &actions, false),
+            CursorStyle::Crosshair
+        );
+    }
+
+    #[test]
+    fn cursor_requires_an_enabled_button_action_except_for_button_meters() {
+        let config = Options::new();
+        let options = Options::from([
+            ("leftmouseupaction".into(), "[!Redraw]".into()),
+            ("mouseoveraction".into(), "[!Redraw]".into()),
+        ]);
+        let mut actions = MouseActions::new(&options);
+        assert_eq!(
+            cursor(&options, &config, &actions, false),
+            CursorStyle::PointingHand
+        );
+        assert_eq!(
+            cursor(&options, &config, &actions, true),
+            CursorStyle::PointingHand
+        );
+
+        actions.apply(crate::mouse_actions::MouseActionMode::Disable, "*");
+        assert_eq!(
+            cursor(&options, &config, &actions, false),
+            CursorStyle::Arrow
+        );
+        assert_eq!(
+            cursor(&options, &config, &actions, true),
+            CursorStyle::PointingHand
+        );
+
+        let hover_only = Options::from([("mouseoveraction".into(), "[!Redraw]".into())]);
+        let hover_actions = MouseActions::new(&hover_only);
+        assert_eq!(
+            cursor(&hover_only, &config, &hover_actions, false),
+            CursorStyle::Arrow
+        );
     }
 
     #[test]

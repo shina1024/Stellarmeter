@@ -223,12 +223,14 @@ cargo run -- --check examples/Agenda.ini
 
 マウスの押下・解放・ダブルクリック、進入・退出、ホイールを処理します。
 `$MouseX$`・`$MouseY$` は操作を定義したメーター（またはスキン）の左上からの距離、`$MouseX:%$`・`$MouseY:%$` は割合を返します。MouseActionCursor と MouseActionCursorName（HAND、TEXT、CROSS、NO、サイズ変更系）も利用できます。独自のカーソルファイルは未対応です。
+`!DisableMouseAction`、`!ClearMouseAction`、`!EnableMouseAction`、`!ToggleMouseAction` はメーターまたは `Rainmeter` のマウス操作を無効化・消去・有効化・切り替えします。`*` は全メーター、`Group=名前` と `!...MouseActionGroup` はメーターグループ、`!...MouseActionSkinGroup` はスキングループの `[Rainmeter]` が対象です。操作名は `|` で複数指定でき、無効化中は操作を実行せず既定の矢印カーソルになり、消去は操作自体を無効として扱います。`Toggle` は直前の無効化・消去状態を記憶します。
 メーターまたは [Rainmeter] セクションなどから次の命令を利用できます。
 
 - `!SetVariable`、`!SetOption`、`!MoveMeter`、`!ShowMeter`、`!HideMeter`、`!ToggleMeter`
 - `!WriteKeyValue` で既存の設定ファイルの値を変更できます。起動時に `--allow-write` を付けた信頼できるスキンだけが対象です。プレビューと `--check` は書き込みません。
 - 例として `[!WriteKeyValue Variables Accent 80E6CA "#@#Settings.inc"][!Refresh]` は色を保存してスキンを読み直します。ファイル名を省くと現在のスキンの INI に書き込みます。対象は `#SKINSPATH#` または `#SETTINGSPATH#` 内の 16 MiB 以下のローカルファイルです。元の文字コードに変換できない場合は書き込みを中止します。
 - `!EnableMeasure`、`!DisableMeasure`、`!ToggleMeasure`、`!PauseMeasure`、`!UnpauseMeasure`、`!TogglePauseMeasure`
+- `!DisableMouseAction`、`!ClearMouseAction`、`!EnableMouseAction`、`!ToggleMouseAction` とグループ・スキングループ版
 - `!SendKey` は `MediaNextTrack`、`MediaPrevTrack`、`MediaStop`、`MediaPlayPause`、`VolumeMute`、`VolumeDown`、`VolumeUp` のメディアキー・音量キーを送信します。送信には `--allow-launch` が必要です。
 - `!WindowMessage:Send MeasureName Message WParam LParam` は WindowMessage メジャーの対象ウィンドウへメッセージを送信します。送信には `--allow-launch` が必要です。
 - `!RunCommand:Run MeasureName`、`!RunCommand:Close MeasureName`、`!RunCommand:Kill MeasureName` は RunCommand を操作します。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
