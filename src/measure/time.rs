@@ -1,9 +1,8 @@
 use crate::{formula::number, ini::Options};
 use anyhow::{Context, Result, ensure};
 use chrono::{
-    DateTime, Datelike, FixedOffset, Local, Locale, NaiveDate, NaiveDateTime, TimeDelta, Timelike,
-    Utc,
-    format::{Fixed, Item, StrftimeItems},
+    DateTime, Datelike, FixedOffset, Local, Locale, NaiveDate, NaiveDateTime, Timelike, Utc,
+    format::{Item, StrftimeItems},
 };
 use std::ffi::c_void;
 use windows::{
@@ -14,6 +13,8 @@ use windows::{
     },
     core::PCWSTR,
 };
+
+mod parser;
 
 const WINDOWS_EPOCH_OFFSET: i64 = 11_644_473_600;
 const LC_TIME: i32 = 5;
@@ -114,54 +115,23 @@ impl Time {
             if let Some(dst) = dst_timestamp(input) {
                 dst
             } else if let Some(mask) = opts.get("timestampformat").filter(|mask| !mask.is_empty()) {
-                let mask = match mask.trim().to_ascii_lowercase().as_str() {
-                    "locale-date" => "%x".to_owned(),
-                    "locale-time" => "%X".to_owned(),
-                    _ => translate(mask),
+                let (mask, system_locale) = match mask.trim().to_ascii_lowercase().as_str() {
+                    "locale-date" => ("%x".to_owned(), true),
+                    "locale-time" => ("%X".to_owned(), true),
+                    _ => (mask.clone(), false),
                 };
-                let (has_offset, has_zone_name) = timestamp_directives(&mask);
-                if has_zone_name {
-                    let named_offset = named_timezone_offset(input)?;
-                    if has_offset {
-                        let parsed = DateTime::parse_from_str(input, &mask)?;
-                        ensure!(
-                            i64::from(parsed.offset().local_minus_utc()) == named_offset * 60,
-                            "invalid time zone in TimeStamp"
-                        );
-                        Timestamp::Fixed(parsed.with_timezone(&Utc).fixed_offset())
-                    } else {
-                        let naive = NaiveDateTime::parse_from_str(input, &mask)?;
-                        let utc = naive
-                            .and_utc()
-                            .checked_sub_signed(TimeDelta::seconds(named_offset * 60))
-                            .context("TimeStamp out of range")?;
-                        Timestamp::Fixed(utc.fixed_offset())
-                    }
-                } else if has_offset {
-                    Timestamp::Fixed(
-                        DateTime::parse_from_str(input, &mask)?
-                            .with_timezone(&Utc)
-                            .fixed_offset(),
-                    )
+                let locale = if system_locale {
+                    "local".to_owned()
                 } else {
-                    Timestamp::Fixed(
-                        NaiveDateTime::parse_from_str(input, &mask)?
-                            .and_utc()
-                            .fixed_offset(),
-                    )
-                }
+                    opts.get("timestamplocale")
+                        .map_or("C", String::as_str)
+                        .to_owned()
+                };
+                let seconds = parser::parse(input, &mask, &locale)?;
+                Timestamp::Fixed(windows_datetime(seconds)?)
             } else {
                 match number(input).ok().filter(|value| *value >= 0.) {
-                    Some(seconds) => {
-                        let seconds = (seconds as i64)
-                            .checked_sub(WINDOWS_EPOCH_OFFSET)
-                            .context("invalid TimeStamp")?;
-                        Timestamp::Fixed(
-                            DateTime::<Utc>::from_timestamp(seconds, 0)
-                                .context("TimeStamp out of range")?
-                                .fixed_offset(),
-                        )
-                    }
+                    Some(seconds) => Timestamp::Fixed(windows_datetime(seconds as i64)?),
                     None => Timestamp::Current,
                 }
             }
@@ -462,64 +432,17 @@ fn dst_next(start: bool, now: DateTime<Local>) -> NaiveDateTime {
     dst_transition(start, year + 1)
 }
 
-fn timestamp_directives(mask: &str) -> (bool, bool) {
-    let mut offset = false;
-    let mut zone_name = false;
-    for item in StrftimeItems::new(mask) {
-        match item {
-            Item::Fixed(
-                Fixed::TimezoneOffset
-                | Fixed::TimezoneOffsetColon
-                | Fixed::TimezoneOffsetDoubleColon
-                | Fixed::TimezoneOffsetTripleColon
-                | Fixed::TimezoneOffsetZ
-                | Fixed::TimezoneOffsetColonZ,
-            ) => offset = true,
-            Item::Fixed(Fixed::TimezoneName) => zone_name = true,
-            _ => {}
-        }
-    }
-    (offset, zone_name)
-}
-
-fn utf16_string(value: &[u16]) -> String {
-    let len = value.iter().position(|&c| c == 0).unwrap_or(value.len());
-    String::from_utf16_lossy(&value[..len])
-}
-
-fn named_timezone_offset(input: &str) -> Result<i64> {
-    let mut tzi = TIME_ZONE_INFORMATION::default();
-    // SAFETY: GetTimeZoneInformation writes into the local TIME_ZONE_INFORMATION.
-    unsafe { GetTimeZoneInformation(&mut tzi) };
-    let candidates = [
-        (
-            utf16_string(&tzi.StandardName),
-            -i64::from(tzi.Bias + tzi.StandardBias),
-        ),
-        (
-            utf16_string(&tzi.DaylightName),
-            -i64::from(tzi.Bias + tzi.DaylightBias),
-        ),
-        ("UTC".to_owned(), 0),
-        ("GMT".to_owned(), 0),
-    ];
-    let input = input.to_lowercase();
-    let mut best: Option<(usize, i64)> = None;
-    for (name, offset) in candidates {
-        if name.is_empty() {
-            continue;
-        }
-        let lower = name.to_lowercase();
-        if input.contains(&lower) && best.is_none_or(|(len, _)| lower.chars().count() > len) {
-            best = Some((lower.chars().count(), offset));
-        }
-    }
-    best.map(|(_, offset)| offset)
-        .context("invalid time zone in TimeStamp")
-}
-
 fn fixed_from_naive(naive: NaiveDateTime) -> DateTime<FixedOffset> {
     naive.and_utc().fixed_offset()
+}
+
+fn windows_datetime(seconds: i64) -> Result<DateTime<FixedOffset>> {
+    let unix = seconds
+        .checked_sub(WINDOWS_EPOCH_OFFSET)
+        .context("TimeStamp out of range")?;
+    Ok(DateTime::<Utc>::from_timestamp(unix, 0)
+        .context("TimeStamp out of range")?
+        .fixed_offset())
 }
 
 #[cfg(test)]
@@ -640,6 +563,75 @@ mod tests {
         let (_, formatted, timestamp) = Time::parse(&opts)?.read(Local::now(), Locale::en_US);
         assert_eq!(formatted, "09:00:00");
         assert_eq!(timestamp, WINDOWS_EPOCH_OFFSET + 9 * 3600);
+        Ok(())
+    }
+
+    #[test]
+    fn timestamp_locale_and_composite_formats_parse() -> Result<()> {
+        let mut opts = Options::from([
+            (
+                "timestamp".into(),
+                "Samstag, 26. Dezember 2015 13:04:05".into(),
+            ),
+            ("timestampformat".into(), "%A, %d. %B %Y %H:%M:%S".into()),
+            ("timestamplocale".into(), "de-DE".into()),
+            ("format".into(), "%Y-%m-%d %H:%M:%S".into()),
+        ]);
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "2015-12-26 13:04:05"
+        );
+        opts.insert("timestamp".into(), "09.02.2024".into());
+        opts.insert("timestampformat".into(), "%x".into());
+        opts.insert("format".into(), "%Y-%m-%d".into());
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "2024-02-09"
+        );
+        opts.remove("timestamplocale");
+        opts.insert(
+            "timestamp".into(),
+            "Friday, February 9, 2024 13:04:05".into(),
+        );
+        opts.insert("timestampformat".into(), "%#c".into());
+        opts.insert("format".into(), "%Y-%m-%d %H:%M:%S".into());
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "2024-02-09 13:04:05"
+        );
+        opts.insert("timestamp".into(), "1:04:05 PM".into());
+        opts.insert("timestampformat".into(), "%r".into());
+        opts.insert("format".into(), "%H:%M:%S".into());
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "13:04:05"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn locale_date_and_time_override_timestamp_locale() -> Result<()> {
+        let naive = NaiveDate::from_ymd_opt(2024, 2, 9)
+            .unwrap()
+            .and_hms_opt(13, 4, 0)
+            .unwrap();
+        let mut opts = Options::from([
+            ("timestamp".into(), windows_locale_date(&naive, false)),
+            ("timestampformat".into(), "locale-date".into()),
+            ("timestamplocale".into(), "de-DE".into()),
+            ("format".into(), "%Y-%m-%d".into()),
+        ]);
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "2024-02-09"
+        );
+        opts.insert("timestamp".into(), windows_locale_date(&naive, true));
+        opts.insert("timestampformat".into(), "locale-time".into());
+        opts.insert("format".into(), "%H:%M:%S".into());
+        assert_eq!(
+            Time::parse(&opts)?.read(Local::now(), Locale::en_US).1,
+            "13:04:00"
+        );
         Ok(())
     }
 
