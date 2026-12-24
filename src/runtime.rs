@@ -188,6 +188,9 @@ impl Skin {
             }
             Bang::Log(message, level) => eprintln!("[{}] {message}", level.as_str()),
             Bang::SendKey(key) => work.effects.keys.push(key),
+            Bang::SkinMenu => {
+                work.effects.context_menu = Some(crate::desktop::menu::Kind::Skin);
+            }
             Bang::SkinCustomMenu => {
                 work.effects.context_menu = Some(crate::desktop::menu::Kind::Custom);
             }

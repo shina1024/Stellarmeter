@@ -148,3 +148,16 @@ fn log_bang_is_accepted_with_default_and_explicit_levels() -> Result<()> {
     let _ = skin.execute(r#"!Log "problem" Error"#, "caption", morning())?;
     Ok(())
 }
+
+#[test]
+fn skin_menu_bangs_emit_full_and_custom_menu_effects() -> Result<()> {
+    let mut skin = example()?;
+    let effects = skin.execute("!SkinMenu", "caption", morning())?;
+    assert_eq!(effects.context_menu, Some(crate::desktop::menu::Kind::Skin));
+    let effects = skin.execute("!SkinCustomMenu", "caption", morning())?;
+    assert_eq!(
+        effects.context_menu,
+        Some(crate::desktop::menu::Kind::Custom)
+    );
+    Ok(())
+}

@@ -100,6 +100,17 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         ));
     }
     match (command, args) {
+        ("skinmenu" | "skincustommenu", args) if args.len() <= 1 => {
+            let bang = if command == "skinmenu" {
+                Bang::SkinMenu
+            } else {
+                Bang::SkinCustomMenu
+            };
+            return Ok(match args.first() {
+                Some(target) if !target.is_empty() => deliver(config(target), bang),
+                _ => bang,
+            });
+        }
         ("activateconfig" | "toggleconfig" | "skin:load" | "skin:toggle", [name] | [name, _]) => {
             ensure!(!name.is_empty(), "missing config name");
             return Ok(Bang::Host(HostAction::Activate {

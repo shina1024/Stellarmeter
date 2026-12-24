@@ -40,6 +40,7 @@ pub enum Bang {
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
+    SkinMenu,
     SkinCustomMenu,
 }
 
@@ -416,6 +417,7 @@ impl Bang {
             }
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
+            ("skinmenu", []) => Self::SkinMenu,
             ("skincustommenu", []) => Self::SkinCustomMenu,
             ("setclip", [text, ..]) if !group => Self::SetClip((*text).into()),
             ("setwallpaper", [file, rest @ ..]) if !group && rest.len() <= 1 => {
@@ -909,6 +911,36 @@ mod tests {
             *inner,
             Bang::UpdateMeasure(Target::Group(group)) if group == "Timers"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn skin_menu_bangs_accept_optional_config_targets() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        assert!(matches!(parse("!SkinMenu")?, Bang::SkinMenu));
+        assert!(matches!(parse("!RainmeterSkinMenu")?, Bang::SkinMenu));
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!SkinMenu "Suite\Clock""#)?
+        else {
+            bail!("expected targeted SkinMenu");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(*inner, Bang::SkinMenu));
+
+        assert!(matches!(parse("!SkinCustomMenu")?, Bang::SkinCustomMenu));
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!SkinCustomMenu "Suite\Clock""#)?
+        else {
+            bail!("expected targeted SkinCustomMenu");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(*inner, Bang::SkinCustomMenu));
+
+        assert!(parse("!SkinMenu One Two").is_err());
+        assert!(parse("!SkinCustomMenu One Two").is_err());
         Ok(())
     }
 
