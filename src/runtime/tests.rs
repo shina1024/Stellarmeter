@@ -611,6 +611,42 @@ Text=Bin
 }
 
 #[test]
+fn play_commands_emit_ordered_sound_effects() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sound.ini");
+    std::fs::write(
+        &path,
+        b"[Rainmeter]\nUpdate=-1\n[Display]\nMeter=String\nText=Sound\n",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.tick(morning())?;
+    let effects = skin.execute(
+        r#"[Play "click.wav"][PlayLoop "sub\loop.wav"][PlayStop][Play ""][Play "C:\Sounds\abs.wav"]"#,
+        "display",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.sounds,
+        [
+            crate::desktop::sound::Command::Play {
+                file: dir.path().join("click.wav"),
+                looped: false,
+            },
+            crate::desktop::sound::Command::Play {
+                file: dir.path().join(r"sub\loop.wav"),
+                looped: true,
+            },
+            crate::desktop::sound::Command::Stop,
+            crate::desktop::sound::Command::Play {
+                file: std::path::PathBuf::from(r"C:\Sounds\abs.wav"),
+                looped: false,
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn run_command_commands_start_jobs_and_report_values() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"

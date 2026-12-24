@@ -33,6 +33,8 @@ pub enum Bang {
     Refresh,
     Close,
     Open(Vec<String>),
+    Play(String, bool),
+    PlayStop,
     SetClip(String),
     SetWallpaper(String, Option<crate::desktop::wallpaper::Style>),
     Log(String, LogLevel),
@@ -195,6 +197,9 @@ fn tokens(mut rest: &str) -> Result<Vec<&str>> {
 
 impl Bang {
     pub fn parse(command: &str, current: &str, values: &Readings, ini: &Ini) -> Result<Self> {
+        if let Some(bang) = Self::play(command, current, values, ini, None) {
+            return Ok(bang);
+        }
         let tokens = tokens(command)?;
         Self::resolve(&tokens, current, values, ini, None)
     }
@@ -208,7 +213,12 @@ impl Bang {
     ) -> Result<Self> {
         match input {
             None => Self::parse(command, current, values, ini),
-            Some(_) => Self::resolve(&tokens(command)?, current, values, ini, input),
+            Some(_) => {
+                if let Some(bang) = Self::play(command, current, values, ini, input) {
+                    return Ok(bang);
+                }
+                Self::resolve(&tokens(command)?, current, values, ini, input)
+            }
         }
     }
 
@@ -218,7 +228,51 @@ impl Bang {
         values: &Readings,
         ini: &Ini,
     ) -> Result<Self> {
+        if let Some(bang) = Self::play(&tokens.join(" "), current, values, ini, None) {
+            return Ok(bang);
+        }
         Self::resolve(tokens, current, values, ini, None)
+    }
+
+    fn play(
+        command: &str,
+        current: &str,
+        values: &Readings,
+        ini: &Ini,
+        input: Option<&[String]>,
+    ) -> Option<Self> {
+        let command = command.trim();
+        let prefix = command.get(..4)?;
+        if command.starts_with('!') || !prefix.eq_ignore_ascii_case("play") {
+            return None;
+        }
+        let tail = &command[4..];
+        let (looped, sound) = if let Some(sound) = tail.strip_prefix(' ') {
+            (false, sound)
+        } else if tail
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("loop "))
+        {
+            (true, &tail[5..])
+        } else if tail
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("stop"))
+        {
+            return Some(Self::PlayStop);
+        } else {
+            return None;
+        };
+        let sound = sound
+            .strip_prefix('"')
+            .and_then(|sound| sound.strip_suffix('"'))
+            .unwrap_or(sound);
+        let user = values
+            .get(&current.to_ascii_lowercase())
+            .and_then(|r| r.text.as_deref());
+        Some(Self::Play(
+            expand_bang_token(sound, user, values, ini, input),
+            looped,
+        ))
     }
 
     fn resolve(
@@ -232,20 +286,7 @@ impl Bang {
         let user = values
             .get(&current.to_ascii_lowercase())
             .and_then(|r| r.text.as_deref());
-        let resolve = |token: &str| {
-            let value = crate::section::expand_input(token, values, ini, input);
-            if let Some(input) = user
-                && value.contains("$UserInput$")
-            {
-                if value.starts_with("https://") || value.starts_with("http://") {
-                    let encoded: String =
-                        url::form_urlencoded::byte_serialize(input.as_bytes()).collect();
-                    return value.replace("$UserInput$", &encoded);
-                }
-                return value.replace("$UserInput$", input);
-            }
-            value
-        };
+        let resolve = |token: &str| expand_bang_token(token, user, values, ini, input);
         let Some(verb) = head.strip_prefix('!') else {
             return Ok(Self::Open(tokens.iter().map(|s| resolve(s)).collect()));
         };
@@ -469,6 +510,26 @@ impl Bang {
     }
 }
 
+fn expand_bang_token(
+    token: &str,
+    user: Option<&str>,
+    values: &Readings,
+    ini: &Ini,
+    input: Option<&[String]>,
+) -> String {
+    let value = crate::section::expand_input(token, values, ini, input);
+    if let Some(input) = user
+        && value.contains("$UserInput$")
+    {
+        if value.starts_with("https://") || value.starts_with("http://") {
+            let encoded: String = url::form_urlencoded::byte_serialize(input.as_bytes()).collect();
+            return value.replace("$UserInput$", &encoded);
+        }
+        return value.replace("$UserInput$", input);
+    }
+    value
+}
+
 fn mouse_meter_target(name: &str) -> Target {
     if name.eq_ignore_ascii_case("rainmeter") {
         Target::Name("rainmeter".into())
@@ -551,6 +612,41 @@ mod tests {
         let query: Vec<_> = url.query_pairs().collect();
         assert_eq!(query.len(), 1);
         assert_eq!(query[0].1, entry);
+        Ok(())
+    }
+
+    #[test]
+    fn play_commands_accept_whole_paths_without_a_bang() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+
+        let Bang::Play(file, looped) =
+            Bang::parse(r#"Play "Sounds\click.wav""#, "test", &values, &ini)?
+        else {
+            bail!("expected play")
+        };
+        assert_eq!((file.as_str(), looped), (r"Sounds\click.wav", false));
+
+        let Bang::Play(file, looped) =
+            Bang::parse(r#"playloop C:\My Sounds\loop.wav"#, "test", &values, &ini)?
+        else {
+            bail!("expected looped play")
+        };
+        assert_eq!((file.as_str(), looped), (r"C:\My Sounds\loop.wav", true));
+
+        assert!(matches!(
+            Bang::parse("PLAYSTOP", "test", &values, &ini)?,
+            Bang::PlayStop
+        ));
+        assert!(matches!(
+            Bang::parse("PlayStop ignored", "test", &values, &ini)?,
+            Bang::PlayStop
+        ));
+        let Bang::Open(args) = Bang::parse("Play", "test", &values, &ini)? else {
+            bail!("expected external command")
+        };
+        assert_eq!(args, ["Play"]);
+        assert!(Bang::parse(r#"!Play "click.wav""#, "test", &values, &ini).is_err());
         Ok(())
     }
 

@@ -5,6 +5,7 @@ pub(crate) mod menu;
 pub(crate) mod mouse_capture;
 pub(crate) mod occlusion;
 mod presentation;
+pub(crate) mod sound;
 pub(crate) mod wallpaper;
 use anyhow::{Context, Result, bail};
 use gpui::Window;

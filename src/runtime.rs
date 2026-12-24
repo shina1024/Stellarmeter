@@ -14,6 +14,7 @@ pub struct Effects {
     pub window: Vec<crate::bang::WindowAction>,
     pub timers: Vec<crate::timer::Request>,
     pub open: Vec<Vec<String>>,
+    pub sounds: Vec<crate::desktop::sound::Command>,
     pub properties: Vec<String>,
     pub writes: Vec<crate::persist::Change>,
     pub keys: Vec<crate::desktop::keys::Key>,
@@ -182,6 +183,18 @@ impl Skin {
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
+            Bang::Play(file, looped) => {
+                if !file.is_empty() {
+                    let file = crate::desktop::sound::resolve(&self.ini, &file)?;
+                    work.effects
+                        .sounds
+                        .push(crate::desktop::sound::Command::Play { file, looped });
+                }
+            }
+            Bang::PlayStop => work
+                .effects
+                .sounds
+                .push(crate::desktop::sound::Command::Stop),
             Bang::SetClip(text) => work.effects.clipboard = Some(text),
             Bang::SetWallpaper(file, style) => {
                 let file = crate::desktop::wallpaper::resolve(&self.ini, &file)?;

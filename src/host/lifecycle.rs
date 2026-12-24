@@ -35,6 +35,13 @@ impl Widget {
                 eprintln!("Launch: {error:#}");
             }
         }
+        for command in effects.sounds.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("Sound action blocked. Enable --allow-launch for trusted skins.");
+            } else if let Err(error) = crate::desktop::sound::execute(command) {
+                eprintln!("Play: {error:#}");
+            }
+        }
         for path in effects.properties.drain(..) {
             if !self.flags.allow_launch {
                 eprintln!("External action blocked. Enable --allow-launch for trusted skins.");

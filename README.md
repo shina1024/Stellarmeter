@@ -83,7 +83,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 通常起動でドラッグすると、スキンごとの座標を %LOCALAPPDATA%\Stellarmeter に保存します。
 次回起動時には画面内にある座標を復元します。
 
-- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、RecycleManager の Recycle Bin 操作、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
+- `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、`Play`・`PlayLoop`・`PlayStop` による WAV 再生、RecycleManager の Recycle Bin 操作、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
@@ -118,7 +118,7 @@ cargo run -- --check "$env:USERPROFILE\Documents\Rainmeter\Skins\illustro"
 cargo run -- --check examples/Agenda.ini
 ```
 
-`--check` はウィンドウを開かず、INI の読み込み、初回更新、画像のデコードを検査します。起動時のアクションも解析しますが、外部アプリの起動と WebParser の取得は実行しません。実際の文字の計測や描画、マウス操作、未対応オプションの網羅的な検出は対象外です。
+`--check` はウィンドウを開かず、INI の読み込み、初回更新、画像のデコードを検査します。起動時のアクションも解析しますが、外部アプリの起動、サウンド再生と WebParser の取得は実行しません。実際の文字の計測や描画、マウス操作、未対応オプションの網羅的な検出は対象外です。
 
 フォルダーを指定すると配下の .ini を順番に検査します。@Resources、@Vault、ジャンクションなどの再解析ポイントは探索から除外します。失敗したファイルは理由を表示し、残りの検査を続けます。すべて成功した場合は終了コード 0、初期化エラーや対象がない場合は 1 です。
 
@@ -241,6 +241,7 @@ cargo run -- --check examples/Agenda.ini
 - `!CommandMeasureGroup Group Arguments [Config]` は指定グループの Measure に `!CommandMeasure` と同じ命令を送り、対応しない Measure は警告を出して飛ばします。
 - `!SetUpdate`、`!ForceEnableVisibleMode`、`!ResetStats`、`!SetClip`、`!Log`（Notice・Warning・Error・Debug）
 - `!SetWallpaper File [Position]` はデスクトップ背景を変更します。Position は Center・Tile・Stretch・Fit・Fill・Span に対応し、省略時は現在のスタイルを維持します。相対パスはスキンフォルダー基準です。画像は `%LOCALAPPDATA%\Stellarmeter\Wallpaper.bmp` に変換し、実行には `--allow-write` が必要です。
+- `Play "File.wav"`、`PlayLoop "File.wav"`、`PlayStop` は先頭に `!` を付けずに WAV を再生・ループ再生・停止します。相対パスはスキンフォルダー基準です。Rainmeter 全体で同時に1つの音声だけを再生し、別の `Play` は再生中の音声を置き換えます。実行には `--allow-launch` が必要で、`--check` では再生しません。
 - `!EditSkin [Config [File]]` は現在のスキン、指定した設定でアクティブなスキン、または指定した設定の INI ファイルを既定の関連付けで開きます。`!Skin:Edit` も同じ動作です。実行には `--allow-launch` が必要です。
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Restart`（同じ引数でプロセスを再起動）、`!Quit`（このプロセスの全スキンと管理画面を終了）
 - `!SkinMenu [Config]` でスキンのコンテキストメニューを、`!SkinCustomMenu [Config]` でカスタム項目だけのメニューを開きます。Config を指定すると、その設定のアクティブなスキンを対象にします。
