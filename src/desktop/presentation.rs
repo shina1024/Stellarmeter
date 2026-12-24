@@ -21,9 +21,26 @@ pub struct Presentation {
     duration: Duration,
     fade: Option<Task<()>>,
     stay_topmost: Option<Task<()>>,
+    editor_depth: Option<bool>,
 }
 
 const CONTROLLED: u32 = WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0;
+
+fn set_z_order(hwnd: HWND, target: HWND) -> Result<()> {
+    // SAFETY: changing only the Z-order of the current window never activates or resizes it.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(target),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )?;
+    }
+    Ok(())
+}
 
 impl Presentation {
     pub fn new(flags: Flags) -> Self {
@@ -40,6 +57,7 @@ impl Presentation {
             duration: Duration::from_millis(250),
             fade: None,
             stay_topmost: None,
+            editor_depth: None,
         }
     }
 
@@ -106,19 +124,35 @@ impl Presentation {
             0 => HWND_NOTOPMOST,
             _ => HWND_TOPMOST,
         };
-        // SAFETY: changing only the Z-order of the current window never activates or resizes it.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                Some(target),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            )?;
-        }
+        set_z_order(hwnd, target)
+    }
+
+    pub(crate) fn begin_editor(&mut self, window: &Window, topmost: Option<bool>) -> Result<()> {
+        let Some(topmost) = topmost else {
+            return Ok(());
+        };
+        let hwnd = handle(window)?;
+        let target = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        set_z_order(hwnd, target)?;
+        self.editor_depth = Some(topmost);
         Ok(())
+    }
+
+    pub(crate) fn end_editor(&mut self, window: &Window) -> Result<()> {
+        if self.editor_depth.take().is_none() {
+            return Ok(());
+        }
+        let hwnd = handle(window)?;
+        let target = match self.z {
+            -2 | -1 => HWND_BOTTOM,
+            0 => HWND_NOTOPMOST,
+            _ => HWND_TOPMOST,
+        };
+        set_z_order(hwnd, target)
     }
 
     fn show(&self, hwnd: HWND) {

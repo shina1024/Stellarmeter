@@ -31,6 +31,7 @@ pub struct Editor {
     bold: bool,
     font_size: Pixels,
     dismiss: bool,
+    topmost: Option<bool>,
     layout: Option<ShapedLine>,
     multi: Option<Arc<MultiLayout>>,
     scroll: Pixels,
@@ -92,6 +93,7 @@ impl Editor {
             bold: style.contains("bold"),
             font_size: dimension("fontsize", 10.)?.max(px(1.)) * (96. / 72.),
             dismiss: opts.get("focusdismiss").is_none_or(|s| s != "0"),
+            topmost: topmost(opts),
             layout: None,
             multi: None,
             scroll: px(0.),
@@ -110,6 +112,12 @@ fn submitted(buffer: &Buffer) -> String {
     }
 }
 
+fn topmost(opts: &crate::ini::Options) -> Option<bool> {
+    opts.get("topmost")
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .map(|n| n != 0)
+}
+
 impl Widget {
     pub fn begin_edit(
         &mut self,
@@ -119,6 +127,7 @@ impl Widget {
     ) -> Result<()> {
         self.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
         let editor = Editor::new(prompt, cx.focus_handle())?;
+        self.presentation.begin_editor(window, editor.topmost)?;
         window.activate_window();
         window.focus(&editor.focus, cx);
         self.editor = Some(editor);
@@ -136,6 +145,9 @@ impl Widget {
         let Some(editor) = self.editor.take() else {
             return;
         };
+        if let Err(error) = self.presentation.end_editor(window) {
+            eprintln!("InputText: {error:#}");
+        }
         window.blur(cx);
         cx.notify();
         if submit {
@@ -276,5 +288,14 @@ mod tests {
         let mut single = Buffer::default();
         single.replace(None, "one\ntwo");
         assert_eq!(submitted(&single), "onetwo");
+    }
+
+    #[test]
+    fn topmost_option_uses_numeric_values() {
+        let opts =
+            |value: &str| crate::ini::Options::from([("topmost".to_string(), value.to_string())]);
+        assert_eq!(topmost(&opts("1")), Some(true));
+        assert_eq!(topmost(&opts("0")), Some(false));
+        assert_eq!(topmost(&crate::ini::Options::new()), None);
     }
 }

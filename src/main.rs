@@ -106,6 +106,7 @@ impl Widget {
         let image = background::load(&skin)?;
         window.resize(size(px(skin.width), px(skin.height)));
         self.background = image;
+        self.presentation.end_editor(window)?;
         self.editor = None;
         self.fields = Default::default();
         self.tooltips = Default::default();
