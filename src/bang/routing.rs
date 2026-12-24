@@ -31,7 +31,7 @@ fn deliver(target: Target, command: Bang) -> Bang {
 
 fn local_arity(name: &str) -> Option<usize> {
     Some(match name.strip_suffix("group").unwrap_or(name) {
-        "update" | "redraw" | "refresh" | "deactivateconfig" => 0,
+        "update" | "redraw" | "refresh" | "deactivateconfig" | "forceenablevisiblemode" => 0,
         "showmeter"
         | "hidemeter"
         | "togglemeter"
@@ -67,6 +67,7 @@ fn local_arity(name: &str) -> Option<usize> {
         | "nowplaying:toggleplayer" => 1,
         "commandmeasure" | "setvariable" | "disablemouseaction" | "clearmouseaction"
         | "enablemouseaction" | "togglemouseaction" => 2,
+        "setupdate" => 1,
         "nowplaying:setposition"
         | "nowplaying:setrating"
         | "nowplaying:setvolume"

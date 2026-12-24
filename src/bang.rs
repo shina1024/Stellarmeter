@@ -25,11 +25,15 @@ pub enum Bang {
     UpdateMeter(Target),
     UpdateMeasure(Target),
     Update,
+    SetUpdate(Option<std::time::Duration>),
+    ForceEnableVisibleMode,
     Delay(std::time::Duration),
     Redraw,
     Refresh,
     Close,
     Open(Vec<String>),
+    SetClip(String),
+    Log(String, LogLevel),
     Command(String, String),
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
@@ -50,6 +54,35 @@ impl Switch {
             Self::On => true,
             Self::Off => false,
             Self::Toggle => !was,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    Notice,
+    Error,
+    Warning,
+    Debug,
+}
+
+impl LogLevel {
+    fn parse(raw: &str) -> Result<Self> {
+        match raw.to_ascii_lowercase().as_str() {
+            "notice" => Ok(Self::Notice),
+            "error" => Ok(Self::Error),
+            "warning" => Ok(Self::Warning),
+            "debug" => Ok(Self::Debug),
+            _ => bail!("invalid !Log type"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Notice => "Notice",
+            Self::Error => "Error",
+            Self::Warning => "Warning",
+            Self::Debug => "Debug",
         }
     }
 }
@@ -352,6 +385,18 @@ impl Bang {
             ("updatemeter", [] | [_]) => Self::UpdateMeter(subject()),
             ("updatemeasure", [] | [_]) => Self::UpdateMeasure(subject()),
             ("update", []) => Self::Update,
+            ("setupdate", [value]) if !group => {
+                let millis = crate::formula::number(value)?;
+                ensure!(
+                    (i32::MIN as f64..=i32::MAX as f64).contains(&millis),
+                    "invalid SetUpdate"
+                );
+                let millis = millis.trunc() as i32;
+                Self::SetUpdate(
+                    (millis >= 0).then(|| std::time::Duration::from_millis(millis.max(16) as u64)),
+                )
+            }
+            ("forceenablevisiblemode", []) if !group => Self::ForceEnableVisibleMode,
             ("delay", [value]) => {
                 let millis = crate::formula::number(value)?;
                 ensure!((0.0..=u32::MAX as f64).contains(&millis), "invalid Delay");
@@ -360,6 +405,14 @@ impl Bang {
             ("redraw", []) => Self::Redraw,
             ("refresh", []) => Self::Refresh,
             ("skincustommenu", []) => Self::SkinCustomMenu,
+            ("setclip", [text, ..]) if !group => Self::SetClip((*text).into()),
+            ("log", [message, rest @ ..]) if !group => {
+                let level = match rest.first() {
+                    Some(raw) => LogLevel::parse(raw)?,
+                    None => LogLevel::Notice,
+                };
+                Self::Log((*message).into(), level)
+            }
             ("sendkey", [key]) => Self::SendKey(crate::desktop::keys::Key::parse(key)?),
             ("windowmessage:send", [name, message, wparam, lparam]) => Self::Command(
                 name.to_ascii_lowercase(),
@@ -676,6 +729,76 @@ mod tests {
         assert!(
             parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction" Widgets extra"#).is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_control_bangs_parse_targets_and_values() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::SetUpdate(Some(interval)) = parse("!SetUpdate 250")? else {
+            bail!("expected SetUpdate interval");
+        };
+        assert_eq!(interval, std::time::Duration::from_millis(250));
+        let Bang::SetUpdate(Some(interval)) = parse("!SetUpdate 0")? else {
+            bail!("expected minimum SetUpdate interval");
+        };
+        assert_eq!(interval, std::time::Duration::from_millis(16));
+        let Bang::SetUpdate(None) = parse("!SetUpdate -5")? else {
+            bail!("expected stopped SetUpdate");
+        };
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!SetUpdate 500 "Suite\Clock""#)?
+        else {
+            bail!("expected targeted SetUpdate");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::SetUpdate(Some(interval)) if interval == std::time::Duration::from_millis(500)
+        ));
+        let Bang::Host(HostAction::Send(Target::All, inner)) = parse("!SetUpdate 500 *")? else {
+            bail!("expected all-skin SetUpdate");
+        };
+        assert!(matches!(
+            *inner,
+            Bang::SetUpdate(Some(interval)) if interval == std::time::Duration::from_millis(500)
+        ));
+
+        assert!(matches!(
+            parse("!ForceEnableVisibleMode")?,
+            Bang::ForceEnableVisibleMode
+        ));
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!ForceEnableVisibleMode "Suite\Clock""#)?
+        else {
+            bail!("expected targeted ForceEnableVisibleMode");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(*inner, Bang::ForceEnableVisibleMode));
+
+        let Bang::SetClip(text) = parse(r#"!SetClip "hello world" ignored"#)? else {
+            bail!("expected SetClip");
+        };
+        assert_eq!(text, "hello world");
+
+        let Bang::Log(message, level) = parse(r#"!Log "problem" warning"#)? else {
+            bail!("expected Log");
+        };
+        assert_eq!((message.as_str(), level), ("problem", LogLevel::Warning));
+        let Bang::Log(message, level) = parse(r#"!Log "notice""#)? else {
+            bail!("expected default Log level");
+        };
+        assert_eq!((message.as_str(), level), ("notice", LogLevel::Notice));
+
+        assert!(parse("!SetUpdate").is_err());
+        assert!(parse("!SetUpdateGroup 100 Group").is_err());
+        assert!(parse("!ForceEnableVisibleModeGroup Group").is_err());
+        assert!(parse("!SetClip").is_err());
+        assert!(parse("!Log").is_err());
+        assert!(parse(r#"!Log "problem" Invalid"#).is_err());
         Ok(())
     }
 

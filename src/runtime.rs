@@ -22,6 +22,9 @@ pub struct Effects {
     pub mouse_capture: Vec<crate::measure::MouseCaptureCommand>,
     pub editor: Option<Box<crate::editor::Prompt>>,
     pub context_menu: Option<crate::desktop::menu::Kind>,
+    pub restart_timer: bool,
+    pub force_visible: Option<crate::skin::VisibilityChange>,
+    pub clipboard: Option<String>,
 }
 
 impl Skin {
@@ -143,6 +146,16 @@ impl Skin {
                 work.cycle(self)?;
                 work.effects.redraw = true;
             }
+            Bang::SetUpdate(update) => {
+                self.update = update;
+                work.effects.restart_timer = true;
+            }
+            Bang::ForceEnableVisibleMode => {
+                let change = self.force_visible_mode();
+                if change.action || change.resume || change.shown {
+                    work.effects.force_visible = Some(change);
+                }
+            }
             Bang::Redraw => work.effects.redraw = true,
             Bang::Delay(delay) => work.delay(delay),
             Bang::Refresh => work.effects.refresh = true,
@@ -215,6 +228,8 @@ impl Skin {
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
+            Bang::SetClip(text) => work.effects.clipboard = Some(text),
+            Bang::Log(message, level) => eprintln!("[{}] {message}", level.as_str()),
             Bang::SendKey(key) => work.effects.keys.push(key),
             Bang::SkinCustomMenu => {
                 work.effects.context_menu = Some(crate::desktop::menu::Kind::Custom);

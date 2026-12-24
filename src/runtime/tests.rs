@@ -1,4 +1,5 @@
 mod conditions;
+mod controls;
 mod dragdrop;
 mod files;
 mod inputtext;

@@ -15,6 +15,9 @@ impl Widget {
                 eprintln!("File write blocked. Enable --allow-write for trusted skins.");
             }
         }
+        if let Some(text) = effects.clipboard.take() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
         if !effects.host.is_empty() {
             self.post(std::mem::take(&mut effects.host), window.bounds(), cx);
         }
@@ -79,6 +82,9 @@ impl Widget {
                 eprintln!("Window: {error:#}");
             }
         }
+        if let Some(change) = effects.force_visible.take() {
+            self.apply_visibility_change(change, window, cx);
+        }
         for request in effects.timers {
             self.schedule(request, window, cx);
         }
@@ -93,6 +99,9 @@ impl Widget {
             && let Err(error) = self.reload(window, cx)
         {
             eprintln!("Refresh: {error:#}");
+        }
+        if effects.restart_timer {
+            self.start_timer(window, cx);
         }
         if let Some(kind) = effects.context_menu {
             crate::desktop::menu::show_skin_menu(self, kind, window, cx);
@@ -131,6 +140,15 @@ impl Widget {
             return;
         }
         let change = self.skin.set_visibility(state);
+        self.apply_visibility_change(change, window, cx);
+    }
+
+    fn apply_visibility_change(
+        &mut self,
+        change: crate::skin::VisibilityChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if change.resume {
             self.refresh(window, cx);
         }

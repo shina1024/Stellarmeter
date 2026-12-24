@@ -84,7 +84,7 @@ fn refresh_visibility(cx: &mut App) {
         .filter_map(|handle| handle.downcast::<Widget>())
     {
         let Ok(hwnd) = handle.update(cx, |widget, window, _| {
-            if widget.closing || !widget.skin.initialized {
+            if widget.closing || !widget.skin.initialized || widget.skin.force_visible {
                 return None;
             }
             desktop::handle(window).ok()

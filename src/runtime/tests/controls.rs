@@ -1,0 +1,123 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+#[test]
+fn set_update_changes_only_the_visible_interval() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=1000 | Invisible 2000
+[Count]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Count
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+
+    let effects = skin.execute("!SetUpdate 250", "label", morning())?;
+    assert!(effects.restart_timer);
+    assert_eq!(skin.update, Some(Duration::from_millis(250)));
+    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+
+    let effects = skin.execute("!SetUpdate 0", "label", morning())?;
+    assert!(effects.restart_timer);
+    assert_eq!(skin.update, Some(Duration::from_millis(16)));
+    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+
+    let effects = skin.execute("!SetUpdate -1", "label", morning())?;
+    assert!(effects.restart_timer);
+    assert_eq!(skin.update, None);
+    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+    Ok(())
+}
+
+#[test]
+fn force_visible_mode_resumes_updates_and_ignores_later_occlusion() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=1000 | Invisible 0
+OnVisibilityChangeAction=[!SetVariable Visibility "[$SkinVisible]"]
+[Count]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Count
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let start = Instant::now();
+    assert!(skin.tick_scheduled(morning(), start)?.is_some());
+    assert_eq!(skin.measures.values["count"].value, 1.);
+
+    let change = skin.set_visibility(crate::skin::Visibility::Visible);
+    assert!(!change.action);
+    let change = skin.set_visibility(crate::skin::Visibility::Hidden);
+    assert!(change.action);
+    assert_eq!(skin.ini.variable("$skinvisible"), Some("0"));
+    assert!(
+        skin.tick_scheduled(morning(), start + Duration::from_millis(1000))?
+            .is_none()
+    );
+
+    let effects = skin.execute("!ForceEnableVisibleMode", "label", morning())?;
+    let change = effects
+        .force_visible
+        .expect("expected force-visible visibility change");
+    assert!(change.action && change.resume && change.shown);
+    assert!(skin.force_visible);
+    assert_eq!(skin.visibility, crate::skin::Visibility::Visible);
+    assert_eq!(skin.ini.variable("$skinvisible"), Some("1"));
+    skin.window_event(WindowEvent::VisibilityChanged, morning())?;
+    assert_eq!(skin.ini.variable("visibility"), Some("1"));
+
+    let change = skin.set_visibility(crate::skin::Visibility::Hidden);
+    assert!(!change.action && !change.resume && !change.shown);
+    assert_eq!(skin.visibility, crate::skin::Visibility::Visible);
+    assert!(
+        skin.tick_scheduled(morning(), start + Duration::from_millis(1000))?
+            .is_some()
+    );
+    assert_eq!(skin.measures.values["count"].value, 2.);
+
+    let effects = skin.execute("!ForceEnableVisibleMode", "label", morning())?;
+    assert!(effects.force_visible.is_none());
+    Ok(())
+}
+
+#[test]
+fn set_clip_emits_expanded_clipboard_text() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br##"
+[Variables]
+Greeting=hello
+[Rainmeter]
+Update=-1
+[Label]
+Meter=String
+Text=Label
+LeftMouseUpAction=[!SetClip "#Greeting# world"]
+"##,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let action = layer(&skin, "label").section.options["leftmouseupaction"].clone();
+    let effects = skin.execute(&action, "label", morning())?;
+    assert_eq!(effects.clipboard.as_deref(), Some("hello world"));
+    Ok(())
+}
+
+#[test]
+fn log_bang_is_accepted_with_default_and_explicit_levels() -> Result<()> {
+    let mut skin = example()?;
+    let _ = skin.execute(r#"!Log "notice""#, "caption", morning())?;
+    let _ = skin.execute(r#"!Log "problem" Error"#, "caption", morning())?;
+    Ok(())
+}

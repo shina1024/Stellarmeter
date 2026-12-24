@@ -211,6 +211,7 @@ cargo run -- --check examples/Agenda.ini
 - [Rainmeter] の `OnDisplayMetricsChangeAction` はモニターの着脱、解像度、DPI などの表示メトリクスが変わったときに実行します。画面・作業領域と `$DisplayW` などの組み込み変数を更新し、`KeepOnScreen=1` ならスキンを画面内へ移動します。定期更新を止めているスキンでも実行します。
 - [Rainmeter] の `OnVisibilityChangeAction` はスキンが表示・完全に覆われた状態・非表示の間で変わったときに実行します。最初の状態を確定したときは実行しません。`[$SkinVisible]` は完全に覆われているか非表示のとき 0、それ以外は 1 を返します。
 - `Update` に `| Invisible (60000)` を付けると、スキンが完全に覆われているか非表示の間の更新間隔を指定できます。`Invisible 0` は自動更新を止めます。スキップした更新の分だけ `UpdateDivider` を進め、表示に戻ったときは必要なら即座に更新します。
+- `!SetUpdate` はリフレッシュせずに表示中の更新間隔を変更し、`-1` で自動更新を止めます。`!ForceEnableVisibleMode` は次回のリフレッシュまで遮蔽判定を無効化し、他のウィンドウに覆われていても更新と描画を続けます。
 - WebParser は取得後に `FinishAction` を実行します。`Download=1` の場合はダウンロード成功時に `FinishAction`、失敗時に `OnDownloadErrorAction` を実行し、子メジャーのダウンロードでも同様です。親 URL の接続・解析失敗では `OnDownloadErrorAction` を実行しません。接続に失敗すると前回の値を維持し、`OnConnectErrorAction` を実行します。解析失敗時には `ErrorString` と `OnRegExpErrorAction` を使い、後者が未指定の場合は `FinishAction` を実行します。正規表現自体は一致したが StringIndex が足りない場合は、結果を空にして `OnRegExpErrorAction` を実行せず、`LogSubstringErrors=0` で警告出力を抑えます。
 - `[!WebParser:Refetch Feed][!UpdateMeasure Feed]` は次の定期取得を待たずに再取得します。`!WebParser:ClearResults Feed` は Feed と直属の子の結果をクリアします。従来の `!CommandMeasure` の `Update`、`Reset` も使えます。
 - 1 回の操作または更新で 1,024 命令を超えると循環を防ぐためその処理を中断します。
@@ -237,6 +238,7 @@ cargo run -- --check examples/Agenda.ini
 - `!RecycleManager:OpenBin MeasureName`、`!RecycleManager:EmptyBin MeasureName`、`!RecycleManager:EmptyBinSilent MeasureName` と `!CommandMeasure` の `OpenBin`・`EmptyBin`・`EmptyBinSilent` は RecycleManager を操作します。`EmptyBin` は確認後に、`EmptyBinSilent` は確認・進行状況・効果音なしでごみ箱を空にします。名前を省くと現在のセクションを対象にします。実行には `--allow-launch` が必要です。
 - `!Audio:SetVolume`、`!Audio:SetOutputIndex`、`!Audio:Mute`、`!Audio:Unmute`、`!Audio:ToggleMute` は Audio メジャーを操作します。対象のメジャー名を省略すると現在のセクションを対象にします。`!Audio:SetVolume +10` のような相対音量と数式に対応し、`!Audio:SetVolume` はミュート状態を維持します。`!Audio:SetOutputIndex` の相対指定は出力デバイスを循環します。
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
+- `!SetUpdate`、`!ForceEnableVisibleMode`、`!SetClip`、`!Log`（Notice・Warning・Error・Debug）
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）
 - `!SkinCustomMenu` でスキンのカスタムコンテキストメニューを開きます。
 

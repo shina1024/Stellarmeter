@@ -43,6 +43,7 @@ pub struct Skin {
     pub update: Option<Duration>,
     pub invisible_update: Option<Duration>,
     pub visibility: Visibility,
+    pub force_visible: bool,
     skipped_updates: u64,
     last_update: Option<Instant>,
     pub transition_update: u32,
@@ -135,6 +136,7 @@ impl Skin {
             update,
             invisible_update,
             visibility: Visibility::Unknown,
+            force_visible: false,
             skipped_updates: 0,
             last_update: None,
             transition_update,
@@ -180,7 +182,8 @@ impl Skin {
         clock: Clock,
         now: Instant,
     ) -> Result<Option<crate::runtime::Effects>> {
-        if let Some(invisible) = self.invisible_update
+        if !self.force_visible
+            && let Some(invisible) = self.invisible_update
             && !self.visibility.visible()
             && (invisible.is_zero()
                 || self
@@ -197,6 +200,13 @@ impl Skin {
     }
 
     pub fn set_visibility(&mut self, visibility: Visibility) -> VisibilityChange {
+        if self.force_visible && !visibility.visible() {
+            return VisibilityChange {
+                action: false,
+                resume: false,
+                shown: false,
+            };
+        }
         let previous = self.visibility;
         self.visibility = visibility;
         self.ini.set_visible(visibility.visible());
@@ -207,6 +217,18 @@ impl Skin {
             resume: !previous.visible() && visibility.visible() && self.skipped_updates > 0,
             shown: !previous.visible() && visibility.visible(),
         }
+    }
+
+    pub fn force_visible_mode(&mut self) -> VisibilityChange {
+        if self.force_visible {
+            return VisibilityChange {
+                action: false,
+                resume: false,
+                shown: false,
+            };
+        }
+        self.force_visible = true;
+        self.set_visibility(Visibility::Visible)
     }
 
     pub(crate) fn advance_skipped(&mut self) {
