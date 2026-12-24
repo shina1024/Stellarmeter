@@ -8,9 +8,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::Arc,
     time::Duration,
 };
+use ureq::{Agent, Proxy, ProxyProtocol};
 use url::Url;
 use windows::Win32::Globalization::{
     CP_ACP, CP_UTF8, MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
@@ -18,12 +19,73 @@ use windows::Win32::Globalization::{
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const DEFAULT_USER_AGENT: &str = "Rainmeter WebParser plugin";
-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(12)))
-        .build()
-        .into()
-});
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ProxySetting {
+    Auto,
+    None,
+    Custom(String),
+}
+
+impl ProxySetting {
+    fn parse(value: Option<&str>) -> Self {
+        match value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("/auto")
+        {
+            value if value.eq_ignore_ascii_case("/auto") => Self::Auto,
+            value if value.eq_ignore_ascii_case("/none") => Self::None,
+            value => Self::Custom(value.to_owned()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FetchFlags {
+    force_reload: bool,
+    pragma_no_cache: bool,
+    no_auth: bool,
+    secure: bool,
+    ignore_cert_name: bool,
+    ignore_cert_date: bool,
+}
+
+impl FetchFlags {
+    fn parse(opts: &Options) -> Self {
+        let mut flags = Self::default();
+        let Some(raw) = opts.get("flags") else {
+            return flags;
+        };
+        for token in raw.split('|') {
+            match token.trim().to_ascii_lowercase().as_str() {
+                "forcereload" => flags.force_reload = true,
+                "pragmanocache" => flags.pragma_no_cache = true,
+                "noauth" => flags.no_auth = true,
+                "secure" => flags.secure = true,
+                "ignorecertname" => flags.ignore_cert_name = true,
+                "ignorecertdate" => flags.ignore_cert_date = true,
+                "resync"
+                | "nocookies"
+                | "nocachewrite"
+                | "hyperlink"
+                | "tempfile"
+                | "ignorehttpredirect"
+                | "ignorehttpsredirect" => {}
+                _ => {}
+            }
+        }
+        flags
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyStatus {
+    Updated,
+    MissingSubstring,
+    Unresolved,
+    Error,
+}
 
 #[derive(Clone)]
 pub struct Request {
@@ -33,6 +95,8 @@ pub struct Request {
     user_agent: String,
     headers: Vec<(String, String)>,
     download: Option<DownloadTarget>,
+    proxy: ProxySetting,
+    flags: FetchFlags,
     code_page: u32,
     debug: u8,
     debug_file: Option<PathBuf>,
@@ -110,8 +174,10 @@ impl Request {
                 Ok(bytes)
             }
             "http" | "https" => {
-                let mut request = CLIENT
-                    .get(self.url.as_str())
+                let agent = self.agent()?;
+                let url = self.request_url()?;
+                let mut request = agent
+                    .get(url.as_str())
                     .header("User-Agent", self.user_agent.as_str());
                 for (name, value) in &self.headers {
                     request = request.header(name.as_str(), value.as_str());
@@ -127,6 +193,51 @@ impl Request {
         }
     }
 
+    fn request_url(&self) -> Result<Url> {
+        let mut url = self.url.clone();
+        if self.flags.no_auth && (!url.username().is_empty() || url.password().is_some()) {
+            url.set_username("")
+                .map_err(|()| anyhow::anyhow!("invalid URL user name"))?;
+            url.set_password(None)
+                .map_err(|()| anyhow::anyhow!("invalid URL password"))?;
+        }
+        if self.flags.secure && url.scheme() == "http" {
+            url.set_scheme("https")
+                .map_err(|()| anyhow::anyhow!("invalid secure URL"))?;
+        }
+        Ok(url)
+    }
+
+    fn agent(&self) -> Result<Agent> {
+        let mut builder = Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(12)))
+            .user_agent(self.user_agent.clone());
+        match &self.proxy {
+            ProxySetting::Auto => {
+                builder = builder.proxy(auto_proxy(&self.url)?);
+            }
+            ProxySetting::None => {
+                builder = builder.proxy(None);
+            }
+            ProxySetting::Custom(server) => {
+                let proxy =
+                    Proxy::new(server).with_context(|| format!("invalid ProxyServer {server}"))?;
+                builder = builder.proxy(Some(proxy));
+            }
+        }
+        if self.flags.secure {
+            builder = builder.https_only(true);
+        }
+        if self.flags.ignore_cert_name || self.flags.ignore_cert_date {
+            builder = builder.tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .disable_verification(true)
+                    .build(),
+            );
+        }
+        Ok(builder.build().into())
+    }
+
     fn parse(&self, text: &str) -> Result<Response> {
         if self.json {
             let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -139,6 +250,89 @@ impl Request {
             )?))
         }
     }
+}
+
+fn auto_proxy(url: &Url) -> Result<Option<Proxy>> {
+    let Ok(key) = windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    else {
+        return Ok(None);
+    };
+    if key.get_u32("ProxyEnable").unwrap_or(0) == 0 {
+        return Ok(None);
+    }
+    let Ok(server) = key.get_string("ProxyServer") else {
+        return Ok(None);
+    };
+    let Some(address) = select_proxy(&server, url.scheme()) else {
+        return Ok(None);
+    };
+    let overrides = key.get_string("ProxyOverride").unwrap_or_default();
+    Ok(Some(build_proxy(address, &overrides)?))
+}
+
+fn select_proxy<'a>(server: &'a str, scheme: &str) -> Option<&'a str> {
+    let server = server.trim();
+    if server.is_empty() {
+        return None;
+    }
+    if !server.contains('=') {
+        return Some(server);
+    }
+    let mut fallback = None;
+    for entry in server.split(';') {
+        let Some((protocol, address)) = entry.split_once('=') else {
+            continue;
+        };
+        let address = address.trim();
+        if address.is_empty() {
+            continue;
+        }
+        if protocol.trim().eq_ignore_ascii_case(scheme) {
+            return Some(address);
+        }
+        if protocol.trim().eq_ignore_ascii_case("http") {
+            fallback = Some(address);
+        }
+    }
+    fallback
+}
+
+fn build_proxy(address: &str, overrides: &str) -> Result<Proxy> {
+    let raw = if address.contains("://") {
+        address.to_owned()
+    } else {
+        format!("http://{address}")
+    };
+    let url = Url::parse(&raw).with_context(|| format!("invalid proxy address {address}"))?;
+    let protocol = match url.scheme() {
+        "https" => ProxyProtocol::Https,
+        "socks4" => ProxyProtocol::Socks4,
+        "socks4a" => ProxyProtocol::Socks4A,
+        "socks" | "socks5" => ProxyProtocol::Socks5,
+        "socks5h" => ProxyProtocol::Socks5h,
+        _ => ProxyProtocol::Http,
+    };
+    let host = url.host_str().context("proxy address is missing a host")?;
+    let port = url.port_or_known_default().unwrap_or(match protocol {
+        ProxyProtocol::Http => 80,
+        ProxyProtocol::Https => 443,
+        _ => 1080,
+    });
+    let mut builder = Proxy::builder(protocol).host(host).port(port);
+    if !url.username().is_empty() {
+        builder = builder.username(url.username());
+        if let Some(password) = url.password() {
+            builder = builder.password(password);
+        }
+    }
+    for entry in overrides.split(';') {
+        let entry = entry.trim();
+        if !entry.is_empty() && !entry.eq_ignore_ascii_case("<local>") {
+            builder = builder.no_proxy(entry);
+        }
+    }
+    builder.build().context("invalid proxy configuration")
 }
 
 #[cfg(test)]
@@ -224,6 +418,15 @@ fn decode_utf16le(bytes: &[u8]) -> String {
         .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     String::from_utf16_lossy(&units)
+}
+
+fn bool_option(opts: &Options, key: &str, default: bool) -> bool {
+    opts.get(key).map_or(default, |value| {
+        value
+            .trim()
+            .parse::<i32>()
+            .map_or(default, |number| number != 0)
+    })
 }
 
 fn temp_file_name(url: &Url) -> String {
@@ -315,6 +518,7 @@ pub struct Web {
     downloaded_file: Option<DownloadedFile>,
     download_error: bool,
     debug: u8,
+    log_substring_errors: bool,
     number_format: NumberFormat,
     pub value: String,
     error: String,
@@ -357,6 +561,8 @@ impl Web {
             .map(|value| value.trim().parse::<u8>().context("invalid Debug"))
             .transpose()?
             .unwrap_or(0);
+        let log_substring_errors = bool_option(opts, "logsubstringerrors", true);
+        let flags = FetchFlags::parse(opts);
         let debug_file = (debug == 2).then(|| {
             let path = opts
                 .get("debug2file")
@@ -410,8 +616,26 @@ impl Web {
                 .map(String::as_str)
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    opts.get("$webparseruseragent")
+                        .map(String::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                })
                 .unwrap_or(DEFAULT_USER_AGENT)
                 .to_owned();
+            let proxy = ProxySetting::parse(
+                opts.get("proxyserver")
+                    .map(String::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        opts.get("$webparserproxyserver")
+                            .map(String::as_str)
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                    }),
+            );
             let mut headers = Vec::new();
             for index in 1.. {
                 let key = if index == 1 {
@@ -432,18 +656,12 @@ impl Web {
             let force_reload = opts
                 .get("forcereload")
                 .is_some_and(|value| value.trim() == "1")
-                || opts.get("flags").is_some_and(|flags| {
-                    flags
-                        .split('|')
-                        .any(|flag| flag.trim().eq_ignore_ascii_case("ForceReload"))
-                });
-            if force_reload {
-                if !has_header(&headers, "cache-control") {
-                    headers.push(("Cache-Control".into(), "no-cache".into()));
-                }
-                if !has_header(&headers, "pragma") {
-                    headers.push(("Pragma".into(), "no-cache".into()));
-                }
+                || flags.force_reload;
+            if force_reload && !has_header(&headers, "cache-control") {
+                headers.push(("Cache-Control".into(), "no-cache".into()));
+            }
+            if (force_reload || flags.pragma_no_cache) && !has_header(&headers, "pragma") {
+                headers.push(("Pragma".into(), "no-cache".into()));
             }
             Input::Fetch(Arc::new(Request {
                 url,
@@ -452,6 +670,8 @@ impl Web {
                 user_agent,
                 headers,
                 download: direct_download.then(|| target.clone()),
+                proxy,
+                flags,
                 code_page,
                 debug,
                 debug_file,
@@ -486,6 +706,7 @@ impl Web {
             downloaded_file: None,
             download_error: false,
             debug,
+            log_substring_errors,
             number_format,
             value: String::new(),
             error: opts.get("errorstring").cloned().unwrap_or_default(),
@@ -524,6 +745,8 @@ impl Web {
             && next.user_agent == old.user_agent
             && next.headers == old.headers
             && next.download == old.download
+            && next.proxy == old.proxy
+            && next.flags == old.flags
             && next.code_page == old.code_page
             && next.debug == old.debug
             && next.debug_file == old.debug_file
@@ -627,73 +850,152 @@ impl Web {
         }
     }
 
+    pub fn logs_substring_errors(&self) -> bool {
+        self.log_substring_errors
+    }
+
+    pub fn parses_self(&self) -> bool {
+        match &self.input {
+            Input::Fetch(_) => true,
+            Input::Parent { pattern, .. } => pattern.is_some(),
+        }
+    }
+
     #[cfg(test)]
     pub fn apply_json<'a>(
         &mut self,
         data: Option<&'a serde_json::Value>,
     ) -> Option<&'a serde_json::Value> {
-        self.apply_json_capture(data, None)
+        self.apply_json_capture(data, None).0
     }
 
     pub fn apply_json_capture<'a>(
         &mut self,
         data: Option<&'a serde_json::Value>,
         template: Option<&Request>,
-    ) -> Option<&'a serde_json::Value> {
+    ) -> (Option<&'a serde_json::Value>, ApplyStatus) {
+        let is_root = self.parent().is_none();
         let selected = match self.pointer.as_deref() {
             Some("1") => data,
             Some(pointer) => data.and_then(|value| value.pointer(pointer)),
             None => None,
         };
-        let value = match selected {
-            None => None,
-            Some(_) if self.pointer.as_deref() == Some("1") => Some(String::new()),
-            Some(serde_json::Value::String(text)) => Some(self.decode_value(text)),
-            Some(value) => Some(self.decode_value(&value.to_string())),
-        };
-        if self.download {
-            if let Some(value) = value.filter(|value| !value.is_empty()) {
-                self.queue_download(&value, template);
+        let status =
+            if data.is_none() || (self.pointer.as_deref() != Some("1") && selected.is_none()) {
+                if is_root {
+                    ApplyStatus::Error
+                } else {
+                    ApplyStatus::Unresolved
+                }
+            } else {
+                ApplyStatus::Updated
+            };
+        if status == ApplyStatus::Updated {
+            let value = match selected {
+                Some(_) if self.pointer.as_deref() == Some("1") => String::new(),
+                Some(serde_json::Value::String(text)) => self.decode_value(text),
+                Some(value) => self.decode_value(&value.to_string()),
+                None => String::new(),
+            };
+            if self.download {
+                if !value.is_empty() {
+                    self.queue_download(&value, template);
+                }
+            } else {
+                self.value = value;
             }
-        } else {
-            self.value = value.unwrap_or_else(|| self.error.clone());
+        } else if !self.download {
+            self.value = self.error.clone();
         }
-        selected
+        (selected, status)
     }
 
     #[cfg(test)]
     pub fn apply(&mut self, data: Option<&[String]>) -> bool {
-        self.apply_capture(data, None)
+        let log = self.log_substring_errors;
+        self.apply_capture(data, None, log) == ApplyStatus::Updated
     }
 
-    pub fn apply_capture(&mut self, data: Option<&[String]>, template: Option<&Request>) -> bool {
-        let value = match &self.input {
+    pub fn apply_capture(
+        &mut self,
+        data: Option<&[String]>,
+        template: Option<&Request>,
+        parent_log_substring_errors: bool,
+    ) -> ApplyStatus {
+        let (value, status) = match &self.input {
             Input::Parent { pattern, .. } => {
-                let value = data.and_then(|d| d.get(self.index));
-                if let (Some(pattern), Some(value)) = (pattern, value) {
-                    captures_with_debug(Some(pattern), value, self.debug)
-                        .ok()
-                        .and_then(|c| c.get(self.second).cloned())
+                let Some(data) = data else {
+                    return self.apply_status(None, ApplyStatus::Unresolved, template);
+                };
+                let Some(raw) = data.get(self.index) else {
+                    if parent_log_substring_errors {
+                        eprintln!("WebParser: Not enough substrings");
+                    }
+                    return self.apply_status(None, ApplyStatus::MissingSubstring, template);
+                };
+                if let Some(pattern) = pattern {
+                    match captures_with_debug(Some(pattern), raw, self.debug) {
+                        Ok(captures) => match captures.get(self.second).cloned() {
+                            Some(value) => (Some(value), ApplyStatus::Updated),
+                            None => {
+                                if self.log_substring_errors {
+                                    eprintln!("WebParser: Not enough substrings");
+                                }
+                                (None, ApplyStatus::MissingSubstring)
+                            }
+                        },
+                        Err(_) => (None, ApplyStatus::Error),
+                    }
                 } else {
-                    value.cloned()
+                    (Some(raw.clone()), ApplyStatus::Updated)
                 }
             }
-            Input::Fetch(_) => data.and_then(|d| d.get(self.index)).cloned(),
+            Input::Fetch(_) => {
+                let Some(data) = data else {
+                    return self.apply_status(None, ApplyStatus::Error, template);
+                };
+                match data.get(self.index).cloned() {
+                    Some(value) => (Some(value), ApplyStatus::Updated),
+                    None => {
+                        if self.log_substring_errors {
+                            eprintln!("WebParser: Not enough substrings");
+                        }
+                        (None, ApplyStatus::MissingSubstring)
+                    }
+                }
+            }
         };
-        let success = value.is_some();
-        match value {
-            Some(value) => {
-                let value = self.decode_value(&value);
+        self.apply_status(value, status, template)
+    }
+
+    fn apply_status(
+        &mut self,
+        value: Option<String>,
+        status: ApplyStatus,
+        template: Option<&Request>,
+    ) -> ApplyStatus {
+        match status {
+            ApplyStatus::Updated => {
+                let value = self.decode_value(value.as_deref().unwrap_or_default());
                 if self.download {
                     self.queue_download(&value, template);
                 } else {
                     self.value = value;
                 }
             }
-            None if !self.download => self.value = self.error.clone(),
-            None => {}
+            ApplyStatus::MissingSubstring => {
+                self.value.clear();
+                if self.download {
+                    self.clear_temporary_download();
+                }
+            }
+            ApplyStatus::Unresolved | ApplyStatus::Error => {
+                if !self.download {
+                    self.value = self.error.clone();
+                }
+            }
         }
-        success
+        status
     }
 
     pub fn finish_download(&mut self, job: &Arc<Request>, path: String) {
@@ -759,6 +1061,8 @@ impl Web {
             user_agent: template.user_agent.clone(),
             headers: template.headers.clone(),
             download: Some(self.download_target()),
+            proxy: template.proxy.clone(),
+            flags: template.flags,
             code_page: template.code_page,
             debug: 0,
             debug_file: None,
@@ -780,6 +1084,8 @@ impl Web {
             user_agent: DEFAULT_USER_AGENT.into(),
             headers: Vec::new(),
             download: Some(self.download_target()),
+            proxy: ProxySetting::Auto,
+            flags: FetchFlags::default(),
             code_page: 0,
             debug: 0,
             debug_file: None,
@@ -999,6 +1305,22 @@ mod tests {
             stream.write_all(&body).unwrap();
         });
         Ok((address, server))
+    }
+
+    fn read_http_head(stream: &mut std::net::TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buffer = [0u8; 1024];
+        loop {
+            let length = stream.read(&mut buffer).unwrap();
+            if length == 0 {
+                break;
+            }
+            data.extend_from_slice(&buffer[..length]);
+            if data.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&data).into_owned()
     }
 
     #[test]
@@ -1342,6 +1664,174 @@ mod tests {
             ]))
             .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn global_user_agent_proxy_and_flags_apply_to_requests() -> Result<()> {
+        let web = Web::parse(&Options::from([
+            ("url".into(), "http://user:pass@example.invalid/page".into()),
+            ("$webparseruseragent".into(), "Global Agent/1.0".into()),
+            ("$webparserproxyserver".into(), "/none".into()),
+            (
+                "flags".into(),
+                "PragmaNoCache | NoAuth | Secure | IgnoreCertName".into(),
+            ),
+        ]))?;
+        let Input::Fetch(request) = &web.input else {
+            panic!("expected fetch request");
+        };
+        assert_eq!(request.user_agent, "Global Agent/1.0");
+        assert_eq!(request.proxy, ProxySetting::None);
+        assert!(request.flags.pragma_no_cache);
+        assert!(request.flags.no_auth);
+        assert!(request.flags.secure);
+        assert!(request.flags.ignore_cert_name);
+        assert!(has_header(&request.headers, "pragma"));
+        assert_eq!(
+            request.request_url()?.as_str(),
+            "https://example.invalid/page"
+        );
+        let _ = request.agent()?;
+
+        let web = Web::parse(&Options::from([
+            ("url".into(), "https://example.invalid/".into()),
+            ("useragent".into(), "Local Agent".into()),
+            ("proxyserver".into(), "localhost:8080".into()),
+            ("$webparseruseragent".into(), "Global Agent/1.0".into()),
+            ("$webparserproxyserver".into(), "/none".into()),
+        ]))?;
+        let Input::Fetch(request) = &web.input else {
+            panic!("expected fetch request");
+        };
+        assert_eq!(request.user_agent, "Local Agent");
+        assert_eq!(request.proxy, ProxySetting::Custom("localhost:8080".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_server_routes_http_requests() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let connect = read_http_head(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .unwrap();
+            let request = read_http_head(&mut stream);
+            let body = "<title>Via Proxy</title>";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+            (connect, request)
+        });
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), "http://example.invalid/page".into()),
+            (
+                "proxyserver".into(),
+                format!("127.0.0.1:{}", address.port()),
+            ),
+            ("useragent".into(), "Proxy-Test/1.0".into()),
+            ("regexp".into(), r"<title>(.*)</title>".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        let (connect, received) = server.join().unwrap();
+        let Response::Captures(captures) = response else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures[1], "Via Proxy");
+        assert!(connect.starts_with("CONNECT example.invalid:80 HTTP/1.1"));
+        assert!(
+            connect
+                .to_ascii_lowercase()
+                .contains("user-agent: proxy-test/1.0")
+        );
+        assert!(received.starts_with("GET /page HTTP/1.1"));
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_modes_and_scheme_specific_registry_values_are_parsed() {
+        assert_eq!(ProxySetting::parse(None), ProxySetting::Auto);
+        assert_eq!(ProxySetting::parse(Some("/none")), ProxySetting::None);
+        assert_eq!(
+            ProxySetting::parse(Some("localhost:8080")),
+            ProxySetting::Custom("localhost:8080".into())
+        );
+        assert_eq!(select_proxy("", "http"), None);
+        assert_eq!(
+            select_proxy("localhost:8080", "http"),
+            Some("localhost:8080")
+        );
+        assert_eq!(
+            select_proxy("http=one:80;https=two:443", "https"),
+            Some("two:443")
+        );
+        assert_eq!(
+            select_proxy("http=one:80;https=two:443", "http"),
+            Some("one:80")
+        );
+        assert_eq!(select_proxy("http=one:80", "https"), Some("one:80"));
+    }
+
+    #[test]
+    fn apply_capture_distinguishes_missing_substrings_from_regex_errors() -> Result<()> {
+        let mut root = Web::parse(&Options::from([
+            ("url".into(), "https://example.invalid/".into()),
+            ("regexp".into(), "(one)(two)".into()),
+            ("stringindex".into(), "2".into()),
+            ("errorstring".into(), "bad".into()),
+            ("logsubstringerrors".into(), "0".into()),
+        ]))?;
+        assert_eq!(
+            root.apply_capture(Some(&["whole".into(), "one".into()]), None, false),
+            ApplyStatus::MissingSubstring
+        );
+        assert!(root.value.is_empty());
+        assert_eq!(root.apply_capture(None, None, false), ApplyStatus::Error);
+        assert_eq!(root.value, "bad");
+
+        let mut child = Web::parse(&Options::from([
+            ("url".into(), "[Parent]".into()),
+            ("stringindex".into(), "2".into()),
+            ("errorstring".into(), "bad".into()),
+        ]))?;
+        assert_eq!(
+            child.apply_capture(Some(&["whole".into(), "one".into()]), None, false),
+            ApplyStatus::MissingSubstring
+        );
+        assert!(child.value.is_empty());
+        assert_eq!(
+            child.apply_capture(None, None, false),
+            ApplyStatus::Unresolved
+        );
+        assert_eq!(child.value, "bad");
+
+        let mut nested = Web::parse(&Options::from([
+            ("url".into(), "[Parent]".into()),
+            ("stringindex".into(), "1".into()),
+            ("regexp".into(), r"temp:(\d+)".into()),
+            ("stringindex2".into(), "2".into()),
+            ("errorstring".into(), "bad".into()),
+            ("logsubstringerrors".into(), "0".into()),
+        ]))?;
+        assert_eq!(
+            nested.apply_capture(Some(&["whole".into(), "temp:42".into()]), None, false),
+            ApplyStatus::MissingSubstring
+        );
+        assert!(nested.value.is_empty());
+        assert_eq!(
+            nested.apply_capture(Some(&["whole".into(), "other".into()]), None, true),
+            ApplyStatus::Error
+        );
+        assert_eq!(nested.value, "bad");
         Ok(())
     }
 }

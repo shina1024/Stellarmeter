@@ -112,6 +112,60 @@ fn errors_select_only_their_own_actions_and_disconnection_keeps_last_success() -
 }
 
 #[test]
+fn missing_substrings_clear_results_without_regexp_error_actions() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/a
+RegExp=(one)(two)
+StringIndex=2
+LogSubstringErrors=0
+FinishAction=[!SetVariable State finished]
+OnRegExpErrorAction=[!SetVariable State invalid]
+[Child]
+Measure=WebParser
+URL=[Feed]
+StringIndex=2
+FinishAction=[!SetVariable ChildState finished]
+OnRegExpErrorAction=[!SetVariable ChildState invalid]
+[Nested]
+Measure=WebParser
+URL=[Feed]
+StringIndex=1
+RegExp=temp:(\d+)
+StringIndex2=1
+ErrorString=nested error
+OnRegExpErrorAction=[!SetVariable NestedState invalid]
+[Display]
+Meter=String
+MeasureName=Feed
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec!["whole".into(), "one".into()])),
+    )?;
+    assert_eq!(skin.ini.variable("state"), Some("finished"));
+    assert_eq!(skin.measures.values["feed"].text.as_deref(), Some(""));
+    assert_eq!(skin.measures.values["child"].text.as_deref(), Some(""));
+    assert_eq!(
+        skin.measures.values["nested"].text.as_deref(),
+        Some("nested error")
+    );
+    assert_eq!(skin.ini.variable("childstate"), None);
+    assert_eq!(skin.ini.variable("nestedstate"), Some("invalid"));
+    Ok(())
+}
+
+#[test]
 fn changing_the_url_preserves_the_last_value_and_rate_until_refetched() -> Result<()> {
     let (mut skin, job) = feed()?;
     receive(&mut skin, &job, Some(&data()))?;

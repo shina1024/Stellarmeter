@@ -6,10 +6,44 @@ pub(crate) use file::decode;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
+    fs,
     path::{Component, Path, PathBuf},
 };
 
 pub type Options = HashMap<String, String>;
+
+#[derive(Default)]
+struct WebParserSettings {
+    user_agent: Option<String>,
+    proxy_server: Option<String>,
+}
+
+fn load_webparser_settings(path: &Path) -> Option<WebParserSettings> {
+    let sections = file::parse(&fs::read(path).ok()?).ok()?;
+    let find = |name: &str| {
+        sections
+            .iter()
+            .find(|section| section.name == name)
+            .map(|section| &section.values)
+    };
+    let current = find("webparser");
+    let legacy = find("webparser.dll");
+    let value = |key: &str| {
+        current
+            .and_then(|values| values.get(key))
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                legacy
+                    .and_then(|values| values.get(key))
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .map(|value| value.trim().to_owned())
+    };
+    Some(WebParserSettings {
+        user_agent: value("useragent"),
+        proxy_server: value("proxyserver"),
+    })
+}
 
 #[derive(Clone, Default)]
 pub struct Ini {
@@ -64,6 +98,14 @@ impl Ini {
         if let Some(settings) = crate::config::settings() {
             ini.builtins
                 .insert("settingspath".into(), folder(&settings));
+            if let Some(global) = load_webparser_settings(&settings.join("Rainmeter.data")) {
+                if let Some(agent) = global.user_agent {
+                    ini.builtins.insert("$webparseruseragent".into(), agent);
+                }
+                if let Some(proxy) = global.proxy_server {
+                    ini.builtins.insert("$webparserproxyserver".into(), proxy);
+                }
+            }
         }
         ini.displays = crate::displays::Displays::load().unwrap_or_default();
         ini.displays.populate(&mut ini.builtins);
@@ -152,6 +194,11 @@ impl Ini {
             && let Some(dir) = self.builtins.get("currentpath")
         {
             merged.insert("$skinpath".into(), dir.clone());
+            for key in ["$webparseruseragent", "$webparserproxyserver"] {
+                if let Some(value) = self.builtins.get(key) {
+                    merged.insert(key.into(), value.clone());
+                }
+            }
             if merged
                 .get("download")
                 .is_some_and(|value| value.trim() == "1")

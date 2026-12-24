@@ -151,4 +151,29 @@ mod tests {
         assert!(ini.resolve("absolute").is_err());
         Ok(())
     }
+
+    #[test]
+    fn rainmeter_data_webparser_settings_use_current_section_and_legacy_fallback() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("Rainmeter.data");
+        fs::write(
+            &path,
+            "[WebParser]\nUserAgent=Current Agent\n[WebParser.dll]\nUserAgent=Legacy Agent\nProxyServer=legacy:8080\n",
+        )?;
+        let settings = super::super::load_webparser_settings(&path).expect("settings");
+        assert_eq!(settings.user_agent.as_deref(), Some("Current Agent"));
+        assert_eq!(settings.proxy_server.as_deref(), Some("legacy:8080"));
+
+        let mut ini = Ini::parse(b"[Feed]\nMeasure=WebParser\nURL=https://example.invalid/\n")?;
+        ini.builtins
+            .insert("currentpath".into(), "C:\\Demo\\".into());
+        ini.builtins
+            .insert("$webparseruseragent".into(), "Current Agent".into());
+        ini.builtins
+            .insert("$webparserproxyserver".into(), "legacy:8080".into());
+        let opts = ini.resolve("feed")?;
+        assert_eq!(opts["$webparseruseragent"], "Current Agent");
+        assert_eq!(opts["$webparserproxyserver"], "legacy:8080");
+        Ok(())
+    }
 }

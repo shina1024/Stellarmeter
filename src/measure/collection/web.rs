@@ -1,3 +1,4 @@
+use super::super::web::ApplyStatus;
 use super::{MeasureUpdate, Measures, Source};
 use crate::{
     measure::{Request, Response},
@@ -111,11 +112,15 @@ impl Measures {
             self.capture_results(root, name, captures, job)
         };
         let mut updated = Vec::with_capacity(results.len());
-        for (index, success) in results {
+        for (index, status) in results {
             let (section, measure) = &mut self.entries[index];
-            let (downloads, download_error) = match &mut measure.source {
-                Source::Web(web) => (web.download_enabled(), web.take_download_error()),
-                _ => (false, false),
+            let (downloads, download_error, parses_self) = match &mut measure.source {
+                Source::Web(web) => (
+                    web.download_enabled(),
+                    web.take_download_error(),
+                    web.parses_self(),
+                ),
+                _ => (false, false, false),
             };
             let next = measure.web_reading()?;
             let prev = &self.values[&section.name];
@@ -126,17 +131,18 @@ impl Measures {
                 if let Some(error) = action(section, "ondownloaderroraction") {
                     actions.push(error.clone());
                 }
-            } else if !success {
+            } else if status == ApplyStatus::Error {
                 if let Some(error) = action(section, "onregexperroraction") {
                     actions.push(error.clone());
-                } else if root == index
-                    && !downloads
+                } else if !downloads
+                    && parses_self
                     && let Some(finish) = action(section, "finishaction")
                 {
                     actions.push(finish.clone());
                 }
-            } else if root == index
+            } else if status != ApplyStatus::Unresolved
                 && !downloads
+                && parses_self
                 && let Some(finish) = action(section, "finishaction")
             {
                 actions.push(finish.clone());
@@ -199,7 +205,11 @@ impl Measures {
         name: &str,
         data: Option<&[String]>,
         job: &Arc<Request>,
-    ) -> Vec<(usize, bool)> {
+    ) -> Vec<(usize, ApplyStatus)> {
+        let log_substring_errors = match &self.entries[root].1.source {
+            Source::Web(web) => web.logs_substring_errors(),
+            _ => true,
+        };
         self.entries
             .iter_mut()
             .enumerate()
@@ -207,8 +217,12 @@ impl Measures {
                 let Source::Web(web) = &mut measure.source else {
                     return None;
                 };
-                (enabled(section) && (index == root || web.parent() == Some(name)))
-                    .then(|| (index, web.apply_capture(data, Some(job.as_ref()))))
+                (enabled(section) && (index == root || web.parent() == Some(name))).then(|| {
+                    (
+                        index,
+                        web.apply_capture(data, Some(job.as_ref()), log_substring_errors),
+                    )
+                })
             })
             .collect()
     }
@@ -218,7 +232,7 @@ impl Measures {
         root: usize,
         data: Option<&serde_json::Value>,
         job: &Arc<Request>,
-    ) -> Vec<(usize, bool)> {
+    ) -> Vec<(usize, ApplyStatus)> {
         let mut children = HashMap::<String, Vec<usize>>::new();
         for (i, (section, measure)) in self.entries.iter().enumerate() {
             if let Source::Web(web) = &measure.source
@@ -235,8 +249,8 @@ impl Measures {
             let Source::Web(web) = &mut measure.source else {
                 continue;
             };
-            let node = web.apply_json_capture(parent, Some(job.as_ref()));
-            results.push((index, node.is_some()));
+            let (node, status) = web.apply_json_capture(parent, Some(job.as_ref()));
+            results.push((index, status));
             if let Some(node) = node
                 && let Some(list) = children.remove(&section.name)
             {
