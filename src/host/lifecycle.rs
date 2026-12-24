@@ -18,6 +18,13 @@ impl Widget {
         if let Some(text) = effects.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
+        if let Some(request) = effects.wallpaper.take() {
+            if !self.flags.allow_write {
+                eprintln!("Wallpaper action blocked. Enable --allow-write for trusted skins.");
+            } else if let Err(error) = crate::desktop::wallpaper::apply(&request) {
+                eprintln!("SetWallpaper: {error:#}");
+            }
+        }
         if !effects.host.is_empty() {
             self.post(std::mem::take(&mut effects.host), window.bounds(), cx);
         }

@@ -33,6 +33,7 @@ pub enum Bang {
     Close,
     Open(Vec<String>),
     SetClip(String),
+    SetWallpaper(String, Option<crate::desktop::wallpaper::Style>),
     Log(String, LogLevel),
     Command(String, String),
     CommandGroup(String, String),
@@ -410,6 +411,13 @@ impl Bang {
             ("refresh", []) => Self::Refresh,
             ("skincustommenu", []) => Self::SkinCustomMenu,
             ("setclip", [text, ..]) if !group => Self::SetClip((*text).into()),
+            ("setwallpaper", [file, rest @ ..]) if !group && rest.len() <= 1 => {
+                let style = rest
+                    .first()
+                    .map(|raw| crate::desktop::wallpaper::Style::parse(raw))
+                    .transpose()?;
+                Self::SetWallpaper((*file).into(), style)
+            }
             ("log", [message, rest @ ..]) if !group => {
                 let level = match rest.first() {
                     Some(raw) => LogLevel::parse(raw)?,
@@ -829,6 +837,32 @@ mod tests {
             Bang::CommandGroup(group, action) if group == "Timers" && action == "Reset"
         ));
         assert!(parse("!CommandMeasureGroup Timers").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn set_wallpaper_parses_position_and_rejects_invalid_arguments() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::SetWallpaper(file, Some(style)) =
+            parse(r#"!SetWallpaper "C:\Images\wall.png" Fill"#)?
+        else {
+            bail!("expected SetWallpaper with position");
+        };
+        assert_eq!(file, r"C:\Images\wall.png");
+        assert_eq!(style, crate::desktop::wallpaper::Style::Fill);
+
+        let Bang::SetWallpaper(file, None) = parse(r#"!SetWallpaper "C:\Images\wall.png""#)? else {
+            bail!("expected SetWallpaper without position");
+        };
+        assert_eq!(file, r"C:\Images\wall.png");
+
+        assert!(parse("!SetWallpaper").is_err());
+        assert!(parse(r#"!SetWallpaper "C:\Images\wall.png" Invalid"#).is_err());
+        assert!(parse(r#"!SetWallpaper "C:\Images\wall.png" Fill Extra"#).is_err());
+        assert!(parse("!SetWallpaperGroup").is_err());
         Ok(())
     }
 

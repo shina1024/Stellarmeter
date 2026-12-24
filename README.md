@@ -87,7 +87,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
-- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
+- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
@@ -240,6 +240,7 @@ cargo run -- --check examples/Agenda.ini
 - `!UpdateMeasure`、`!UpdateMeter`、`!Update`、`!Redraw`、`!Refresh`、`!DeactivateConfig`
 - `!CommandMeasureGroup Group Arguments [Config]` は指定グループの Measure に `!CommandMeasure` と同じ命令を送り、対応しない Measure は警告を出して飛ばします。
 - `!SetUpdate`、`!ForceEnableVisibleMode`、`!SetClip`、`!Log`（Notice・Warning・Error・Debug）
+- `!SetWallpaper File [Position]` はデスクトップ背景を変更します。Position は Center・Tile・Stretch・Fit・Fill・Span に対応し、省略時は現在のスタイルを維持します。相対パスはスキンフォルダー基準です。画像は `%LOCALAPPDATA%\Stellarmeter\Wallpaper.bmp` に変換し、実行には `--allow-write` が必要です。
 - `!ActivateConfig`、`!ToggleConfig`、`!Skin:Load`、`!Skin:Toggle`、`!Skin:Unload`、`!RefreshApp`、`!Quit`（このプロセスの全スキンと管理画面を終了）
 - `!SkinCustomMenu` でスキンのカスタムコンテキストメニューを開きます。
 

@@ -25,6 +25,7 @@ pub struct Effects {
     pub restart_timer: bool,
     pub force_visible: Option<crate::skin::VisibilityChange>,
     pub clipboard: Option<String>,
+    pub wallpaper: Option<crate::desktop::wallpaper::Request>,
 }
 
 impl Skin {
@@ -181,6 +182,10 @@ impl Skin {
             }
             Bang::Open(args) => work.effects.open.push(args),
             Bang::SetClip(text) => work.effects.clipboard = Some(text),
+            Bang::SetWallpaper(file, style) => {
+                let file = crate::desktop::wallpaper::resolve(&self.ini, &file)?;
+                work.effects.wallpaper = Some(crate::desktop::wallpaper::Request { file, style });
+            }
             Bang::Log(message, level) => eprintln!("[{}] {message}", level.as_str()),
             Bang::SendKey(key) => work.effects.keys.push(key),
             Bang::SkinCustomMenu => {

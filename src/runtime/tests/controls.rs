@@ -115,6 +115,33 @@ LeftMouseUpAction=[!SetClip "#Greeting# world"]
 }
 
 #[test]
+fn set_wallpaper_emits_resolved_wallpaper_request() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Label]
+Meter=String
+Text=Label
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let effects = skin.execute(
+        r#"!SetWallpaper "C:\Images\wall.png" Fill"#,
+        "label",
+        morning(),
+    )?;
+    let request = effects.wallpaper.expect("expected wallpaper request");
+    assert_eq!(
+        request.file,
+        std::path::PathBuf::from(r"C:\Images\wall.png")
+    );
+    assert_eq!(request.style, Some(crate::desktop::wallpaper::Style::Fill));
+    Ok(())
+}
+
+#[test]
 fn log_bang_is_accepted_with_default_and_explicit_levels() -> Result<()> {
     let mut skin = example()?;
     let _ = skin.execute(r#"!Log "notice""#, "caption", morning())?;
