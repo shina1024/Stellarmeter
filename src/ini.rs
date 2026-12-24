@@ -216,6 +216,17 @@ impl Ini {
                 );
             }
         }
+        if crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "dragdrop")
+            && let Some(dir) = self.builtins.get("currentpath")
+            && let Some(path) = merged.get_mut("path")
+            && !path.is_empty()
+            && !Path::new(path.as_str()).is_absolute()
+        {
+            *path = Path::new(dir)
+                .join(path.as_str())
+                .to_string_lossy()
+                .into_owned();
+        }
         if merged.get("meter").is_some_and(|kind| {
             matches!(
                 kind.to_ascii_lowercase().as_str(),

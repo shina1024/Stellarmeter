@@ -87,7 +87,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。壁紙への埋め込みや Win+D 後の表示維持は未対応です。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
-- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新と、FileView の `IconPath` へのアイコン保存を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
+- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
@@ -170,6 +170,7 @@ cargo run -- --check examples/Agenda.ini
 - ResMon は `ResCountType` に `GDI`（既定）、`USER`、`HANDLE`、`WINDOW` を指定し、GUI リソース、ハンドル、ウィンドウの数を取得します。`ProcessName` を指定すると対象を実行ファイル名で絞り込めます。従来の `Measure=Plugin` + `Plugin=ResMon.dll` も使えます。
 - CPU（`Processor=0` は全体、1 以降は論理プロセッサー別）、PhysicalMemory、SwapMemory、Memory、各メモリ Measure の `Total=1`（総量）、UpdateDivider、AverageSize、Percentual、水平・垂直 Bar
 - Mouse は `MouseMoveAction`、各ボタンの Down・Up・DoubleClick・Drag、`MouseScrollUp`・`MouseScrollDown`・`MouseScrollLeft`・`MouseScrollRight` を扱います。`$MouseX$`・`$MouseY$` は `RelativeToSkin=1`（既定）でスキン左上基準、`0` でデスクトップの論理座標になります。`Delay`（既定 16 ミリ秒、0 で毎回）で移動とドラッグを間引き、`RequireDragging=1` と `!CommandMeasure 名前 "Start"`・`"Stop"` でスキン外へ続くドラッグを追跡します。`!Mouse:StartCapture`・`!Mouse:StopCapture` は全モニターを覆う最前面オーバーレイで次のクリックを取得し、クリックを消費して対応する Up アクションを実行します。`CaptureOverlayColor`（既定 `0,0,0,0`）と `CaptureOverlayCursorName`（既定 `ARROW`、HAND・TEXT・HELP・BUSY・CROSS・PEN・NO・サイズ変更系・UPARROW・WAIT）で表示を設定でき、Esc、Pause・Disable、スキン終了でキャンセルします。開始時に押されていたボタンは一度離すまで取得せず、新しいキャプチャ開始は既存のキャプチャを置き換えます。
+- DragDrop は `Action`（Move・Copy・Delete・Shortcut・None・Path、既定 None）、`Path`、`Bounds`（省略時はスキン全体、メーター名、または X,Y,W,H の値・数式）、`Silent`、`OverrideExisting`、`ProcessAllFiles`、`OnDropAction`（空なら `OnDroppedAction`）、`OnEnterAction`、`OnOverAction`、`OnLeaveAction` に対応します。`$Name$`・`$Type$`・`$Directory$`・`$File$`・`$FileNr$`・`$MouseX$`・`$MouseY$` と旧名 `$FileName$`・`$FileType$`・`$FileDirectory$`・`$FilePath$` を展開し、文字列値として最後に処理できたファイルのパスを返します。Move・Copy・Delete・Shortcut は `--allow-write` が必要で、Delete は Recycle Bin へ移動します。Shortcut は Rainmeter 本体と同じく拡張子を付けないファイル名で保存します。GPUI の Windows バックエンドはドロップ効果を常に COPY として返すため、Move・Delete・Path のカーソル表示は Rainmeter と異なります。`Measure=Plugin` と `Plugin=Drag&Drop.dll`・`DragDrop.dll` の組み合わせにも対応します。
 - AdvancedCPU は `CPUInclude`、`CPUExclude` にプロセス名をセミコロン区切りで指定し、プロセスの CPU 使用時間を集計します。`TopProcess=1` で最も CPU を使うプロセスの値、`TopProcess=2` でそのプロセス名を返します。`Idle` は未使用 CPU のプレースホルダーなので、通常は `CPUExclude=Idle` を指定します。従来の `Measure=Plugin` + `Plugin=AdvancedCPU.dll` も使えます。
 - FreeDiskSpace の容量・ラベル・種類、RecycleManager の件数とサイズと Recycle Bin 操作、Scale と AutoScale
 - NetIn、NetOut、NetTotal、Interface、UseBits、Cumulative（起動後の累積）

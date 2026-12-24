@@ -4,6 +4,7 @@ mod audio_level;
 mod average;
 pub use audio::AudioAction;
 mod coretemp;
+mod dragdrop;
 mod events;
 pub(crate) mod files;
 mod looping;
@@ -63,6 +64,7 @@ enum Source {
     Process(String),
     Cpu(Cpu),
     File(Box<files::FileMeasure>),
+    DragDrop(dragdrop::DragDrop),
     Input(String),
     Text(string::Text),
     Uptime(uptime::Uptime),
@@ -111,6 +113,7 @@ pub struct MouseEvent {
 
 mod collection;
 pub use collection::{Clock, FileCommand, Interrupted, MeasureUpdate, Measures, Pass};
+pub use dragdrop::DragDropAction;
 
 struct Frame<'a> {
     displays: &'a crate::displays::Displays,
@@ -165,6 +168,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
         | "mediakey" => Ok(name.to_owned()),
+        "drag&drop" | "dragdrop" => Ok("dragdrop".to_owned()),
         _ => bail!("unsupported plugin {path}"),
     }
 }
@@ -187,6 +191,7 @@ impl Measure {
             }
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
+            "dragdrop" => Source::DragDrop(dragdrop::DragDrop::parse(opts)?),
             "actiontimer" => Source::ActionTimer,
             "mediakey" => Source::MediaKey,
             "windowmessage" => Source::WindowMessage(window::WindowMessage::parse(opts)?),
@@ -265,6 +270,10 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer | Source::MediaKey | Source::Mouse(_) => (0., 1.),
+            Source::DragDrop(dragdrop) => {
+                text = Some(dragdrop.value().to_owned());
+                (0., 1.)
+            }
             Source::AdvancedCPU(cpu) => {
                 let (value, total, next_text) = cpu.read();
                 text = next_text;

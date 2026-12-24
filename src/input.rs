@@ -8,10 +8,26 @@ use crate::{
     meter::{ButtonEvent, Kind},
 };
 use gpui::{
-    Context, CursorStyle, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window, canvas, prelude::*, px,
+    Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
+    ScrollEvent, Window, canvas, prelude::*, px,
 };
 pub use mouse::cursor;
+
+#[derive(Default)]
+pub struct FileDropState {
+    paths: Vec<std::path::PathBuf>,
+    active: bool,
+}
+
+fn drop_screen(window: &Window, position: Point<Pixels>) -> [i32; 2] {
+    let origin = window.bounds().origin;
+    let scale = window.scale_factor();
+    [
+        (f32::from(origin.x + position.x) * scale).round() as i32,
+        (f32::from(origin.y + position.y) * scale).round() as i32,
+    ]
+}
 
 fn button_name(button: MouseButton) -> &'static str {
     match button {
@@ -48,6 +64,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };
@@ -82,6 +101,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         if e.button == MouseButton::Left
             && self.skin.measures.has_mouse_drag_action()
             && let Ok(hwnd) = crate::desktop::handle(window)
@@ -123,6 +145,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         let right = e.button == MouseButton::Right;
         let bypass = right && e.modifiers.control;
         let executed = if bypass {
@@ -154,6 +179,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         let delta = e.delta.pixel_delta(px(1.));
         if let Some(index) = index
             && self.skin.layers[index].meter.edit.is_some()
@@ -187,6 +215,9 @@ impl Widget {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.has_active_drag() {
+            return;
+        }
         let pressed = e.pressed_button.map(button_name);
         let events = self
             .skin
@@ -202,6 +233,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if cx.has_active_drag() {
+            return false;
+        }
         let events = self.skin.measures.mouse_events(event);
         self.run_mouse_events(events, position, window, cx)
     }
@@ -213,6 +247,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if cx.has_active_drag() {
+            return false;
+        }
         if events.is_empty() {
             return false;
         }
@@ -239,6 +276,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if cx.has_active_drag() {
+            return false;
+        }
         let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
         let layer = index.and_then(|i| self.skin.layers.get(i));
         let (name, options, bounds) =
@@ -302,6 +342,73 @@ impl Widget {
         match self.skin.execute(command, name, self.clock()) {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("[{name}] action: {error:#}"),
+        }
+    }
+
+    fn file_drop_move(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing {
+            return;
+        }
+        let enter_only = !self.file_drop.active;
+        self.file_drop.active = true;
+        self.file_drop.paths.clear();
+        self.file_drop.paths.extend_from_slice(paths);
+        let local = [f32::from(position.x), f32::from(position.y)];
+        let screen = drop_screen(window, position);
+        match self
+            .skin
+            .dragdrop_move(paths, local, screen, enter_only, self.clock())
+        {
+            Ok(effects) => self.apply_effects(effects, window, cx),
+            Err(error) => eprintln!("DragDrop: {error:#}"),
+        }
+    }
+
+    fn file_drop_submit(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.file_drop.active {
+            return;
+        }
+        if !cx.has_active_drag() {
+            self.file_drop_exit(window, cx);
+            return;
+        }
+        let paths = std::mem::take(&mut self.file_drop.paths);
+        self.file_drop.active = false;
+        cx.stop_propagation();
+        if self.closing {
+            return;
+        }
+        let local = [f32::from(position.x), f32::from(position.y)];
+        let screen = drop_screen(window, position);
+        match self.skin.dragdrop_drop(&paths, local, screen, self.clock()) {
+            Ok(effects) => self.apply_effects(effects, window, cx),
+            Err(error) => eprintln!("DragDrop: {error:#}"),
+        }
+    }
+
+    pub(crate) fn file_drop_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.file_drop.active {
+            return;
+        }
+        let paths = std::mem::take(&mut self.file_drop.paths);
+        self.file_drop.active = false;
+        if self.closing {
+            return;
+        }
+        match self.skin.dragdrop_leave(&paths, self.clock()) {
+            Ok(effects) => self.apply_effects(effects, window, cx),
+            Err(error) => eprintln!("DragDrop: {error:#}"),
         }
     }
 }
@@ -451,10 +558,54 @@ pub fn bind_mouse_measure(
     )
 }
 
+pub fn bind_file_drop(
+    element: gpui::Stateful<Div>,
+    cx: &mut Context<Widget>,
+) -> gpui::Stateful<Div> {
+    let moved = cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, window, cx| {
+        let paths = event.drag(cx).paths().to_vec();
+        this.file_drop_move(&paths, event.event.position, window, cx);
+    });
+    let submitted = cx.listener(|this, event: &MouseUpEvent, window, cx| {
+        if event.button == MouseButton::Left {
+            this.file_drop_submit(event.position, window, cx);
+        }
+    });
+    let exited = cx.listener(|this, event: &FileDropEvent, window, cx| {
+        if matches!(event, FileDropEvent::Exited | FileDropEvent::Ended) {
+            this.file_drop_exit(window, cx);
+        }
+    });
+    element.on_drag_move::<ExternalPaths>(moved).child(
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        exited(event, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        submitted(event, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
 pub fn bind_context(element: Div, cx: &mut Context<Widget>) -> gpui::Stateful<Div> {
     element.id("skin-menu").on_mouse_up(
         MouseButton::Right,
         cx.listener(|this, e: &MouseUpEvent, window, cx| {
+            if cx.has_active_drag() {
+                return;
+            }
             if !e.modifiers.control && this.has_right_click_action(None) {
                 return;
             }

@@ -76,6 +76,13 @@ impl Work {
         Ok(())
     }
 
+    fn ordered_actions(&mut self, actions: &[crate::measure::DragDropAction]) -> Result<()> {
+        for item in actions.iter().rev() {
+            self.action(&item.name, &item.action)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn delay(&mut self, delay: std::time::Duration) {
         if let Some(Step::Action(section, commands, input)) = self.pending.pop()
             && !commands.is_empty()
@@ -283,6 +290,72 @@ impl Skin {
     ) -> Result<Effects> {
         let mut work = Work::default();
         work.publish(self, &updates)?;
+        work.run(self, clock)
+    }
+
+    fn dragdrop_layers(&self) -> Vec<(String, [f32; 4])> {
+        self.layers
+            .iter()
+            .map(|layer| {
+                let meter = &layer.meter;
+                (
+                    layer.section.name.clone(),
+                    [meter.x, meter.y, meter.w, meter.h],
+                )
+            })
+            .collect()
+    }
+
+    pub fn dragdrop_move(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        local: [f32; 2],
+        screen: [i32; 2],
+        enter_only: bool,
+        clock: Clock,
+    ) -> Result<Effects> {
+        let layers = self.dragdrop_layers();
+        let actions = self.measures.dragdrop_move(
+            paths,
+            local,
+            screen,
+            enter_only,
+            [self.width, self.height],
+            &layers,
+        )?;
+        let mut work = Work::default();
+        work.ordered_actions(&actions)?;
+        work.run(self, clock)
+    }
+
+    pub fn dragdrop_drop(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        local: [f32; 2],
+        screen: [i32; 2],
+        clock: Clock,
+    ) -> Result<Effects> {
+        let layers = self.dragdrop_layers();
+        let updates = self.measures.dragdrop_drop(
+            paths,
+            local,
+            screen,
+            [self.width, self.height],
+            &layers,
+        )?;
+        let mut work = Work::default();
+        work.publish(self, &updates)?;
+        work.run(self, clock)
+    }
+
+    pub fn dragdrop_leave(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        clock: Clock,
+    ) -> Result<Effects> {
+        let actions = self.measures.dragdrop_leave(paths);
+        let mut work = Work::default();
+        work.ordered_actions(&actions)?;
         work.run(self, clock)
     }
 }

@@ -398,21 +398,27 @@ impl Render for Widget {
         if let Some(editor) = &mut self.editor {
             root = root.child(editor.draw(window, cx));
         }
-        if interactive {
-            let root = input::bind(
+        let has_mouse = self.skin.measures.has_mouse_measure();
+        let has_dragdrop = self.skin.measures.has_dragdrop_measure();
+        let mut root = if interactive {
+            let bound = input::bind(
                 root,
                 None,
                 false,
                 input::cursor(&self.skin.config, &self.skin.config),
                 cx,
             );
-            if self.skin.measures.has_mouse_measure() {
-                input::bind_mouse_measure(root, cx).into_any_element()
+            if has_mouse {
+                input::bind_mouse_measure(bound, cx)
             } else {
-                root.into_any_element()
+                bound
             }
         } else {
-            input::bind_context(root, cx).into_any_element()
+            input::bind_context(root, cx)
+        };
+        if has_dragdrop {
+            root = input::bind_file_drop(root, cx);
         }
+        root.into_any_element()
     }
 }

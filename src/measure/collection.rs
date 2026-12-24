@@ -1,4 +1,5 @@
 mod audio;
+mod dragdrop;
 mod files;
 pub use files::FileCommand;
 mod ping;
@@ -151,6 +152,7 @@ impl Measures {
                         next.inherit(previous)
                     }
                     (Source::Mouse(next), Source::Mouse(previous)) => next.inherit(previous),
+                    (Source::DragDrop(next), Source::DragDrop(previous)) => next.inherit(previous),
                     _ => {}
                 }
                 *measure = new;
@@ -209,6 +211,10 @@ impl Measures {
                     continue;
                 }
             }
+            let pending_change = match &mut measure.source {
+                Source::DragDrop(dragdrop) => dragdrop.take_pending_change(),
+                _ => false,
+            };
             let next = measure
                 .read(&mut frame, &self.values)
                 .with_context(|| format!("[{}]", section.name))?;
@@ -216,7 +222,8 @@ impl Measures {
                 .values
                 .get_mut(&section.name)
                 .context("missing measure state")?;
-            let changed = current.value != next.value || current.text != next.text;
+            let changed =
+                current.value != next.value || current.text != next.text || pending_change;
             *current = next;
             let mut actions = measure
                 .events

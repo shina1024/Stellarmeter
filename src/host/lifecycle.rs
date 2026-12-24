@@ -149,6 +149,7 @@ impl Widget {
         }
         self.active = active;
         if !active {
+            self.file_drop_exit(window, cx);
             self.cancel_buttons(cx);
             self.dismiss_editor(window, cx);
             if self.closing {
@@ -177,6 +178,7 @@ impl Widget {
         self.fields = Default::default();
         self.tooltips = Default::default();
         self.mouse_capture = None;
+        self.file_drop = Default::default();
         self.pings.clear();
         self.runs.clear();
         self.skin.measures.stop_runs();

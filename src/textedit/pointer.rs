@@ -10,6 +10,9 @@ pub fn bind(
     element
         .cursor_text()
         .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
+            if cx.has_active_drag() {
+                return;
+            }
             if this.skin.focused == Some(index)
                 && this.fields.dragging
                 && e.pressed_button == Some(MouseButton::Left)
@@ -20,11 +23,19 @@ pub fn bind(
         }))
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|this, _, _, _| this.fields.dragging = false),
+            cx.listener(|this, _, _, cx| {
+                if !cx.has_active_drag() {
+                    this.fields.dragging = false;
+                }
+            }),
         )
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _, _, _| this.fields.dragging = false),
+            cx.listener(|this, _, _, cx| {
+                if !cx.has_active_drag() {
+                    this.fields.dragging = false;
+                }
+            }),
         )
         .when_some(focus, |element, focus| {
             let entity = cx.entity();
@@ -60,6 +71,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         let name = self.skin.layers[index].section.name.clone();
         self.field_command(&name, TextEdit::Focus, window, cx);
         if self.skin.focused != Some(index) {

@@ -106,6 +106,7 @@ impl Widget {
             presentation: desktop::Presentation::new(flags),
             tooltips: Default::default(),
             mouse_capture: None,
+            file_drop: Default::default(),
             background,
             textures: Default::default(),
             composites: Default::default(),

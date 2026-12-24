@@ -53,6 +53,7 @@ struct Widget {
     presentation: desktop::Presentation,
     tooltips: desktop::Tooltips,
     mouse_capture: Option<input::ActiveMouseCapture>,
+    file_drop: input::FileDropState,
     editor: Option<editor::Editor>,
     fields: textedit::Fields,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
@@ -111,6 +112,7 @@ impl Widget {
         self.fields = Default::default();
         self.tooltips = Default::default();
         self.mouse_capture = None;
+        self.file_drop = Default::default();
         self.skin.measures.stop_runs();
         self.skin = skin;
         self.composites = Default::default();

@@ -20,6 +20,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cx.has_active_drag() {
+            return;
+        }
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };
