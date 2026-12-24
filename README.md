@@ -245,7 +245,7 @@ cargo run -- --check examples/Agenda.ini
 - `!SkinCustomMenu` でスキンのカスタムコンテキストメニューを開きます。
 
 `DynamicVariables=1` のセクションは更新時に変数を読み直します。
-連続する角括弧付きの命令を左から実行し、対象名 `*` や `!UpdateMeterGroup` などのグループ指定も扱います。
+連続する角括弧付きの命令を左から実行し、対象名 `*`、`Group=名前`、`!UpdateMeterGroup` などのグループ指定も扱います。
 `Update=-1` では初回の更新後、定期タイマーを起動しません。
 
 ### ウィンドウの操作

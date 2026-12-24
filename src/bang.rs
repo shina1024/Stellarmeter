@@ -323,6 +323,8 @@ impl Bang {
         let target = |s: &str| {
             if s == "*" {
                 Target::All
+            } else if let Some(group) = group_selector(s) {
+                Target::Group(group.into())
             } else if group {
                 Target::Group(s.into())
             } else {
@@ -332,10 +334,15 @@ impl Bang {
         let subject = || target(args.first().copied().unwrap_or(current));
         let result = match (name, args) {
             ("commandmeasure", [name, action]) if !group => {
-                Self::Command(name.to_ascii_lowercase(), (*action).into())
+                if let Some(group) = group_selector(name) {
+                    Self::CommandGroup(group.into(), (*action).into())
+                } else {
+                    Self::Command(name.to_ascii_lowercase(), (*action).into())
+                }
             }
             ("commandmeasure", [group_name, action]) if group => {
-                Self::CommandGroup((*group_name).into(), (*action).into())
+                let group_name = group_selector(group_name).unwrap_or(group_name);
+                Self::CommandGroup(group_name.into(), (*action).into())
             }
             ("loop:reset", [name]) => Self::Command(name.to_ascii_lowercase(), "Reset".into()),
             ("webparser:refetch", [name]) => {
@@ -460,9 +467,7 @@ fn mouse_meter_target(name: &str) -> Target {
         Target::Name("rainmeter".into())
     } else if name == "*" {
         Target::All
-    } else if let Some((key, group)) = name.split_once('=')
-        && key.eq_ignore_ascii_case("group")
-    {
+    } else if let Some(group) = group_selector(name) {
         Target::Group(group.into())
     } else {
         Target::Name(name.into())
@@ -473,8 +478,13 @@ fn mouse_group_target(name: &str) -> Target {
     if name.eq_ignore_ascii_case("rainmeter") {
         Target::Name("rainmeter".into())
     } else {
-        Target::Group(name.into())
+        Target::Group(group_selector(name).unwrap_or(name).into())
     }
+}
+
+fn group_selector(value: &str) -> Option<&str> {
+    let (key, group) = value.split_once('=')?;
+    key.eq_ignore_ascii_case("group").then_some(group)
 }
 
 #[cfg(test)]
@@ -837,6 +847,68 @@ mod tests {
             Bang::CommandGroup(group, action) if group == "Timers" && action == "Reset"
         ));
         assert!(parse("!CommandMeasureGroup Timers").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn group_selectors_target_meter_and_measure_bangs() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::Visibility(Target::Group(group), Switch::Off) =
+            parse(r#"!ShowMeter "Group=Widgets""#)?
+        else {
+            bail!("expected grouped ShowMeter");
+        };
+        assert_eq!(group, "Widgets");
+
+        let Bang::Visibility(Target::Group(group), Switch::On) =
+            parse(r#"!HideMeterGroup "Group=Widgets""#)?
+        else {
+            bail!("expected grouped HideMeterGroup");
+        };
+        assert_eq!(group, "Widgets");
+
+        let Bang::MeasureState(Target::Group(group), "paused", Switch::On) =
+            parse(r#"!PauseMeasure "Group=Timers""#)?
+        else {
+            bail!("expected grouped PauseMeasure");
+        };
+        assert_eq!(group, "Timers");
+
+        let Bang::UpdateMeasure(Target::Group(group)) = parse(r#"!UpdateMeasure "Group=Timers""#)?
+        else {
+            bail!("expected grouped UpdateMeasure");
+        };
+        assert_eq!(group, "Timers");
+
+        let Bang::Option(Target::Group(group), key, value) =
+            parse(r#"!SetOption "Group=Labels" Text "x""#)?
+        else {
+            bail!("expected grouped SetOption");
+        };
+        assert_eq!(
+            (group.as_str(), key.as_str(), value.as_str()),
+            ("Labels", "text", "x")
+        );
+
+        let Bang::CommandGroup(group, action) = parse(r#"!CommandMeasure "Group=Timers" "Reset""#)?
+        else {
+            bail!("expected grouped CommandMeasure");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Timers", "Reset"));
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r#"!UpdateMeasure "Group=Timers" "Suite\Clock""#)?
+        else {
+            bail!("expected config-targeted UpdateMeasure");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::UpdateMeasure(Target::Group(group)) if group == "Timers"
+        ));
         Ok(())
     }
 

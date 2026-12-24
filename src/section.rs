@@ -86,32 +86,46 @@ impl Section {
 }
 
 pub fn group_matches(groups: &str, selector: &str) -> bool {
-    let selector = selector.trim();
-    if selector.is_empty() {
-        return false;
-    }
     let members = groups.split('|').map(str::trim).collect::<Vec<_>>();
-    if selector.contains('&') {
-        selector
-            .split('&')
-            .map(str::trim)
-            .filter(|group| !group.is_empty())
-            .all(|group| {
-                members
-                    .iter()
-                    .any(|member| member.eq_ignore_ascii_case(group))
-            })
-    } else {
-        selector
-            .split('|')
-            .map(str::trim)
-            .filter(|group| !group.is_empty())
-            .any(|group| {
-                members
-                    .iter()
-                    .any(|member| member.eq_ignore_ascii_case(group))
-            })
+    let selector = selector.trim();
+    let mut mode = None;
+    let mut matches = false;
+    let mut first = true;
+    let mut start = 0;
+    for (index, delimiter) in selector
+        .char_indices()
+        .chain(std::iter::once((selector.len(), '\0')))
+    {
+        if delimiter != '&' && delimiter != '|' && delimiter != '\0' {
+            continue;
+        }
+        if delimiter != '\0' {
+            if mode.is_some_and(|mode| mode != delimiter) {
+                return false;
+            }
+            mode = Some(delimiter);
+        }
+        let token = selector[start..index].trim();
+        let belongs = !token.is_empty()
+            && members
+                .iter()
+                .any(|member| member.eq_ignore_ascii_case(token));
+        if first {
+            matches = belongs;
+            first = false;
+        } else {
+            matches = if mode == Some('&') {
+                matches && belongs
+            } else {
+                matches || belongs
+            };
+        }
+        if delimiter == '\0' {
+            return matches;
+        }
+        start = index + delimiter.len_utf8();
     }
+    false
 }
 
 #[derive(Clone)]
@@ -226,6 +240,9 @@ mod tests {
         assert!(group_matches("First|Second", "First | Third"));
         assert!(!group_matches("First|Second", "First&Third"));
         assert!(group_matches("First|Second|Third", "First & third"));
+        assert!(!group_matches("First|Second|Third", "First|Second&Third"));
+        assert!(!group_matches("First|Second", "First&&Second"));
+        assert!(group_matches("First|Second", "First|"));
         assert!(!group_matches("", "First"));
         assert!(!group_matches("First", ""));
     }
