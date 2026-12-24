@@ -94,8 +94,9 @@ impl Widget {
     }
 
     pub fn load_persisted_zoom(&mut self) {
+        let settings = crate::config::zoom_settings();
         let percent = crate::desktop::saved_zoom(&self.path);
-        let zoom = percent.map_or(1.0, |percent| percent as f32 / 100.0);
+        let zoom = settings.factor(percent);
         self.presentation.zoom_override = percent;
         self.presentation.zoom = zoom;
         self.skin.ini.set_zoom_factor(zoom);

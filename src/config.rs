@@ -16,6 +16,77 @@ pub fn settings() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Stellarmeter"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoomSettings {
+    pub default_zoom: u16,
+    pub force_default_zoom: bool,
+}
+
+impl Default for ZoomSettings {
+    fn default() -> Self {
+        Self {
+            default_zoom: 100,
+            force_default_zoom: false,
+        }
+    }
+}
+
+fn read_int(raw: &str) -> Option<i32> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let value = crate::formula::number(raw).ok()?;
+    value.is_finite().then_some(value as i32)
+}
+
+impl ZoomSettings {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let ini = crate::ini::Ini::parse(bytes)?;
+        let Some((_, section)) = ini
+            .sections
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("rainmeter"))
+        else {
+            return Ok(Self::default());
+        };
+        let default_zoom = section
+            .get("defaultzoom")
+            .and_then(|raw| read_int(raw))
+            .map_or(100, |value| value.clamp(10, 500) as u16);
+        let force_default_zoom = section
+            .get("forcedefaultzoom")
+            .and_then(|raw| read_int(raw))
+            .is_some_and(|value| value != 0);
+        Ok(Self {
+            default_zoom,
+            force_default_zoom,
+        })
+    }
+
+    pub fn effective_percent(self, override_percent: Option<u16>) -> u16 {
+        if self.force_default_zoom {
+            self.default_zoom
+        } else {
+            override_percent.unwrap_or(self.default_zoom)
+        }
+    }
+
+    pub fn factor(self, override_percent: Option<u16>) -> f32 {
+        self.effective_percent(override_percent) as f32 / 100.0
+    }
+}
+
+pub fn zoom_settings() -> ZoomSettings {
+    let Some(path) = settings().map(|dir| dir.join("Rainmeter.ini")) else {
+        return ZoomSettings::default();
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return ZoomSettings::default();
+    };
+    ZoomSettings::parse(&bytes).unwrap_or_default()
+}
+
 pub fn library(directory: &Path) -> &Path {
     directory
         .ancestors()
@@ -150,5 +221,35 @@ mod tests {
         ] {
             assert!(variants(Path::new("tests/fixtures"), key).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn zoom_settings_follow_rainmeter_defaults_formulas_and_clamping() -> Result<()> {
+        let defaults = ZoomSettings::parse(b"[Rainmeter]\n")?;
+        assert_eq!(defaults, ZoomSettings::default());
+        assert_eq!(defaults.effective_percent(None), 100);
+        assert_eq!(defaults.effective_percent(Some(125)), 125);
+
+        let custom =
+            ZoomSettings::parse(b"[rainmeter]\nDefaultZoom=(100*1280/1920)\nForceDefaultZoom=1\n")?;
+        assert_eq!(custom.default_zoom, 66);
+        assert!(custom.force_default_zoom);
+        assert_eq!(custom.effective_percent(None), 66);
+        assert_eq!(custom.effective_percent(Some(150)), 66);
+        assert_eq!(custom.factor(Some(150)), 0.66);
+
+        let low = ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=5\nForceDefaultZoom=0\n")?;
+        assert_eq!(low.default_zoom, 10);
+        assert!(!low.force_default_zoom);
+        let high = ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=900\nForceDefaultZoom=2\n")?;
+        assert_eq!(high.default_zoom, 500);
+        assert!(high.force_default_zoom);
+        let invalid = ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=nope\n")?;
+        assert_eq!(invalid, ZoomSettings::default());
+        assert_eq!(
+            ZoomSettings::parse(b"[Other]\nDefaultZoom=150\n")?,
+            ZoomSettings::default()
+        );
+        Ok(())
     }
 }

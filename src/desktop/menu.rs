@@ -22,8 +22,12 @@ const ID_REFRESH: u32 = 1002;
 const ID_REFRESH_ALL: u32 = 1003;
 const ID_UNLOAD: u32 = 1004;
 const ID_QUIT: u32 = 1005;
+const ID_ZOOM_DEFAULT: u32 = 1100;
+const ID_ZOOM_BASE: u32 = 1101;
+const ID_ZOOM_CUSTOM: u32 = 1109;
 const ID_VARIANT_BASE: u32 = 2000;
 const ID_CUSTOM_BASE: u32 = 3000;
+const ZOOMS: [u16; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
 
 struct Menu(HMENU);
 
@@ -85,6 +89,26 @@ fn append_entries(menu: HMENU, entries: &[ContextEntry]) -> Result<()> {
     Ok(())
 }
 
+fn zoom_entries(current: u16, override_set: bool) -> Vec<(u32, String, bool)> {
+    let mut entries = vec![(ID_ZOOM_DEFAULT, "Default".to_owned(), !override_set)];
+    let standard = ZOOMS.contains(&current);
+    if !standard && current < ZOOMS[0] {
+        entries.push((ID_ZOOM_CUSTOM, format!("{current}%"), true));
+    }
+    for (index, percent) in ZOOMS.iter().copied().enumerate() {
+        entries.push((
+            ID_ZOOM_BASE + index as u32,
+            format!("{percent}%"),
+            percent == current,
+        ));
+        let next = ZOOMS.get(index + 1).copied().unwrap_or(u16::MAX);
+        if !standard && current > percent && current < next {
+            entries.push((ID_ZOOM_CUSTOM, format!("{current}%"), true));
+        }
+    }
+    entries
+}
+
 fn build_menu(
     widget: &Widget,
     kind: Kind,
@@ -136,6 +160,40 @@ fn build_menu(
         append_popup(top.0, submenu, "Variants")?;
         append_separator(top.0)?;
     }
+
+    let zoom_settings = crate::config::zoom_settings();
+    let settings_menu = Menu::new()?;
+    let zoom_menu = Menu::new()?;
+    let current = (widget.presentation.zoom * 100.0).round() as u16;
+    for (index, (id, label, checked)) in
+        zoom_entries(current, widget.presentation.zoom_override.is_some())
+            .into_iter()
+            .enumerate()
+    {
+        if index == 1 {
+            append_separator(zoom_menu.0)?;
+        }
+        append_item(zoom_menu.0, MF_STRING, id, &label)?;
+        if checked {
+            // SAFETY: zoom_menu is live and id identifies the item just appended.
+            unsafe { CheckMenuItem(zoom_menu.0, id, MF_CHECKED.0) };
+        }
+    }
+    // SAFETY: settings_menu is live; the returned count is the position of the next item.
+    let zoom_position = unsafe { GetMenuItemCount(Some(settings_menu.0)) };
+    append_popup(settings_menu.0, zoom_menu, "Zoom")?;
+    if zoom_settings.force_default_zoom && zoom_position >= 0 {
+        // SAFETY: settings_menu is live and zoom_position identifies the Zoom submenu.
+        let _ = unsafe {
+            EnableMenuItem(
+                settings_menu.0,
+                zoom_position as u32,
+                MF_BYPOSITION | MF_GRAYED,
+            )
+        };
+    }
+    append_popup(top.0, settings_menu, "Settings")?;
+    append_separator(top.0)?;
 
     append_item(top.0, MF_STRING, ID_EDIT_SKIN, "Edit skin")?;
     append_item(top.0, MF_STRING, ID_REFRESH, "Refresh skin")?;
@@ -200,27 +258,32 @@ pub fn show_skin_menu(
     if unsafe { GetCursorPos(&mut pos) }.is_err() {
         return;
     }
-    // SAFETY: hwnd belongs to the live GPUI window; changing foreground is safe.
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    // SAFETY: menu is live and hwnd is live; TrackPopupMenu blocks until the user chooses or cancels.
-    let command = unsafe {
-        TrackPopupMenu(
-            menu.0,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN,
-            pos.x,
-            pos.y,
-            None,
-            hwnd,
-            None,
-        )
-        .0 as u32
-    };
-    // SAFETY: hwnd is live; WM_NULL is a harmless message used to finish menu tracking.
-    let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
-    drop(menu);
-    if command != 0 {
-        execute_command(widget, command, &entries, &variants, window, cx);
-    }
+    cx.spawn(async move |widget, cx| {
+        // SAFETY: hwnd belongs to the live GPUI window; changing foreground is safe.
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        // SAFETY: menu is live and hwnd is live; TrackPopupMenu blocks until the user chooses or cancels.
+        let command = unsafe {
+            TrackPopupMenu(
+                menu.0,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN,
+                pos.x,
+                pos.y,
+                None,
+                hwnd,
+                None,
+            )
+            .0 as u32
+        };
+        // SAFETY: hwnd is live; WM_NULL is a harmless message used to finish menu tracking.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
+        drop(menu);
+        if command != 0 {
+            let _ = widget.update_in(cx, |widget, window, cx| {
+                execute_command(widget, command, &entries, &variants, window, cx);
+            });
+        }
+    })
+    .detach();
 }
 
 fn execute_command(
@@ -242,6 +305,14 @@ fn execute_command(
         ID_REFRESH_ALL => widget.run_action("rainmeter", "[!RefreshApp]", window, cx),
         ID_UNLOAD => widget.run_action("rainmeter", "[!DeactivateConfig]", window, cx),
         ID_QUIT => widget.run_action("rainmeter", "[!Quit]", window, cx),
+        ID_ZOOM_DEFAULT => widget.run_action("rainmeter", "[!SetZoomFactor Default]", window, cx),
+        id if (ID_ZOOM_BASE..ID_ZOOM_BASE + ZOOMS.len() as u32).contains(&id) => {
+            let percent = ZOOMS[(id - ID_ZOOM_BASE) as usize];
+            let factor = crate::ini::zoom_factor_text(percent as f32 / 100.0);
+            let action = format!("[!SetZoomFactor {factor}]");
+            widget.run_action("rainmeter", &action, window, cx);
+        }
+        ID_ZOOM_CUSTOM => {}
         id if id >= ID_VARIANT_BASE => {
             let index = (id - ID_VARIANT_BASE) as usize;
             if let Some(file) = variants.get(index).and_then(|path| path.file_name()) {
@@ -286,5 +357,31 @@ mod tests {
             "Other.ini"
         ));
         assert!(!is_current(Path::new(r"C:\Skins\Clock"), ""));
+    }
+
+    #[test]
+    fn zoom_menu_marks_default_standard_and_custom_entries() {
+        let entries = zoom_entries(100, false);
+        assert_eq!(entries[0], (ID_ZOOM_DEFAULT, "Default".into(), true));
+        assert_eq!(entries[3], (ID_ZOOM_BASE + 2, "100%".into(), true));
+        assert_eq!(entries.len(), 1 + ZOOMS.len());
+
+        let entries = zoom_entries(125, true);
+        assert_eq!(entries[0], (ID_ZOOM_DEFAULT, "Default".into(), false));
+        let custom = entries
+            .iter()
+            .position(|(id, _, _)| *id == ID_ZOOM_CUSTOM)
+            .expect("custom entry");
+        assert_eq!(entries[custom], (ID_ZOOM_CUSTOM, "125%".into(), true));
+        assert_eq!(entries[custom - 1].1, "120%");
+        assert_eq!(entries[custom + 1].1, "130%");
+        assert_eq!(entries.len(), 1 + ZOOMS.len() + 1);
+
+        let low = zoom_entries(50, false);
+        assert_eq!(low[1], (ID_ZOOM_CUSTOM, "50%".into(), true));
+        assert_eq!(low[2].1, "80%");
+        let high = zoom_entries(200, true);
+        assert_eq!(high.last(), Some(&(ID_ZOOM_CUSTOM, "200%".into(), true)));
+        assert_eq!(high[high.len() - 2].1, "150%");
     }
 }

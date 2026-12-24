@@ -171,7 +171,6 @@ impl Ini {
         self.builtins.get("skinspath").map(Path::new)
     }
 
-    #[cfg(test)]
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut ini = Self::default();
         for section in file::parse(bytes)? {

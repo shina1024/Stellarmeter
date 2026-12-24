@@ -240,11 +240,15 @@ mod tests;
 
 impl Widget {
     fn set_zoom(&mut self, percent: Option<u16>, window: &mut Window) -> Result<()> {
-        let zoom = percent.map_or(1.0, |percent| percent as f32 / 100.0);
+        let settings = crate::config::zoom_settings();
+        if percent.is_some() && settings.force_default_zoom {
+            return Ok(());
+        }
+        let zoom = settings.factor(percent);
         if self.presentation.zoom_override == percent && self.presentation.zoom == zoom {
             return Ok(());
         }
-        let (width, height) = self.window_dimensions();
+        let (width, height) = (self.skin.width * zoom, self.skin.height * zoom);
         crate::raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
         let area = bounds(window)?;
         let factor = window.scale_factor();
