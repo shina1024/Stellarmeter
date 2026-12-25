@@ -44,6 +44,13 @@ impl ProxySetting {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FetchFlags {
     force_reload: bool,
+    resync: bool,
+    no_cookies: bool,
+    no_cache_write: bool,
+    hyperlink: bool,
+    temp_file: bool,
+    ignore_http_redirect: bool,
+    ignore_https_redirect: bool,
     pragma_no_cache: bool,
     no_auth: bool,
     secure: bool,
@@ -60,18 +67,18 @@ impl FetchFlags {
         for token in raw.split('|') {
             match token.trim().to_ascii_lowercase().as_str() {
                 "forcereload" => flags.force_reload = true,
+                "resync" => flags.resync = true,
+                "nocookies" => flags.no_cookies = true,
+                "nocachewrite" => flags.no_cache_write = true,
+                "hyperlink" => flags.hyperlink = true,
+                "tempfile" => flags.temp_file = true,
+                "ignorehttpredirect" => flags.ignore_http_redirect = true,
+                "ignorehttpsredirect" => flags.ignore_https_redirect = true,
                 "pragmanocache" => flags.pragma_no_cache = true,
                 "noauth" => flags.no_auth = true,
                 "secure" => flags.secure = true,
                 "ignorecertname" => flags.ignore_cert_name = true,
                 "ignorecertdate" => flags.ignore_cert_date = true,
-                "resync"
-                | "nocookies"
-                | "nocachewrite"
-                | "hyperlink"
-                | "tempfile"
-                | "ignorehttpredirect"
-                | "ignorehttpsredirect" => {}
                 _ => {}
             }
         }
@@ -182,12 +189,16 @@ impl Request {
                 for (name, value) in &self.headers {
                     request = request.header(name.as_str(), value.as_str());
                 }
-                Ok(request
+                let bytes = request
                     .call()?
                     .body_mut()
                     .with_config()
                     .limit(LIMIT)
-                    .read_to_vec()?)
+                    .read_to_vec()?;
+                if self.flags.temp_file {
+                    return spill_to_temp(bytes);
+                }
+                Ok(bytes)
             }
             _ => bail!("unsupported URL scheme"),
         }
@@ -491,6 +502,15 @@ fn write_temp(url: &Url, bytes: &[u8]) -> Result<PathBuf> {
     }
 }
 
+fn spill_to_temp(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    let directory = std::env::temp_dir().join("Rainmeter-Cache");
+    fs::create_dir_all(&directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+    file.write_all(&bytes)?;
+    file.flush()?;
+    Ok(fs::read(file.path())?)
+}
+
 enum Input {
     Parent {
         name: String,
@@ -662,6 +682,13 @@ impl Web {
             }
             if (force_reload || flags.pragma_no_cache) && !has_header(&headers, "pragma") {
                 headers.push(("Pragma".into(), "no-cache".into()));
+            }
+            if flags.resync
+                && !force_reload
+                && !flags.pragma_no_cache
+                && !has_header(&headers, "cache-control")
+            {
+                headers.push(("Cache-Control".into(), "max-age=0".into()));
             }
             Input::Fetch(Arc::new(Request {
                 url,
@@ -1426,6 +1453,40 @@ mod tests {
     }
 
     #[test]
+    fn resync_and_temp_file_flags_apply_to_http_fetch() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_head(&mut stream);
+            let body = "<title>Temp OK</title>";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+            request
+        });
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/temp")),
+            ("flags".into(), "Resync | TempFile".into()),
+            ("regexp".into(), r"<title>(.*)</title>".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        let received = server.join().unwrap().to_ascii_lowercase();
+        let Response::Captures(captures) = response else {
+            panic!("expected captures");
+        };
+        assert_eq!(captures, ["<title>Temp OK</title>", "Temp OK"]);
+        assert!(received.contains("cache-control: max-age=0"));
+        Ok(())
+    }
+
+    #[test]
     fn decodes_character_reference_modes_and_code_points() -> Result<()> {
         let input = r#"&lt;A&gt; &amp; &#65; &#x42; &quot; &hellip; \u0043 \U00000044 \U0001F600"#;
         for (mode, expected) in [
@@ -1706,6 +1767,50 @@ mod tests {
         };
         assert_eq!(request.user_agent, "Local Agent");
         assert_eq!(request.proxy, ProxySetting::Custom("localhost:8080".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn all_documented_webparser_flags_are_parsed() -> Result<()> {
+        let web = Web::parse(&Options::from([
+            ("url".into(), "http://example.invalid/".into()),
+            (
+                "flags".into(),
+                "Resync | ForceReload | NoCookies | NoCacheWrite | Hyperlink | TempFile | NoAuth | PragmaNoCache | Secure | IgnoreCertName | IgnoreCertDate | IgnoreHTTPRedirect | IgnoreHTTPSRedirect".into(),
+            ),
+        ]))?;
+        let Input::Fetch(request) = &web.input else {
+            panic!("expected fetch request");
+        };
+        assert!(request.flags.resync);
+        assert!(request.flags.force_reload);
+        assert!(request.flags.no_cookies);
+        assert!(request.flags.no_cache_write);
+        assert!(request.flags.hyperlink);
+        assert!(request.flags.temp_file);
+        assert!(request.flags.no_auth);
+        assert!(request.flags.pragma_no_cache);
+        assert!(request.flags.secure);
+        assert!(request.flags.ignore_cert_name);
+        assert!(request.flags.ignore_cert_date);
+        assert!(request.flags.ignore_http_redirect);
+        assert!(request.flags.ignore_https_redirect);
+
+        let web = Web::parse(&Options::from([
+            ("url".into(), "http://example.invalid/".into()),
+            ("flags".into(), "Resync".into()),
+        ]))?;
+        let Input::Fetch(request) = &web.input else {
+            panic!("expected fetch request");
+        };
+        assert!(has_header(&request.headers, "cache-control"));
+        Ok(())
+    }
+
+    #[test]
+    fn temp_file_flag_spills_response_through_a_temporary_file() -> Result<()> {
+        let bytes = b"<title>TempFile</title>".to_vec();
+        assert_eq!(spill_to_temp(bytes.clone())?, bytes);
         Ok(())
     }
 
