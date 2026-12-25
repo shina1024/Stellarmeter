@@ -24,6 +24,7 @@ pub struct Selection {
     groups: HashMap<PathBuf, Vec<String>>,
     windows: HashMap<PathBuf, isize>,
     entities: HashMap<PathBuf, WeakEntity<Widget>>,
+    save_positions: HashMap<PathBuf, bool>,
 }
 
 impl Global for Selection {}
@@ -128,11 +129,13 @@ pub fn register<C: AppContext + BorrowAppContext>(
     path: &Path,
     hwnd: isize,
     groups: &[String],
+    save_position: bool,
     entity: WeakEntity<Widget>,
 ) {
     let changed = cx.read_global::<Selection, _>(|state, _| {
         state.groups.get(path).map(Vec::as_slice) != Some(groups)
             || state.windows.get(path).copied() != Some(hwnd)
+            || state.save_positions.get(path).copied() != Some(save_position)
             || state.entities.get(path).map(|entity| entity.entity_id()) != Some(entity.entity_id())
     });
     if !changed {
@@ -141,6 +144,9 @@ pub fn register<C: AppContext + BorrowAppContext>(
     cx.update_global::<Selection, _>(|state, _| {
         state.groups.insert(path.to_path_buf(), groups.to_vec());
         state.windows.insert(path.to_path_buf(), hwnd);
+        state
+            .save_positions
+            .insert(path.to_path_buf(), save_position);
         state.entities.insert(path.to_path_buf(), entity);
     });
 }
@@ -151,6 +157,7 @@ pub fn unregister<C: BorrowAppContext>(cx: &mut C, path: &Path) {
         state.groups.remove(path);
         state.windows.remove(path);
         state.entities.remove(path);
+        state.save_positions.remove(path);
     });
 }
 
@@ -267,19 +274,22 @@ pub fn persist<C: BorrowMut<App>>(cx: &mut C) {
                 .filter_map(|path| {
                     let hwnd = *state.windows.get(path)?;
                     let entity = state.entities.get(path).cloned();
-                    Some((path.clone(), hwnd, entity))
+                    let save_position = state.save_positions.get(path).copied().unwrap_or(true);
+                    Some((path.clone(), hwnd, entity, save_position))
                 })
                 .collect()
         })
     };
     let app: &mut App = cx.borrow_mut();
-    for (path, hwnd, entity) in entries {
+    for (path, hwnd, entity, save_position) in entries {
         let mut frame = RECT::default();
         // SAFETY: hwnd is a live window handle and frame is writable.
         if unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut frame) }.is_err() {
             continue;
         }
-        if let Err(error) = crate::desktop::save_position(&path, frame.left, frame.top) {
+        if save_position
+            && let Err(error) = crate::desktop::save_position(&path, frame.left, frame.top)
+        {
             eprintln!("Save position: {error:#}");
         }
         let Ok(area) = crate::desktop::handle_bounds(HWND(hwnd as *mut _)) else {

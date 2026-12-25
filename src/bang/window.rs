@@ -10,6 +10,7 @@ use std::time::Duration;
 pub enum WindowAction {
     Visibility { show: Switch, fade: bool },
     FadeDuration(Duration),
+    Fade(u8, u8),
     Transparency(u8),
     Draggable(Switch),
     ClickThrough(Switch),
@@ -49,8 +50,8 @@ pub(super) fn arity(verb: &str) -> Option<usize> {
         "show" | "hide" | "toggle" | "showfade" | "hidefade" | "togglefade" => 0,
         "showblur" | "hideblur" | "toggleblur" => 0,
         "fadeduration" | "settransparency" | "draggable" | "clickthrough" | "zpos"
-        | "keeponscreen" | "snapedges" | "autoselectscreen" | "addblur" | "removeblur"
-        | "setzoomfactor" => 1,
+        | "changezpos" | "keeponscreen" | "snapedges" | "autoselectscreen" | "addblur"
+        | "removeblur" | "setzoomfactor" => 1,
         "move" | "setwindowposition" | "setanchor" => 2,
         _ => return None,
     })
@@ -87,7 +88,7 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
         ("keeponscreen", [value]) => WindowAction::KeepOnScreen(switch(value)?),
         ("snapedges", [value]) => WindowAction::SnapEdges(switch(value)?),
         ("autoselectscreen", [value]) => WindowAction::AutoSelectScreen(switch(value)?),
-        ("zpos", [value]) => {
+        ("zpos" | "changezpos", [value]) => {
             let level = number(value)?;
             ensure!(
                 level.fract() == 0. && (-2.0..=2.0).contains(&level),

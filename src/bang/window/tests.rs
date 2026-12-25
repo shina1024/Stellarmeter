@@ -67,6 +67,7 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
             WindowAction::Transparency(127),
         ),
         ("!ZPosGroup -2 Desk", WindowAction::ZPos(-2)),
+        ("!ChangeZPosGroup 1 Desk", WindowAction::ZPos(1)),
         (
             "!FadeDurationGroup 0 Desk",
             WindowAction::FadeDuration(Duration::ZERO),

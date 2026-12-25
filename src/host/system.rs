@@ -83,23 +83,36 @@ pub(super) fn refresh_displays(cx: &mut App) {
 
 fn refresh_visibility(cx: &mut App) {
     let mut tracked = Vec::new();
+    let mut desktop_windows = Vec::new();
     for handle in cx
         .windows()
         .into_iter()
         .filter_map(|handle| handle.downcast::<Widget>())
     {
-        let Ok(hwnd) = handle.update(cx, |widget, window, _| {
-            if widget.closing || !widget.skin.initialized || widget.skin.force_visible {
+        let Ok(info) = handle.update(cx, |widget, window, _| {
+            if widget.closing || !widget.skin.initialized {
                 return None;
             }
-            desktop::handle(window).ok()
+            let hwnd = desktop::handle(window).ok()?;
+            Some((
+                hwnd,
+                widget.presentation.on_desktop(),
+                widget.skin.force_visible,
+            ))
         }) else {
             continue;
         };
-        if let Some(hwnd) = hwnd {
+        let Some((hwnd, on_desktop, force_visible)) = info else {
+            continue;
+        };
+        if on_desktop {
+            desktop_windows.push(hwnd);
+        }
+        if !force_visible {
             tracked.push((handle, hwnd));
         }
     }
+    desktop::sync_desktop_windows(&desktop_windows);
     if tracked.is_empty() {
         return;
     }

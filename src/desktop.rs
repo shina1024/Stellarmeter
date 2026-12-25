@@ -6,8 +6,10 @@ pub(crate) mod mouse_capture;
 pub(crate) mod occlusion;
 mod presentation;
 pub(crate) mod selection;
+mod show_desktop;
 mod snap;
 pub(crate) mod sound;
+pub(crate) mod titlebar;
 pub(crate) mod wallpaper;
 use anyhow::{Context, Result, bail};
 use gpui::Window;
@@ -16,9 +18,11 @@ pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub(crate) use snap::CursorRegion;
 use std::{
+    collections::HashMap,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -27,7 +31,7 @@ use windows::Win32::{
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
     },
     Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromRect},
-    UI::WindowsAndMessaging::*,
+    UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
 };
 
 pub(crate) fn handle(window: &Window) -> Result<HWND> {
@@ -35,6 +39,32 @@ pub(crate) fn handle(window: &Window) -> Result<HWND> {
         bail!("Windows required")
     };
     Ok(HWND(raw.hwnd.get() as *mut _))
+}
+
+static WINDOWS: OnceLock<Mutex<HashMap<PathBuf, isize>>> = OnceLock::new();
+
+fn window_key(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+pub(crate) fn register_window(path: &Path, hwnd: HWND) {
+    let mut windows = WINDOWS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    windows.insert(window_key(path), hwnd.0 as isize);
+    if let Some(parent) = path.parent() {
+        windows.insert(window_key(parent), hwnd.0 as isize);
+    }
+}
+
+pub(crate) fn window_for(path: &Path) -> Option<HWND> {
+    WINDOWS
+        .get()?
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&window_key(path))
+        .map(|hwnd| HWND(*hwnd as *mut _))
 }
 
 pub(crate) fn position_file(path: &Path) -> Result<PathBuf> {
@@ -120,17 +150,49 @@ pub fn setup(
     displays: &crate::displays::Displays,
 ) -> Result<PathBuf> {
     let hwnd = handle(window)?;
+    register_window(path, hwnd);
     let file = position_file(path)?;
-    let position = position.or_else(|| restore(&file));
+    let position = position.or_else(|| {
+        if state.skip_saved_position {
+            None
+        } else {
+            restore(&file)
+        }
+    });
+    let current = bounds(window)?;
+    let frame = frame_bounds(window)?;
+    let offset = (current.x - frame.x, current.y - frame.y);
+    let factor = window.scale_factor();
+    let default_position = state.default_position;
+    let default_anchor = state.default_anchor;
+    let position = if let Some(position) = position {
+        state.placement.initial(current, factor, default_anchor);
+        Some(position)
+    } else if let Some(coords) = default_position {
+        let area = state
+            .placement
+            .position(current, factor, displays, coords, default_anchor)?;
+        Some((
+            area.x.saturating_sub(offset.0),
+            area.y.saturating_sub(offset.1),
+        ))
+    } else {
+        state.placement.initial(current, factor, default_anchor);
+        None
+    };
     let (x, y) = position.unwrap_or_default();
     let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
     if position.is_none() {
         flags |= SWP_NOMOVE;
     }
-    let z = if state.z < 0 {
+    let z = if state.on_desktop() {
         HWND_BOTTOM
     } else {
-        HWND_NOTOPMOST
+        match state.z {
+            -1 => HWND_BOTTOM,
+            0 => HWND_NOTOPMOST,
+            _ => HWND_TOPMOST,
+        }
     };
     state.attach(hwnd)?;
     // SAFETY: the window is live on this UI thread and DWM copies each
@@ -150,9 +212,15 @@ pub fn setup(
         }
         SetWindowPos(hwnd, Some(z), x, y, 0, 0, flags)?;
     }
+    show_desktop::place(hwnd, state.on_desktop())?;
+    state.initial_visibility(hwnd)?;
     let area = bounds(window)?;
     state.install_snap(hwnd, displays, displays.current_number(area))?;
     Ok(file)
+}
+
+pub(crate) fn sync_desktop_windows(windows: &[HWND]) {
+    show_desktop::sync(windows);
 }
 
 pub fn move_to(window: &Window, x: i32, y: i32) -> Result<()> {
@@ -173,6 +241,86 @@ pub fn move_to(window: &Window, x: i32, y: i32) -> Result<()> {
             SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
         )?
     };
+    Ok(())
+}
+
+pub(crate) fn set_topmost(window: &Window, topmost: bool) -> Result<()> {
+    let hwnd = handle(window)?;
+    let target = if topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    // SAFETY: this live HWND is borrowed from the current UI thread and the other arguments are values.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(target),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_frame(window: &Window) -> Result<()> {
+    let hwnd = handle(window)?;
+    // SAFETY: the widget owns this live HWND, and the new styles preserve all
+    // unrelated GPUI style bits.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let style = style & !((WS_BORDER.0 | WS_DLGFRAME.0) as isize);
+        if style != GetWindowLongPtrW(hwnd, GWL_STYLE) {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        }
+        let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let exstyle = exstyle & !(WS_EX_WINDOWEDGE.0 as isize);
+        if exstyle != GetWindowLongPtrW(hwnd, GWL_EXSTYLE) {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle);
+        }
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn resize_client(window: &Window, width: i32, height: i32) -> Result<()> {
+    let hwnd = handle(window)?;
+    let client = bounds(window)?;
+    let frame = frame_bounds(window)?;
+    let width = width.saturating_add(frame.w - client.w);
+    let height = height.saturating_add(frame.h - client.h);
+    // SAFETY: this live HWND is borrowed from the current UI thread and the other arguments are values.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            width,
+            height,
+            SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_enabled(window: &Window, enabled: bool) -> Result<()> {
+    let hwnd = handle(window)?;
+    // SAFETY: EnableWindow only changes the enabled state of this live HWND.
+    unsafe {
+        let _ = EnableWindow(hwnd, enabled);
+    }
     Ok(())
 }
 
@@ -211,8 +359,20 @@ pub fn save(
     zoom: Option<u16>,
     snap_edges: Option<bool>,
     auto_select_screen: Option<bool>,
+    save_position: bool,
 ) -> Result<()> {
-    let bounds = frame_bounds(window)?;
+    let bounds = if save_position {
+        frame_bounds(window)?
+    } else {
+        let current = frame_bounds(window)?;
+        read(file)
+            .map(|saved| crate::displays::Area {
+                x: saved.x,
+                y: saved.y,
+                ..current
+            })
+            .unwrap_or(current)
+    };
     let data = if snap_edges.is_none() && auto_select_screen.is_none() {
         match zoom {
             Some(zoom) => format!("{},{},{}", bounds.x, bounds.y, zoom),
