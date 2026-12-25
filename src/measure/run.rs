@@ -645,7 +645,7 @@ fn decode_output(bytes: &[u8], kind: OutputType) -> String {
     }
 }
 
-fn ansi_to_string(bytes: &[u8]) -> String {
+pub(super) fn ansi_to_string(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         return String::new();
     }
@@ -692,7 +692,7 @@ fn write_output(path: &Path, output: &str, kind: OutputType) -> Result<()> {
     Ok(())
 }
 
-fn string_to_ansi(text: &str) -> Vec<u8> {
+pub(super) fn string_to_ansi(text: &str) -> Vec<u8> {
     if text.is_empty() {
         return Vec::new();
     }
