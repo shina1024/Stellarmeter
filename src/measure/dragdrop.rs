@@ -10,6 +10,7 @@ use windows::{
         Foundation::HWND,
         Storage::FileSystem::{CopyFileW, MoveFileW},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+        System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE},
         UI::Shell::{
             FILEOPERATION_FLAGS, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
             FOF_SILENT, IShellLinkW, SHFILEOPSTRUCTW, SHFileOperationW, ShellLink,
@@ -55,6 +56,15 @@ impl Action {
             self,
             Self::Move | Self::Copy | Self::Delete | Self::Shortcut
         )
+    }
+
+    pub fn drop_effect(self) -> u32 {
+        match self {
+            Self::Move | Self::Delete => DROPEFFECT_MOVE.0,
+            Self::Copy | Self::Shortcut => DROPEFFECT_COPY.0,
+            Self::Path => DROPEFFECT_LINK.0,
+            Self::None => DROPEFFECT_NONE.0,
+        }
     }
 }
 
@@ -169,6 +179,10 @@ impl DragDrop {
 
     pub fn modifies_files(&self) -> bool {
         self.action.modifies_files()
+    }
+
+    pub fn drop_effect(&self) -> u32 {
+        self.action.drop_effect()
     }
 
     pub fn on_drop(&self) -> &str {

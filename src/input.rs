@@ -14,6 +14,31 @@ use gpui::{
     Pixels, Point, ScrollEvent, Window, canvas, div, fill, point, prelude::*, px, rgba, size,
 };
 pub use mouse::{cursor, cursor_handle, load_cursor_file};
+use std::{cell::RefCell, collections::HashMap};
+
+thread_local! {
+    static DROP_EFFECTS: RefCell<HashMap<isize, u32>> = RefCell::new(HashMap::new());
+}
+
+pub fn drop_effect_for_window(hwnd: isize) -> Option<u32> {
+    DROP_EFFECTS.with(|effects| effects.borrow().get(&hwnd).copied())
+}
+
+fn set_drop_effect(window: &Window, effect: u32) {
+    if let Ok(hwnd) = crate::desktop::handle(window) {
+        DROP_EFFECTS.with(|effects| {
+            effects.borrow_mut().insert(hwnd.0 as isize, effect);
+        });
+    }
+}
+
+pub(crate) fn clear_drop_effect(window: &Window) {
+    if let Ok(hwnd) = crate::desktop::handle(window) {
+        DROP_EFFECTS.with(|effects| {
+            effects.borrow_mut().remove(&(hwnd.0 as isize));
+        });
+    }
+}
 
 #[derive(Default)]
 pub struct FileDropState {
@@ -352,7 +377,20 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.skin.execute(command, name, self.clock()) {
+        let result = {
+            let measure = |label: &crate::meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> anyhow::Result<(f32, f32)> {
+                Ok(crate::view::measure_text(
+                    window, label, text, wrap, accurate,
+                ))
+            };
+            self.skin
+                .execute_measured(command, name, self.clock(), Some(&measure))
+        };
+        match result {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("[{name}] action: {error:#}"),
         }
@@ -375,10 +413,29 @@ impl Widget {
         let local = self.logical_point(position);
         let local = [f32::from(local.x), f32::from(local.y)];
         let screen = drop_screen(window, position);
-        match self
-            .skin
-            .dragdrop_move(paths, local, screen, enter_only, self.clock())
-        {
+        if let Ok(effect) = self.skin.dragdrop_effect(local) {
+            set_drop_effect(window, effect);
+        }
+        let result = {
+            let measure = |label: &crate::meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> anyhow::Result<(f32, f32)> {
+                Ok(crate::view::measure_text(
+                    window, label, text, wrap, accurate,
+                ))
+            };
+            self.skin.dragdrop_move_measured(
+                paths,
+                local,
+                screen,
+                enter_only,
+                self.clock(),
+                Some(&measure),
+            )
+        };
+        match result {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("DragDrop: {error:#}"),
         }
@@ -390,6 +447,7 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        clear_drop_effect(window);
         if !self.file_drop.active {
             return;
         }
@@ -406,13 +464,27 @@ impl Widget {
         let local = self.logical_point(position);
         let local = [f32::from(local.x), f32::from(local.y)];
         let screen = drop_screen(window, position);
-        match self.skin.dragdrop_drop(&paths, local, screen, self.clock()) {
+        let result = {
+            let measure = |label: &crate::meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> anyhow::Result<(f32, f32)> {
+                Ok(crate::view::measure_text(
+                    window, label, text, wrap, accurate,
+                ))
+            };
+            self.skin
+                .dragdrop_drop_measured(&paths, local, screen, self.clock(), Some(&measure))
+        };
+        match result {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("DragDrop: {error:#}"),
         }
     }
 
     pub(crate) fn file_drop_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        clear_drop_effect(window);
         if !self.file_drop.active {
             return;
         }
@@ -421,7 +493,20 @@ impl Widget {
         if self.closing {
             return;
         }
-        match self.skin.dragdrop_leave(&paths, self.clock()) {
+        let result = {
+            let measure = |label: &crate::meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> anyhow::Result<(f32, f32)> {
+                Ok(crate::view::measure_text(
+                    window, label, text, wrap, accurate,
+                ))
+            };
+            self.skin
+                .dragdrop_leave_measured(&paths, self.clock(), Some(&measure))
+        };
+        match result {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("DragDrop: {error:#}"),
         }

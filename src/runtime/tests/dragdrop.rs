@@ -132,7 +132,7 @@ Text=Test
 }
 
 #[test]
-fn dragdrop_none_action_reports_the_dropped_path() -> Result<()> {
+fn dragdrop_none_action_has_no_effect_and_does_not_drop() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("note.txt");
     std::fs::write(&file, b"x")?;
@@ -155,12 +155,49 @@ Text=%1
     skin.tick(morning())?;
 
     skin.dragdrop_move(&paths, [1., 1.], [10, 10], true, morning())?;
+    assert_eq!(skin.dragdrop_effect([1., 1.])?, 0);
     skin.dragdrop_drop(&paths, [1., 1.], [10, 10], morning())?;
-    assert_eq!(skin.ini.variable("dropped"), Some("note"));
-    assert_eq!(
-        skin.measures.values["drop"].text.as_deref(),
-        Some(file.to_string_lossy().as_ref())
-    );
+    assert_eq!(skin.ini.variable("dropped"), None);
+    assert_eq!(skin.measures.values["drop"].text.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn dragdrop_effect_matches_actions_and_merges_in_rainmeter_priority_order() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Link]
+Measure=DragDrop
+Action=Path
+Bounds=0,0,100,100
+[Copy]
+Measure=DragDrop
+Action=Copy
+Path=Destination
+Bounds=50,0,100,100
+[Move]
+Measure=DragDrop
+Action=Move
+Path=Destination
+Bounds=100,0,100,100
+[None]
+Measure=DragDrop
+Action=None
+Bounds=200,0,50,50
+[Label]
+Meter=String
+Text=Test
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+
+    assert_eq!(skin.dragdrop_effect([10., 10.])?, 4);
+    assert_eq!(skin.dragdrop_effect([60., 10.])?, 1);
+    assert_eq!(skin.dragdrop_effect([110., 10.])?, 2);
+    assert_eq!(skin.dragdrop_effect([210., 10.])?, 0);
     Ok(())
 }
 

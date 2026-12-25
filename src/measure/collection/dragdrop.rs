@@ -2,14 +2,18 @@ use super::{MeasureUpdate, Measures, Source};
 use crate::measure::{DragDropAction, dragdrop::FileInfo};
 use anyhow::Result;
 use std::path::PathBuf;
+use windows::Win32::System::Ole::{
+    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+};
 
 impl Measures {
-    fn dragdrop_covered(
+    pub fn dragdrop_effect(
         &self,
         local: [f32; 2],
         skin: [f32; 2],
         layers: &[(String, [f32; 4])],
-    ) -> Result<bool> {
+    ) -> Result<u32> {
+        let mut effect = DROPEFFECT_NONE.0;
         for (section, measure) in &self.entries {
             if section.enabled("disabled") {
                 continue;
@@ -17,10 +21,10 @@ impl Measures {
             if let Source::DragDrop(dragdrop) = &measure.source
                 && dragdrop.contains(local, &self.values, skin, layers)?
             {
-                return Ok(true);
+                effect = merge_drop_effect(effect, dragdrop.drop_effect());
             }
         }
-        Ok(false)
+        Ok(effect)
     }
 
     pub fn has_dragdrop_measure(&self) -> bool {
@@ -38,7 +42,7 @@ impl Measures {
         skin: [f32; 2],
         layers: &[(String, [f32; 4])],
     ) -> Result<Vec<DragDropAction>> {
-        let covered = self.dragdrop_covered(local, skin, layers)?;
+        let covered = self.dragdrop_effect(local, skin, layers)? != DROPEFFECT_NONE.0;
         let mut actions = Vec::new();
         for (section, measure) in &mut self.entries {
             if section.enabled("disabled") {
@@ -137,7 +141,7 @@ impl Measures {
         skin: [f32; 2],
         layers: &[(String, [f32; 4])],
     ) -> Result<Vec<MeasureUpdate>> {
-        if !self.dragdrop_covered(local, skin, layers)? {
+        if self.dragdrop_effect(local, skin, layers)? == DROPEFFECT_NONE.0 {
             return Ok(Vec::new());
         }
         let mut updates = Vec::new();
@@ -192,5 +196,17 @@ impl Measures {
             }
         }
         Ok(updates)
+    }
+}
+
+fn merge_drop_effect(current: u32, next: u32) -> u32 {
+    if next == DROPEFFECT_MOVE.0 || current == DROPEFFECT_MOVE.0 {
+        DROPEFFECT_MOVE.0
+    } else if next == DROPEFFECT_COPY.0 || current == DROPEFFECT_COPY.0 {
+        DROPEFFECT_COPY.0
+    } else if next == DROPEFFECT_LINK.0 || current == DROPEFFECT_LINK.0 {
+        DROPEFFECT_LINK.0
+    } else {
+        DROPEFFECT_NONE.0
     }
 }
