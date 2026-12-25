@@ -133,6 +133,65 @@ MeasureName=Entry
 }
 
 #[test]
+fn quote_file_filters_preserve_empty_semicolon_entries() -> Result<()> {
+    let (_dir, mut skin) = sample(
+        r#"
+[Empty]
+Measure=Quote
+PathName=data
+FileFilter=
+[EmptySegments]
+Measure=Quote
+PathName=data
+FileFilter=";"
+[Text]
+Meter=String
+DynamicVariables=1
+Text=[EmptySegments]|[Empty]
+"#,
+    )?;
+    skin.measures.background_files = true;
+    skin.tick(morning())?;
+    let jobs = skin.measures.scans();
+    assert_eq!(jobs.len(), 2);
+    for (name, job) in jobs {
+        let updates = skin.measures.scanned(&name, &job, job.run()?)?;
+        skin.after_fetch(updates, morning())?;
+    }
+    assert_eq!(
+        skin.measures.values["emptysegments"].text.as_deref(),
+        Some("")
+    );
+    assert!(
+        !skin.measures.values["empty"]
+            .text
+            .as_deref()
+            .unwrap_or("")
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn folder_info_ignores_invalid_regexp_filters() -> Result<()> {
+    let (_dir, mut skin) = sample(
+        r#"
+[Broken]
+Measure=FolderInfo
+Folder=data
+RegExpFilter=(
+[Text]
+Meter=String
+DynamicVariables=1
+Text=[Broken]
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "text").text, "2");
+    Ok(())
+}
+
+#[test]
 fn asynchronous_quote_binds_a_filtered_image_and_subfolders_can_be_disabled() -> Result<()> {
     let (dir, mut skin) = sample(
         r#"

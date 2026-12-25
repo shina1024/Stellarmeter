@@ -33,14 +33,11 @@ pub(crate) struct Text {
 
 impl Quote {
     pub fn parse(opts: &Options) -> Self {
-        let filters = opts
+        let filters: Vec<HSTRING> = opts
             .get("filefilter")
-            .map_or("", String::as_str)
-            .split(';')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(HSTRING::from)
-            .collect();
+            .filter(|filter| !filter.is_empty())
+            .map(|filter| filter.split(';').map(HSTRING::from).collect())
+            .unwrap_or_default();
         Self {
             recursive: opts.get("subfolders").is_none_or(|v| v == "1"),
             filters,
@@ -62,7 +59,7 @@ impl Quote {
                         || self
                             .filters
                             .iter()
-                            .any(|filter| walk::matches(name, filter)))
+                            .any(|filter| !filter.is_empty() && walk::matches(name, filter)))
                 {
                     paths.push(path.to_string_lossy().into_owned());
                 }

@@ -49,8 +49,7 @@ impl Folder {
         let filter = opts
             .get("regexpfilter")
             .filter(|v| !v.is_empty())
-            .map(|v| Pattern::new(v))
-            .transpose()?;
+            .and_then(|v| Pattern::new(v).ok());
         Ok(Self {
             options: walk::Options {
                 recursive: enabled("includesubfolders"),

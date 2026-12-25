@@ -97,7 +97,7 @@ impl Selection {
                     .get_or_init(|| system_image::index(&entry.full_path(), entry.folder));
                 text(index.map_or_else(String::new, |index| format!("SystemImage:{index},{size}")))
             }
-            Type::Size if !entry.folder => (entry.size as f64, None),
+            Type::Size => (if entry.folder { 0. } else { entry.size as f64 }, None),
             Type::Date(index) => platform::date(entry.times[index]).map_or_else(
                 || text(String::new()),
                 |(seconds, date)| (seconds, Some(date)),

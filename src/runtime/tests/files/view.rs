@@ -55,7 +55,8 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
     assert_eq!(skin.ini.variable("finished"), Some("done"));
     assert_eq!(counts(&skin), [2, 1, 7]);
     assert_eq!(layer(&skin, "output").text, "..|nested|..|alpha.txt");
-    assert_eq!(skin.measures.values["size"].text.as_deref(), Some(""));
+    assert_eq!(skin.measures.values["size"].text, None);
+    assert_eq!(skin.measures.values["size"].value, 0.);
     assert_eq!(
         skin.measures.values["path"].text,
         skin.measures.values["main"].text
@@ -161,6 +162,11 @@ fn fileview_filters_sorting_and_recursion_follow_the_parent_settings() -> Result
             [2, 1, 7],
             "nested|alpha.txt|nested|list.TXT",
         ),
+        (
+            "Extensions=\nExcludeExtensions=txt\nShowDotDot=0",
+            [2, 1, 7],
+            "nested|alpha.txt|nested|list.TXT",
+        ),
         ("ExcludeExtensions=txt", [0, 1, 0], "..|nested|..|"),
         (
             "Recursive=1\nShowFolder=0\nWildcardSearch=*.TXT",
@@ -173,6 +179,35 @@ fn fileview_filters_sorting_and_recursion_follow_the_parent_settings() -> Result
         assert_eq!(counts(&skin), totals, "{extra}");
         assert_eq!(layer(&skin, "output").text, text, "{extra}");
     }
+    Ok(())
+}
+
+#[test]
+fn empty_fileview_path_lists_drives_without_a_parent_entry() -> Result<()> {
+    let (_dir, mut skin) = sample(
+        r#"
+[Drives]
+Measure=FileView
+Path=
+ShowDotDot=1
+[First]
+Measure=FileView
+Path=[Drives]
+Type=FileName
+Index=1
+[Text]
+Meter=String
+Text=[First]
+DynamicVariables=1
+"#,
+    )?;
+    skin.tick(morning())?;
+    let first = skin.measures.values["first"].text.as_deref().unwrap();
+    assert_ne!(first, "..");
+    assert!(
+        first.len() == 3 && first.ends_with(":\\") && first.as_bytes()[0].is_ascii_uppercase(),
+        "{first}"
+    );
     Ok(())
 }
 

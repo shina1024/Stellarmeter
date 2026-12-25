@@ -130,7 +130,7 @@ impl Config {
             "date" => Sort::Date(date_type(raw("sortdatetype"))),
             s => bail!("invalid FileView SortType={s}"),
         };
-        let exclude = raw("extensions").is_empty();
+        let exclude = !opts.contains_key("extensions");
         let extensions = raw(if exclude {
             "excludeextensions"
         } else {
@@ -230,7 +230,7 @@ impl Config {
                 }
                 Ok(true)
             })?;
-            if self.show_parent && !flat {
+            if self.show_parent && !flat && !root.as_os_str().is_empty() {
                 entries.insert(0, Entry::folder("..".into(), root.to_owned()));
             }
         }
