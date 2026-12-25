@@ -260,17 +260,48 @@ impl Traffic {
 
 impl Network {
     pub fn parse(opts: &Options, direction: Direction) -> Result<Self> {
+        let settings = crate::config::GlobalSettings::load();
+        Self::parse_with_global(
+            opts,
+            direction,
+            settings.net_in_speed,
+            settings.net_out_speed,
+        )
+    }
+
+    fn parse_with_global(
+        opts: &Options,
+        direction: Direction,
+        global_in: f64,
+        global_out: f64,
+    ) -> Result<Self> {
         let interface = Select::parse(opts.get("interface").map_or("Best", String::as_str));
         let key = match direction {
             Direction::In => "netinspeed",
             Direction::Out => "netoutspeed",
             Direction::Total => "nettotalspeed",
         };
-        let limit = opts
+        let limit = if let Some(max) = opts
             .get("maxvalue")
-            .or_else(|| opts.get(key))
-            .map(|v| number(v))
-            .transpose()?;
+            .map(|value| number(value))
+            .transpose()?
+            .filter(|value| *value != -1.0)
+        {
+            Some(max)
+        } else if let Some(speed) = opts
+            .get(key)
+            .map(|value| number(value))
+            .transpose()?
+            .filter(|value| *value != -1.0)
+        {
+            Some(speed)
+        } else {
+            Some(match direction {
+                Direction::In => global_in,
+                Direction::Out => global_out,
+                Direction::Total => global_in + global_out,
+            })
+        };
         ensure!(limit.is_none_or(|n| n >= 0.), "negative network bandwidth");
         Ok(Self {
             direction,
@@ -374,8 +405,12 @@ impl Network {
         } else {
             rate
         };
-        let maximum = self.limit.unwrap_or(bandwidth as f64);
-        Ok((value * 8. / self.divisor(), maximum / self.divisor()))
+        let maximum = match self.limit {
+            Some(0.0) => 1.0,
+            Some(limit) => limit / self.divisor(),
+            None => bandwidth as f64 / self.divisor(),
+        };
+        Ok((value * 8. / self.divisor(), maximum))
     }
 
     fn selected(&self, row: &MIB_IF_ROW2, best: u32) -> bool {
@@ -414,6 +449,68 @@ mod tests {
             });
             assert_eq!(net.read(&mut sample)?, (expected, 1000.));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn global_speeds_fill_missing_measure_limits() -> Result<()> {
+        let opts = Options::new();
+        assert_eq!(
+            Network::parse_with_global(&opts, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(8000.0)
+        );
+        assert_eq!(
+            Network::parse_with_global(&opts, Direction::Out, 8000.0, 1200.0)?.limit,
+            Some(1200.0)
+        );
+        assert_eq!(
+            Network::parse_with_global(&opts, Direction::Total, 8000.0, 1200.0)?.limit,
+            Some(9200.0)
+        );
+
+        let per_measure = Options::from([("netinspeed".into(), "4000".into())]);
+        assert_eq!(
+            Network::parse_with_global(&per_measure, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(4000.0)
+        );
+        let max_value = Options::from([
+            ("maxvalue".into(), "2000".into()),
+            ("netinspeed".into(), "4000".into()),
+        ]);
+        assert_eq!(
+            Network::parse_with_global(&max_value, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(2000.0)
+        );
+        let sentinel = Options::from([
+            ("maxvalue".into(), "-1".into()),
+            ("netinspeed".into(), "-1".into()),
+        ]);
+        assert_eq!(
+            Network::parse_with_global(&sentinel, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(8000.0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn zero_bandwidth_limit_uses_rainmeters_one_unit_maximum() -> Result<()> {
+        let mut net = Network::parse_with_global(&Options::new(), Direction::In, 0.0, 0.0)?;
+        let start = Instant::now();
+        let mut sample = Some(Traffic {
+            when: start,
+            best: 3,
+            addresses: Default::default(),
+            interfaces: vec![MIB_IF_ROW2 {
+                InterfaceIndex: 3,
+                OperStatus: IfOperStatusUp,
+                InOctets: 10,
+                OutOctets: 1,
+                ReceiveLinkSpeed: 1000,
+                TransmitLinkSpeed: 1000,
+                ..Default::default()
+            }],
+        });
+        assert_eq!(net.read(&mut sample)?.1, 1.0);
         Ok(())
     }
 
