@@ -268,16 +268,13 @@ Text=Control
     )?;
     assert_eq!(
         skin.mouse_actions.action(&skin.config, "leftmouseupaction"),
-        Some("[!SetVariable Last skin]")
+        None
     );
     skin.execute(
         r#"!DisableMouseAction Rainmeter "LeftMouseUpAction""#,
         "Control",
         morning(),
     )?;
-    assert_eq!(
-        skin.mouse_actions.state("leftmouseupaction"),
-        Some(MouseActionState::Disabled)
-    );
+    assert_eq!(skin.mouse_actions.state("leftmouseupaction"), None);
     Ok(())
 }

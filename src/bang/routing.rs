@@ -9,6 +9,19 @@ pub enum HostAction {
         toggle: bool,
     },
     Send(Target, Box<Bang>),
+    LoadLayout(String),
+    Manage {
+        tab: Option<String>,
+        config: Option<String>,
+        file: Option<String>,
+    },
+    About(Option<String>),
+    Debug {
+        tab: Option<String>,
+        config: Option<String>,
+    },
+    TrayMenu,
+    Noop,
     RefreshApp,
     Restart,
     Quit,
@@ -51,6 +64,7 @@ fn local_arity(name: &str) -> Option<usize> {
         | "runcommand:run"
         | "runcommand:close"
         | "runcommand:kill"
+        | "pluginbang"
         | "recyclemanager:openbin"
         | "recyclemanager:emptybin"
         | "recyclemanager:emptybinsilent"
@@ -102,6 +116,48 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
     }
     match (command, args) {
         ("restart", _) => return Ok(Bang::Host(HostAction::Restart)),
+        ("manage", args) => {
+            ensure!(args.len() <= 3, "invalid arguments for !Manage");
+            let value = |index: usize| {
+                args.get(index)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| (*value).into())
+            };
+            return Ok(Bang::Host(HostAction::Manage {
+                tab: value(0),
+                config: value(1),
+                file: value(2),
+            }));
+        }
+        ("about", args) => {
+            return Ok(Bang::Host(HostAction::About(
+                args.first()
+                    .filter(|value| !value.is_empty())
+                    .map(|value| (*value).into()),
+            )));
+        }
+        ("debug", args) => {
+            return match args {
+                [] => Ok(Bang::Host(HostAction::Debug {
+                    tab: None,
+                    config: None,
+                })),
+                [tab] => Ok(Bang::Host(HostAction::Debug {
+                    tab: (!tab.is_empty()).then(|| (*tab).into()),
+                    config: None,
+                })),
+                [tab, config] if tab.eq_ignore_ascii_case("skin") => {
+                    ensure!(!config.is_empty(), "invalid arguments for !Debug");
+                    Ok(Bang::Host(HostAction::Debug {
+                        tab: Some("Skin".into()),
+                        config: Some((*config).into()),
+                    }))
+                }
+                _ => Err(anyhow::anyhow!("invalid arguments for !Debug")),
+            };
+        }
+        ("traymenu", _) => return Ok(Bang::Host(HostAction::TrayMenu)),
+        ("lsboxhook", _) => return Ok(Bang::Host(HostAction::Noop)),
         ("editskin" | "skin:edit", []) => return Ok(Bang::EditSkin),
         ("editskin" | "skin:edit", [config]) => {
             ensure!(!config.is_empty(), "invalid arguments for !{command}");
@@ -132,6 +188,10 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
                 file: args.get(1).filter(|f| !f.is_empty()).map(|f| (*f).into()),
                 toggle: matches!(command, "toggleconfig" | "skin:toggle"),
             }));
+        }
+        ("loadlayout", [name]) => {
+            ensure!(!name.is_empty(), "missing layout name");
+            return Ok(Bang::Host(HostAction::LoadLayout((*name).into())));
         }
         ("skin:unload", [target]) => return Ok(deliver(config(target), Bang::Close)),
         ("quit", []) => return Ok(Bang::Host(HostAction::Quit)),
@@ -220,6 +280,98 @@ mod tests {
             action("!RainmeterRestart ignored")?,
             HostAction::Restart
         ));
+        let HostAction::LoadLayout(name) = action(r#"!LoadLayout "Dark Mode""#)? else {
+            bail!("expected layout")
+        };
+        assert_eq!(name, "Dark Mode");
+        let HostAction::LoadLayout(name) = action("!RainmeterLoadLayout Default")? else {
+            bail!("expected layout")
+        };
+        assert_eq!(name, "Default");
+        assert!(action("!LoadLayout").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn application_bangs_match_rainmeter_arguments_and_aliases() -> Result<()> {
+        assert!(matches!(
+            action("!Manage")?,
+            HostAction::Manage {
+                tab: None,
+                config: None,
+                file: None
+            }
+        ));
+        assert!(matches!(
+            action("!Manage Layouts")?,
+            HostAction::Manage {
+                tab: Some(tab),
+                config: None,
+                file: None
+            } if tab == "Layouts"
+        ));
+        let HostAction::Manage { tab, config, file } =
+            action(r#"!Manage Skins "illustro\Clock" "Clock.ini""#)?
+        else {
+            bail!("expected manage")
+        };
+        assert_eq!(tab.as_deref(), Some("Skins"));
+        assert_eq!(config.as_deref(), Some(r"illustro\Clock"));
+        assert_eq!(file.as_deref(), Some("Clock.ini"));
+        assert!(action("!Manage Skins A B C").is_err());
+
+        assert!(matches!(action("!About")?, HostAction::About(None)));
+        assert!(matches!(
+            action("!About Version")?,
+            HostAction::About(Some(version)) if version == "Version"
+        ));
+        assert!(matches!(
+            action("!About Measures")?,
+            HostAction::About(Some(tab)) if tab == "Measures"
+        ));
+        assert!(matches!(
+            action("!About Version ignored")?,
+            HostAction::About(Some(version)) if version == "Version"
+        ));
+
+        assert!(matches!(
+            action("!Debug")?,
+            HostAction::Debug {
+                tab: None,
+                config: None
+            }
+        ));
+        assert!(matches!(
+            action("!Debug Display")?,
+            HostAction::Debug {
+                tab: Some(tab),
+                config: None
+            } if tab == "Display"
+        ));
+        assert!(matches!(
+            action(r#"!Debug Skin "illustro\Clock""#)?,
+            HostAction::Debug {
+                tab: Some(tab),
+                config: Some(config)
+            } if tab == "Skin" && config == r"illustro\Clock"
+        ));
+        assert!(action("!Debug Display Clock").is_err());
+        assert!(action("!Debug Skin").is_ok());
+
+        assert!(matches!(action("!TrayMenu")?, HostAction::TrayMenu));
+        assert!(matches!(action("!LsBoxHook")?, HostAction::Noop));
+        assert!(matches!(
+            action("!RainmeterManage Settings")?,
+            HostAction::Manage {
+                tab: Some(tab),
+                ..
+            } if tab == "Settings"
+        ));
+        assert!(matches!(
+            action("!RainmeterTrayMenu")?,
+            HostAction::TrayMenu
+        ));
+        assert!(matches!(action("!RainmeterLsBoxHook")?, HostAction::Noop));
         Ok(())
     }
 

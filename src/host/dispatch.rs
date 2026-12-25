@@ -6,11 +6,10 @@ use crate::{
     section::Target,
 };
 use anyhow::{Context as _, Result};
-use gpui::{App, Bounds, Global, Pixels, WindowHandle, point, px};
+use gpui::{App, Bounds, Global, Pixels, Window, WindowHandle, point, px};
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const LIMIT: usize = 256;
@@ -20,6 +19,7 @@ struct Source {
     library: PathBuf,
     flags: Flags,
     bounds: Bounds<Pixels>,
+    owner: Option<isize>,
 }
 
 #[derive(Default)]
@@ -44,14 +44,17 @@ pub(super) fn resume(cx: &mut App) {
 }
 
 impl Widget {
-    pub fn post(&self, actions: Vec<HostAction>, bounds: Bounds<Pixels>, cx: &mut App) {
+    pub fn post(&self, actions: Vec<HostAction>, window: &Window, cx: &mut App) {
         let Some(library) = self.skin.ini.library() else {
             return;
         };
         let source = Source {
             library: library.to_owned(),
             flags: self.flags,
-            bounds,
+            bounds: window.bounds(),
+            owner: crate::desktop::handle(window)
+                .ok()
+                .map(|handle| handle.0 as isize),
         };
         let bus = cx.global_mut::<Dispatcher>();
         if bus.quitting {
@@ -90,31 +93,57 @@ fn dispatch(cx: &mut App) {
             file,
             toggle,
         } => activate(&source, config, file.as_deref(), toggle, cx),
+        HostAction::LoadLayout(name) => {
+            if crate::gamemode::blocks_layout_load() {
+                Ok(())
+            } else {
+                crate::host::load_layout(&name, Some(source.flags), Some(&source.library), cx)
+            }
+        }
+        HostAction::Manage { tab, config, file } => {
+            manager::open_target(
+                None,
+                source.flags,
+                manager::OpenTarget {
+                    tab: manager::Tab::parse(tab.as_deref()),
+                    config,
+                    file,
+                },
+                Some(source.library.clone()),
+                cx,
+            );
+            Ok(())
+        }
+        HostAction::About(arg) => {
+            if arg
+                .as_deref()
+                .is_some_and(|arg| arg.eq_ignore_ascii_case("version"))
+            {
+                crate::debug::open_about(cx);
+            } else {
+                crate::debug::open_debug(arg.as_deref(), None, cx);
+            }
+            Ok(())
+        }
+        HostAction::Debug { tab, config } => debug(tab.as_deref(), config.as_deref(), cx),
+        HostAction::TrayMenu => {
+            crate::desktop::menu::show_app_menu(source.owner, source.flags, cx);
+            Ok(())
+        }
+        HostAction::Noop => Ok(()),
         HostAction::Send(target, command) => send(target, *command, cx),
         HostAction::Quit => {
-            bus.quitting = true;
-            bus.queue.clear();
-            for handle in windows(&Target::All, cx) {
-                if let Err(error) = handle.update(cx, Widget::close) {
-                    eprintln!("Closing skin: {error:#}");
-                }
+            if crate::gamemode::blocks_quit() {
+                return;
             }
-            crate::measure::save_network_stats();
-            cx.quit();
+            quit(cx);
             return;
         }
         HostAction::Restart => {
             crate::measure::save_network_stats();
             match restart() {
                 Ok(()) => {
-                    bus.quitting = true;
-                    bus.queue.clear();
-                    for handle in windows(&Target::All, cx) {
-                        if let Err(error) = handle.update(cx, Widget::close) {
-                            eprintln!("Closing skin: {error:#}");
-                        }
-                    }
-                    cx.quit();
+                    quit(cx);
                     return;
                 }
                 Err(error) => Err(error),
@@ -128,14 +157,33 @@ fn dispatch(cx: &mut App) {
     if let Err(error) = result {
         eprintln!("Skin command: {error:#}");
     }
+    crate::debug::refresh(cx);
     resume(cx);
 }
 
-fn restart() -> Result<()> {
-    Command::new(std::env::current_exe()?)
-        .args(std::env::args_os().skip(1))
-        .spawn()?;
-    Ok(())
+pub(super) fn refresh_all(cx: &mut App) {
+    cx.global_mut::<Dispatcher>().rescan = true;
+    if let Err(error) = send(Target::All, Bang::Refresh, cx) {
+        eprintln!("Refresh all: {error:#}");
+    }
+    resume(cx);
+}
+
+pub(super) fn quit(cx: &mut App) {
+    let bus = cx.global_mut::<Dispatcher>();
+    bus.quitting = true;
+    bus.queue.clear();
+    for handle in windows(&Target::All, cx) {
+        if let Err(error) = handle.update(cx, Widget::close) {
+            eprintln!("Closing skin: {error:#}");
+        }
+    }
+    crate::measure::save_network_stats();
+    cx.quit();
+}
+
+pub(super) fn restart() -> Result<()> {
+    crate::restart::spawn()
 }
 
 fn matches(widget: &Widget, target: &Target) -> bool {
@@ -173,7 +221,20 @@ fn send(target: Target, command: Bang, cx: &mut App) -> Result<()> {
         }
         if let Err(error) = handle
             .update(cx, |widget, window, cx| {
-                let effects = widget.skin.receive(command.clone(), widget.clock())?;
+                let effects = {
+                    let measure = |label: &crate::meter::Label,
+                                   text: &str,
+                                   wrap: Option<f32>,
+                                   accurate: bool|
+                     -> anyhow::Result<(f32, f32)> {
+                        Ok(crate::view::measure_text(
+                            window, label, text, wrap, accurate,
+                        ))
+                    };
+                    widget
+                        .skin
+                        .receive_measured(command.clone(), widget.clock(), Some(&measure))?
+                };
                 widget.apply_effects(effects, window, cx);
                 Ok::<_, anyhow::Error>(())
             })
@@ -251,6 +312,29 @@ fn activate(
             eprintln!("Skin activation: {error:#}");
         }
     });
+    Ok(())
+}
+
+fn debug(tab: Option<&str>, config: Option<&str>, cx: &mut App) -> Result<()> {
+    if let Some(config) = config {
+        let active = cx
+            .windows()
+            .into_iter()
+            .filter_map(|handle| handle.downcast::<Widget>())
+            .any(|handle| {
+                handle.read(cx).is_ok_and(|widget| {
+                    widget
+                        .skin
+                        .ini
+                        .variable("currentconfig")
+                        .is_some_and(|name| crate::config::same_name(name, config))
+                })
+            });
+        if !active {
+            anyhow::bail!("!Debug: Config not active: {config}");
+        }
+    }
+    crate::debug::open_debug(tab, config, cx);
     Ok(())
 }
 

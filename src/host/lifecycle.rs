@@ -26,7 +26,7 @@ impl Widget {
             }
         }
         if !effects.host.is_empty() {
-            self.post(std::mem::take(&mut effects.host), window.bounds(), cx);
+            self.post(std::mem::take(&mut effects.host), window, cx);
         }
         for args in effects.open.drain(..) {
             if !self.flags.allow_launch {
@@ -169,7 +169,20 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.skin.window_event(event, self.clock()) {
+        let result = {
+            let measure = |label: &crate::meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> anyhow::Result<(f32, f32)> {
+                Ok(crate::view::measure_text(
+                    window, label, text, wrap, accurate,
+                ))
+            };
+            self.skin
+                .window_event_measured(event, self.clock(), Some(&measure))
+        };
+        match result {
             Ok(effects) => self.apply_effects(effects, window, cx),
             Err(error) => eprintln!("[{}] {event:?}: {error:#}", self.path.display()),
         }
@@ -214,10 +227,6 @@ impl Widget {
         if !active {
             self.file_drop_exit(window, cx);
             self.cancel_buttons(cx);
-            self.dismiss_editor(window, cx);
-            if self.closing {
-                return;
-            }
             if crate::desktop::selection::is_selected(cx, &self.path)
                 && !crate::desktop::selection::ctrl_alt_down()
                 && !crate::desktop::selection::foreground_is_selected(cx)
@@ -244,12 +253,14 @@ impl Widget {
         self.closing = true;
         self.timer = None;
         self.timers.clear();
+        self.close_editor_silent(window, cx);
         self.jobs.clear();
         self.fields = Default::default();
         self.tooltips = Default::default();
         self.mouse_capture = None;
         self.selection_drag = None;
         self.selection_pending = false;
+        crate::input::clear_drop_effect(window);
         self.file_drop = Default::default();
         self.pings.clear();
         self.runs.clear();

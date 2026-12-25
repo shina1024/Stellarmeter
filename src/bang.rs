@@ -8,7 +8,11 @@ pub use routing::HostAction;
 pub use window::WindowAction;
 
 use crate::mouse_actions::MouseActionMode;
-use crate::{ini::Ini, measure::Readings, section::Target};
+use crate::{
+    ini::Ini,
+    measure::Readings,
+    section::{CustomResolver, Target},
+};
 use anyhow::{Context, Result, bail, ensure};
 
 #[derive(Clone)]
@@ -18,6 +22,8 @@ pub enum Bang {
     Variable(String, String),
     Write(crate::persist::Change),
     Option(Target, String, String),
+    MeterOption(Target, String, String),
+    MeterText(Target, String),
     Visibility(Target, Switch),
     Move(Target, String, String),
     MouseAction(Target, String, MouseActionMode),
@@ -40,6 +46,7 @@ pub enum Bang {
     Log(String, LogLevel),
     Command(String, String),
     CommandGroup(String, String),
+    CommandGroupMember(String, String),
     Audio(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
@@ -95,11 +102,15 @@ impl LogLevel {
     }
 }
 
-pub fn split(input: &str) -> Result<Vec<&str>> {
+fn execute_body(input: &str) -> Option<&str> {
+    let rest = input.strip_prefix('!')?;
+    rest.get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("execute"))
+        .map(|_| &rest[7..])
+}
+
+fn bracket_commands(input: &str) -> Result<Vec<&str>> {
     let mut rest = input.trim();
-    if !rest.starts_with('[') {
-        return Ok(vec![rest]);
-    }
     let mut actions = Vec::new();
     while !rest.is_empty() {
         ensure!(rest.starts_with('['), "expected '[' before {rest}");
@@ -122,9 +133,48 @@ pub fn split(input: &str) -> Result<Vec<&str>> {
                 None
             })
             .context("missing ']' or closing quote")?;
-        actions.push(rest[1..end].trim());
+        let action = rest[1..end].trim();
+        if !action.is_empty() {
+            actions.push(action);
+        }
         rest = rest[end + 1..].trim_start();
     }
+    Ok(actions)
+}
+
+fn split_into<'a>(input: &'a str, actions: &mut Vec<&'a str>) -> Result<()> {
+    let rest = input.trim();
+    if let Some(body) = execute_body(rest) {
+        let Some(start) = body.find('[') else {
+            return Ok(());
+        };
+        let commands = bracket_commands(&body[start..])?;
+        for command in commands {
+            if execute_body(command).is_some() {
+                split_into(command, actions)?;
+            } else {
+                actions.push(command);
+            }
+        }
+        return Ok(());
+    }
+    if rest.starts_with('[') {
+        for command in bracket_commands(rest)? {
+            if execute_body(command).is_some() {
+                split_into(command, actions)?;
+            } else {
+                actions.push(command);
+            }
+        }
+    } else if !rest.is_empty() {
+        actions.push(rest);
+    }
+    Ok(())
+}
+
+pub fn split(input: &str) -> Result<Vec<&str>> {
+    let mut actions = Vec::new();
+    split_into(input, &mut actions)?;
     Ok(actions)
 }
 
@@ -196,42 +246,52 @@ fn tokens(mut rest: &str) -> Result<Vec<&str>> {
 }
 
 impl Bang {
+    #[cfg(test)]
     pub fn parse(command: &str, current: &str, values: &Readings, ini: &Ini) -> Result<Self> {
-        if let Some(bang) = Self::play(command, current, values, ini, None) {
+        Self::parse_with_custom(command, current, values, ini, None)
+    }
+
+    pub fn parse_with_custom(
+        command: &str,
+        current: &str,
+        values: &Readings,
+        ini: &Ini,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<Self> {
+        if let Some(bang) = Self::play(command, current, values, ini, None, custom) {
             return Ok(bang);
         }
         let tokens = tokens(command)?;
-        Self::resolve(&tokens, current, values, ini, None)
+        Self::resolve(&tokens, current, values, ini, None, custom)
     }
 
-    pub fn parse_input(
+    pub fn parse_input_with_custom(
         command: &str,
         current: &str,
         values: &Readings,
         ini: &Ini,
         input: Option<&[String]>,
+        custom: Option<&dyn CustomResolver>,
     ) -> Result<Self> {
         match input {
-            None => Self::parse(command, current, values, ini),
+            None => Self::parse_with_custom(command, current, values, ini, custom),
             Some(_) => {
-                if let Some(bang) = Self::play(command, current, values, ini, input) {
+                if let Some(bang) = Self::play(command, current, values, ini, input, custom) {
                     return Ok(bang);
                 }
-                Self::resolve(&tokens(command)?, current, values, ini, input)
+                Self::resolve(&tokens(command)?, current, values, ini, input, custom)
             }
         }
     }
 
-    pub fn from_tokens(
-        tokens: &[&str],
-        current: &str,
-        values: &Readings,
-        ini: &Ini,
-    ) -> Result<Self> {
-        if let Some(bang) = Self::play(&tokens.join(" "), current, values, ini, None) {
-            return Ok(bang);
-        }
-        Self::resolve(tokens, current, values, ini, None)
+    pub fn from_resolved_tokens(tokens: &[&str], current: &str) -> Result<Self> {
+        let (head, raw) = tokens.split_first().context("empty action")?;
+        let Some(verb) = head.strip_prefix('!') else {
+            return Ok(Self::Open(tokens.iter().map(|s| (*s).to_owned()).collect()));
+        };
+        let command = verb.to_ascii_lowercase();
+        let command = command.strip_prefix("rainmeter").unwrap_or(&command);
+        routing::parse(command, raw, current)
     }
 
     fn play(
@@ -240,6 +300,7 @@ impl Bang {
         values: &Readings,
         ini: &Ini,
         input: Option<&[String]>,
+        custom: Option<&dyn CustomResolver>,
     ) -> Option<Self> {
         let command = command.trim();
         let prefix = command.get(..4)?;
@@ -270,7 +331,7 @@ impl Bang {
             .get(&current.to_ascii_lowercase())
             .and_then(|r| r.text.as_deref());
         Some(Self::Play(
-            expand_bang_token(sound, user, values, ini, input),
+            expand_bang_token(current, sound, user, values, ini, input, custom),
             looped,
         ))
     }
@@ -281,12 +342,14 @@ impl Bang {
         values: &Readings,
         ini: &Ini,
         input: Option<&[String]>,
+        custom: Option<&dyn CustomResolver>,
     ) -> Result<Self> {
         let (head, raw) = tokens.split_first().context("empty action")?;
         let user = values
             .get(&current.to_ascii_lowercase())
             .and_then(|r| r.text.as_deref());
-        let resolve = |token: &str| expand_bang_token(token, user, values, ini, input);
+        let resolve =
+            |token: &str| expand_bang_token(current, token, user, values, ini, input, custom);
         let Some(verb) = head.strip_prefix('!') else {
             return Ok(Self::Open(tokens.iter().map(|s| resolve(s)).collect()));
         };
@@ -377,6 +440,19 @@ impl Bang {
             }
         };
         let subject = || target(args.first().copied().unwrap_or(current));
+        if name == "pluginbang" && !group {
+            let [combined] = args else {
+                bail!("invalid arguments for !PluginBang");
+            };
+            let (measure, action) = combined
+                .split_once(' ')
+                .context("invalid arguments for !PluginBang")?;
+            ensure!(
+                !measure.is_empty() && !action.trim().is_empty(),
+                "invalid arguments for !PluginBang"
+            );
+            return Ok(Self::Command(measure.to_ascii_lowercase(), action.into()));
+        }
         let result = match (name, args) {
             ("commandmeasure", [name, action]) if !group => {
                 if let Some(group) = group_selector(name) {
@@ -511,13 +587,15 @@ impl Bang {
 }
 
 fn expand_bang_token(
+    caller: &str,
     token: &str,
     user: Option<&str>,
     values: &Readings,
     ini: &Ini,
     input: Option<&[String]>,
+    custom: Option<&dyn CustomResolver>,
 ) -> String {
-    let value = crate::section::expand_input(token, values, ini, input);
+    let value = crate::section::expand_input_with(caller, token, values, ini, input, custom);
     if let Some(input) = user
         && value.contains("$UserInput$")
     {
@@ -550,7 +628,7 @@ fn mouse_group_target(name: &str) -> Target {
     }
 }
 
-fn group_selector(value: &str) -> Option<&str> {
+pub(crate) fn group_selector(value: &str) -> Option<&str> {
     let (key, group) = value.split_once('=')?;
     key.eq_ignore_ascii_case("group").then_some(group)
 }
@@ -583,6 +661,27 @@ mod tests {
         };
         assert!(empty.is_empty());
         assert!(split("[!Redraw][!SetVariable n 5").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn execute_alias_flattens_commands_and_opens_quoted_paths() -> Result<()> {
+        assert_eq!(
+            split("!Execute [!ShowMeter X][!Redraw]")?,
+            vec!["!ShowMeter X", "!Redraw"]
+        );
+        assert_eq!(
+            split("[!Execute [!ShowMeter X][!Redraw]]")?,
+            vec!["!ShowMeter X", "!Redraw"]
+        );
+        assert_eq!(split("!EXECUTE []")?, Vec::<&str>::new());
+        let commands = split(r#"!Execute ["C:\Program Files\App\app.exe"]"#)?;
+        assert_eq!(commands, vec![r#""C:\Program Files\App\app.exe""#]);
+        let Bang::Open(args) = Bang::parse(commands[0], "test", &Readings::new(), &Ini::default())?
+        else {
+            bail!("expected external command")
+        };
+        assert_eq!(args, [r"C:\Program Files\App\app.exe"]);
         Ok(())
     }
 
@@ -1191,6 +1290,38 @@ mod tests {
             matches!(*inner, Bang::Command(name, action) if name == "bin" && action == "EmptyBin")
         );
         assert!(Bang::parse("!RecycleManager:Unknown Bin", "current", &values, &ini).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn plugin_bang_routes_legacy_combined_measure_commands() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let Bang::Command(name, action) = Bang::parse(
+            r#"!PluginBang "Runner Run --flag""#,
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected PluginBang command");
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("runner", "Run --flag"));
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
+            r#"!PluginBang "Runner Kill" Suite\Clock"#,
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected targeted PluginBang command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(
+            matches!(*inner, Bang::Command(name, action) if name == "runner" && action == "Kill")
+        );
+        assert!(Bang::parse("!PluginBang", "current", &values, &ini).is_err());
+        assert!(Bang::parse("!PluginBang Runner", "current", &values, &ini).is_err());
         Ok(())
     }
 
