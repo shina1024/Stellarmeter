@@ -115,3 +115,30 @@ fn preserves_literal_strings_empty_values_and_multiline_input() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn replaces_a_named_section_without_touching_other_sections() -> Result<()> {
+    let original = b"[Rainmeter]\r\nA=1\r\n\r\n[GameMode_v1]\r\nold=1\r\n\r\n[Other]\r\nB=2\r\n";
+    let entries = vec![
+        ("star9".to_owned(), "Quiet".to_owned()),
+        ("stop9".to_owned(), "9".to_owned()),
+    ];
+    let bytes = document::replace_section(original, "GameMode_v1", &entries)?;
+    assert_eq!(
+        bytes,
+        b"[Rainmeter]\r\nA=1\r\n\r\n[Other]\r\nB=2\r\n\r\n[GameMode_v1]\r\nstar9=Quiet\r\nstop9=9\r\n"
+    );
+    let utf16 = |s: &str| {
+        std::iter::once(0xfeff)
+            .chain(s.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let original = utf16("[Rainmeter]\nA=1\n[GameMode_v1]\nold=1\n");
+    let expected = utf16("[Rainmeter]\nA=1\n\r\n[GameMode_v1]\r\nstar9=Quiet\r\n");
+    assert_eq!(
+        document::replace_section(&original, "GameMode_v1", &entries[..1])?,
+        expected
+    );
+    Ok(())
+}

@@ -2,7 +2,11 @@ mod document;
 #[cfg(test)]
 mod tests;
 
-use crate::{config, formula::number, ini::Ini};
+use crate::{
+    config,
+    formula::{format_result, number},
+    ini::Ini,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
@@ -41,10 +45,7 @@ impl Change {
             && value.ends_with(')')
             && let Ok(n) = number(value)
         {
-            format!("{n:.5}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_owned()
+            format_result(n)
         } else {
             value.replace("\r\n", "\n").replace(['\r', '\n'], "#CRLF#")
         };
@@ -142,7 +143,12 @@ pub fn save(ini: &Ini, changes: Vec<Change>) {
     }
 }
 
-fn update(path: &Path, edits: &[Change]) -> Result<()> {
+pub fn write(ini: &Ini, change: &Change) -> Result<()> {
+    let path = change.destination(ini)?;
+    update(&path, std::slice::from_ref(change))
+}
+
+pub fn update(path: &Path, edits: &[Change]) -> Result<()> {
     ensure!(
         path.metadata()?.len() <= 16 * 1024 * 1024,
         "INI exceeds 16 MiB"
@@ -151,6 +157,32 @@ fn update(path: &Path, edits: &[Change]) -> Result<()> {
     let bytes = document::edit(&original, edits)?;
     if bytes != original {
         ensure!(fs::read(path)? == original, "file changed while editing");
+        replace(path, &bytes)?;
+    }
+    Ok(())
+}
+
+pub fn replace_section(path: &Path, section: &str, entries: &[(String, String)]) -> Result<()> {
+    ensure!(config::local_path(path), "expected a local INI file");
+    let (existed, original) = match path.symlink_metadata() {
+        Ok(metadata) => {
+            ensure!(
+                metadata.is_file()
+                    && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0,
+                "expected a regular INI file"
+            );
+            ensure!(metadata.len() <= 16 * 1024 * 1024, "INI exceeds 16 MiB");
+            (true, fs::read(path)?)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let bytes = document::replace_section(&original, section, entries)?;
+    if !existed || bytes != original {
+        ensure!(
+            !existed || fs::read(path)? == original,
+            "file changed while editing"
+        );
         replace(path, &bytes)?;
     }
     Ok(())

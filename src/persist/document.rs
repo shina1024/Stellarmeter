@@ -11,6 +11,67 @@ pub(super) fn edit(original: &[u8], changes: &[Change]) -> Result<Vec<u8>> {
     for change in changes {
         apply(&mut text, change);
     }
+    encode(original, text)
+}
+
+pub(super) fn replace_section(
+    original: &[u8],
+    section: &str,
+    entries: &[(String, String)],
+) -> Result<Vec<u8>> {
+    let text = crate::ini::decode(original)?;
+    ensure!(!text.contains('\0'), "not an INI text file");
+    ensure!(
+        !section.is_empty() && !section.contains(['[', ']', '\r', '\n', '\0']),
+        "invalid INI section"
+    );
+    for (key, value) in entries {
+        ensure!(
+            !key.is_empty()
+                && !key.starts_with(['[', ';'])
+                && !key.contains(['=', '\r', '\n', '\0']),
+            "invalid INI key"
+        );
+        ensure!(!value.contains(['\r', '\n', '\0']), "invalid INI value");
+    }
+    let mut output = String::new();
+    let mut offset = 0;
+    let mut skipping = false;
+    while offset < text.len() {
+        let rest = &text[offset..];
+        let end = offset + rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let mut next = end;
+        if text.as_bytes().get(next) == Some(&b'\r') {
+            next += 1;
+        }
+        if text.as_bytes().get(next) == Some(&b'\n') {
+            next += 1;
+        }
+        let line = text[offset..end].trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            skipping = name.trim().eq_ignore_ascii_case(section);
+        }
+        if !skipping {
+            output.push_str(&text[offset..next]);
+        }
+        offset = next;
+    }
+    if !output.is_empty() {
+        if !output.ends_with(['\r', '\n']) {
+            output.push_str("\r\n");
+        }
+        if !output.ends_with("\r\n\r\n") && !output.ends_with("\n\n") {
+            output.push_str("\r\n");
+        }
+    }
+    output.push_str(&format!("[{section}]\r\n"));
+    for (key, value) in entries {
+        output.push_str(&format!("{key}={value}\r\n"));
+    }
+    encode(original, output)
+}
+
+fn encode(original: &[u8], mut text: String) -> Result<Vec<u8>> {
     if original.starts_with(&[0xff, 0xfe]) {
         return Ok(std::iter::once(0xfeff)
             .chain(text.encode_utf16())
