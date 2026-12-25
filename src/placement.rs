@@ -134,6 +134,13 @@ impl Placement {
         self.last = Some((area, factor));
     }
 
+    pub fn initial(&mut self, area: Area, factor: f32, anchor: Option<Coordinates>) {
+        if let Some(anchor) = anchor {
+            self.anchor = anchor;
+        }
+        self.last = Some((area, factor));
+    }
+
     pub fn resize(&mut self, area: Area, factor: f32) -> Area {
         let Some((old, old_factor)) = self.last.replace((area, factor)) else {
             return area;

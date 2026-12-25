@@ -1,5 +1,5 @@
-use super::{Area, Displays, Monitor};
-use crate::ini::Options;
+use super::{Area, Device, Displays, Monitor};
+use crate::ini::{Options, significant_text};
 
 fn area(vars: &mut Options, prefix: &str, suffix: &str, bounds: Area) {
     for (key, value) in [
@@ -17,36 +17,76 @@ fn area(vars: &mut Options, prefix: &str, suffix: &str, bounds: Area) {
     }
 }
 
-fn monitor(vars: &mut Options, display: &Monitor, numbered: bool) {
-    let number = if numbered {
-        display.number.to_string()
-    } else {
-        String::new()
-    };
-    let prefix = format!("$display{number}");
-    let suffix = if numbered {
-        format!("@{number}")
-    } else {
-        String::new()
-    };
+fn display_vars(vars: &mut Options, display: &Monitor, prefix: &str, suffix: &str, legacy: bool) {
     let screen = display.bounds.logical(display.factor);
     let work = display.work.logical(display.factor);
-    area(vars, "screenarea", &suffix, screen);
-    area(vars, "workarea", &suffix, work);
-    area(vars, &prefix, "", screen);
+    if legacy {
+        area(vars, "screenarea", suffix, screen);
+        area(vars, "workarea", suffix, work);
+    }
+    area(vars, prefix, "", screen);
     area(vars, &format!("{prefix}workarea"), "", work);
     area(vars, &format!("{prefix}physical"), "", display.bounds);
     area(vars, &format!("{prefix}workareaphysical"), "", display.work);
     vars.insert(format!("{prefix}number"), display.number.to_string());
     vars.insert(format!("{prefix}name"), display.name.clone());
-    vars.insert(format!("{prefix}dpifactor"), display.factor.to_string());
+    vars.insert(
+        format!("{prefix}dpifactor"),
+        significant_text(display.factor),
+    );
+}
+
+fn device_vars(vars: &mut Options, device: &Device, monitor: Option<&Monitor>, prefix: &str) {
+    let (screen, work, physical, physical_work, factor) = if let Some(display) = monitor {
+        (
+            display.bounds.logical(display.factor),
+            display.work.logical(display.factor),
+            display.bounds,
+            display.work,
+            display.factor,
+        )
+    } else {
+        (
+            Area::default(),
+            Area::default(),
+            Area::default(),
+            Area::default(),
+            0.,
+        )
+    };
+    area(vars, prefix, "", screen);
+    area(vars, &format!("{prefix}workarea"), "", work);
+    area(vars, &format!("{prefix}physical"), "", physical);
+    area(
+        vars,
+        &format!("{prefix}workareaphysical"),
+        "",
+        physical_work,
+    );
+    vars.insert(format!("{prefix}number"), device.number.to_string());
+    vars.insert(format!("{prefix}name"), device.name.clone());
+    vars.insert(format!("{prefix}dpifactor"), significant_text(factor));
 }
 
 impl Displays {
     pub fn populate(&self, vars: &mut Options) {
         vars.insert("$displaycount".into(), self.count().to_string());
-        for display in &self.0 {
-            monitor(vars, display, true);
+        vars.insert(
+            "$displaydevicecount".into(),
+            self.device_count().to_string(),
+        );
+        for display in &self.monitors {
+            let prefix = format!("$display{}", display.number);
+            let suffix = format!("@{}", display.device_number);
+            display_vars(vars, display, &prefix, &suffix, true);
+        }
+        for device in &self.devices {
+            let monitor = self
+                .monitors
+                .iter()
+                .find(|monitor| monitor.device_number == device.number);
+            let prefix = format!("$displaydevice{}", device.number);
+            device_vars(vars, device, monitor, &prefix);
         }
         if let Some(primary) = self.get(None) {
             area(
@@ -56,7 +96,6 @@ impl Displays {
                 primary.bounds.logical(primary.factor),
             );
             area(vars, "pworkarea", "", primary.work.logical(primary.factor));
-            monitor(vars, primary, false);
         }
         area(vars, "vscreenarea", "", self.virtual_screen(false));
         area(
@@ -94,7 +133,14 @@ impl Displays {
                 .and_then(|s| s.parse::<usize>().ok())
                 != Some(display.number)
             {
-                monitor(vars, display, false);
+                display_vars(vars, display, "$display", "", true);
+            }
+            if let Some(device) = self
+                .devices
+                .iter()
+                .find(|device| device.number == display.device_number)
+            {
+                device_vars(vars, device, Some(display), "$displaydevice");
             }
             display.factor
         } else {
@@ -106,7 +152,7 @@ impl Displays {
             vars.insert(format!("$skin{key}"), n.to_string());
         }
         area(vars, "$skinphysical", "", window);
-        vars.insert("$skindpifactor".into(), factor.to_string());
+        vars.insert("$skindpifactor".into(), significant_text(factor));
         vars.insert("$skinzoomfactor".into(), crate::ini::zoom_factor_text(zoom));
         let zoomed = |key: &str, fallback: i32| {
             vars.get(key)
@@ -133,8 +179,10 @@ mod tests {
         };
         Monitor {
             number,
+            device_number: number,
             primary,
             name: format!("Display{number}"),
+            device_name: format!(r"\\.\DISPLAY{number}"),
             bounds,
             work: Area { h: 862, ..bounds },
             factor: 1.,
@@ -144,7 +192,7 @@ mod tests {
     #[test]
     fn display_changes_replace_old_indices_and_keep_the_current_skin_position() {
         let mut ini = crate::ini::Ini::default();
-        let initial = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let initial = Displays::from(vec![display(-1600, 1, false), display(0, 2, true)]);
         let area = Area {
             x: 60,
             y: 40,
@@ -156,7 +204,7 @@ mod tests {
         assert_eq!(ini.variable("$display2w"), Some("1600"));
         let mut only = display(0, 1, true);
         only.factor = 2.;
-        let next = Displays(vec![only]);
+        let next = Displays::from(vec![only]);
         assert!(ini.update_displays(&next, area));
         assert_eq!(ini.variable("$displaycount"), Some("1"));
         assert_eq!(ini.variable("$display2w"), None);
@@ -169,7 +217,7 @@ mod tests {
 
     #[test]
     fn keep_on_screen_allows_monitor_seams_and_clamps_only_overflow() {
-        let displays = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let displays = Displays::from(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut area = Area {
             x: -40,
             y: 40,
@@ -204,7 +252,7 @@ mod tests {
     #[test]
     fn position_targets_either_screen_and_the_virtual_desktop() -> anyhow::Result<()> {
         use crate::placement::{Coordinates, Placement};
-        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let screens = Displays::from(vec![display(-1600, 1, false), display(0, 2, true)]);
         let area = Area {
             x: 0,
             y: 0,
@@ -231,7 +279,7 @@ mod tests {
         use crate::placement::{Coordinates, Placement};
         let mut primary = display(0, 1, true);
         primary.factor = 1.5;
-        let screens = Displays(vec![primary]);
+        let screens = Displays::from(vec![primary]);
         let mut placement = Placement::default();
         let initial = Area {
             x: 0,
@@ -266,7 +314,7 @@ mod tests {
 
     #[test]
     fn choosing_the_mostly_covered_screen_keeps_primary_and_virtual_sizes() {
-        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let screens = Displays::from(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut vars = Options::new();
         screens.populate(&mut vars);
         assert_eq!(vars["$displaynumber"], "2");
@@ -292,7 +340,7 @@ mod tests {
 
     #[test]
     fn selected_display_can_stay_locked_while_the_window_moves() {
-        let screens = Displays(vec![display(-1600, 1, false), display(0, 2, true)]);
+        let screens = Displays::from(vec![display(-1600, 1, false), display(0, 2, true)]);
         let mut vars = Options::new();
         screens.populate(&mut vars);
         screens.position_selected(
@@ -327,7 +375,7 @@ mod tests {
 
     #[test]
     fn zoom_variables_follow_the_skin_and_display_scale() {
-        let screens = Displays(vec![display(0, 1, true)]);
+        let screens = Displays::from(vec![display(0, 1, true)]);
         let mut vars = Options::new();
         screens.populate(&mut vars);
         vars.insert("$skinw".into(), "200".into());
@@ -357,5 +405,33 @@ mod tests {
         ini.set_zoom_factor(0.5);
         assert_eq!(ini.variable("$skinzoomedw"), Some("100"));
         assert_eq!(ini.variable("$skinzoomedh"), Some("50"));
+    }
+
+    #[test]
+    fn display_device_and_zpos_variables_match_rainmeter_numbering() {
+        let mut monitor = display(0, 2, true);
+        monitor.device_number = 3;
+        monitor.device_name = r"\\.\DISPLAY3".into();
+        monitor.name = "Friendly Panel".into();
+        let screens = Displays::from(vec![monitor]);
+        let mut vars = Options::new();
+        screens.populate(&mut vars);
+        assert_eq!(vars["$displaycount"], "1");
+        assert_eq!(vars["$displaydevicecount"], "1");
+        assert_eq!(vars["$display2name"], "Friendly Panel");
+        assert_eq!(vars["$display2number"], "2");
+        assert_eq!(vars["$displaydevice3name"], r"\\.\DISPLAY3");
+        assert_eq!(vars["$displaydevice3number"], "3");
+        assert_eq!(vars["screenareawidth@3"], "1600");
+        assert!(!vars.contains_key("screenareawidth@2"));
+        assert_eq!(vars["$displaynumber"], "2");
+        assert_eq!(vars["$displayname"], "Friendly Panel");
+        assert_eq!(vars["$displaydevicename"], r"\\.\DISPLAY3");
+        assert_eq!(vars["$displaydevicenumber"], "3");
+
+        let mut ini = crate::ini::Ini::default();
+        ini.set_z_pos(-2);
+        assert_eq!(ini.variable("currentconfigzpos"), Some("-2"));
+        assert_eq!(ini.variable("$skinzpos"), Some("-2"));
     }
 }
