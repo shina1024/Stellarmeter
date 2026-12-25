@@ -48,6 +48,7 @@ pub struct Skin {
     last_update: Option<Instant>,
     pub transition_update: u32,
     pub background: Option<PathBuf>,
+    pub background_tile: bool,
     pub fill: Fill,
     frame: layout::Frame,
     pub width: f32,
@@ -57,6 +58,7 @@ pub struct Skin {
     pub config: Options,
     pub mouse_actions: MouseActions,
     pub measures: Measures,
+    pub(crate) pending_commands: Vec<(String, Vec<crate::measure::ScriptCommand>)>,
     pub margins: Option<[u32; 4]>,
     pub drag_margins: [i32; 4],
     pub drag_groups: Vec<String>,
@@ -86,15 +88,17 @@ impl Skin {
             .get("transitionupdate")
             .map_or(Ok(100.), |value| crate::formula::number(value))?
             .clamp(1., u32::MAX as f64) as u32;
-        let mode = config.get("backgroundmode").map(String::as_str);
-        let fill = if mode == Some("2") {
+        let mode = config
+            .get("backgroundmode")
+            .and_then(|value| value.trim().parse::<u8>().ok());
+        let fill = if mode == Some(2) {
             Fill::parse(&config, 0x808080ff)?
         } else {
             Fill::default()
         };
         let background = config
             .get("background")
-            .filter(|s| !s.is_empty() && !matches!(mode, Some("1" | "2")))
+            .filter(|s| !s.is_empty() && !matches!(mode, Some(1 | 2)))
             .map(|name| root.join(name));
         let (mut width, mut height) = (0_f32, 0_f32);
         if let Some(path) = &background {
@@ -103,20 +107,22 @@ impl Skin {
             width = w as f32;
             height = h as f32;
         }
-        let margins = matches!(mode, Some("2" | "3"))
+        let margins = matches!(mode, Some(2 | 3))
             .then(|| edges(&config, "backgroundmargins"))
             .transpose()?;
         let drag_margins = parse_drag_margins(&config)?;
-        let bevel = if mode == Some("2") {
+        let bevel = if mode == Some(2) {
             Bevel::parse(&config)?
         } else {
             None
         };
+        let background_tile = mode == Some(4);
         let frame = layout::Frame::new(&config, width, height, ini.syntax_v2)?;
         frame.prime(&mut ini);
         for (name, opts) in &ini.sections {
             if opts.contains_key("meter") {
                 ini.meters.insert(name.clone(), [0; 4]);
+                ini.anchors.insert(name.clone(), [0; 2]);
             }
         }
         let measures = Measures::parse(&ini)?;
@@ -125,10 +131,16 @@ impl Skin {
             if !section.contains_key("meter") {
                 continue;
             }
-            let section = Section::new(&ini, name, &measures.values)?;
+            let section = {
+                let resolver = measures.resolver(&ini);
+                Section::new_with_custom(&ini, name, &measures.values, Some(&resolver))?
+            };
             let layer = Layer::new(section, layers.last(), &measures.values)
                 .with_context(|| format!("[{name}]"))?;
             ini.meters.insert(name.clone(), layer.bounds());
+            ini.anchors.insert(name.clone(), layer.anchor());
+            ini.meter_sizes
+                .insert(name.clone(), [layer.meter.w as i32, layer.meter.h as i32]);
             layers.push(layer);
         }
         ensure!(!layers.is_empty(), "empty skin");
@@ -145,6 +157,7 @@ impl Skin {
             last_update: None,
             transition_update,
             background,
+            background_tile,
             fill,
             width,
             height,
@@ -153,6 +166,7 @@ impl Skin {
             config,
             mouse_actions,
             measures,
+            pending_commands: Vec::new(),
             margins,
             drag_margins,
             drag_groups,
@@ -185,10 +199,20 @@ impl Skin {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn tick_scheduled(
         &mut self,
         clock: Clock,
         now: Instant,
+    ) -> Result<Option<crate::runtime::Effects>> {
+        self.tick_scheduled_measured(clock, now, None)
+    }
+
+    pub fn tick_scheduled_measured(
+        &mut self,
+        clock: Clock,
+        now: Instant,
+        measure: Option<&crate::measure::TextMeasure<'_>>,
     ) -> Result<Option<crate::runtime::Effects>> {
         if !self.force_visible
             && let Some(invisible) = self.invisible_update
@@ -204,7 +228,7 @@ impl Skin {
         if self.invisible_update.is_some() {
             self.last_update = Some(now);
         }
-        self.tick(clock).map(Some)
+        self.tick_measured(clock, measure).map(Some)
     }
 
     pub fn set_visibility(&mut self, visibility: Visibility) -> VisibilityChange {
@@ -446,7 +470,8 @@ mod tests {
     }
 
     #[test]
-    fn drag_group_and_selected_color_are_parsed_and_updated() -> Result<()> {
+    fn drag_group_and_selected_color_are_parsed_and_ignored_by_rainmeter_set_option() -> Result<()>
+    {
         let ini = Ini::parse(
             b"[Rainmeter]\nDragGroup=Alpha | Beta|alpha\nSelectedColor=0x112233\n\
               [Label]\nMeter=String\nText=Label\n",
@@ -463,9 +488,9 @@ mod tests {
         };
 
         skin.execute("!SetOption Rainmeter DragGroup Gamma", "label", clock)?;
-        assert_eq!(skin.drag_groups, ["gamma"]);
+        assert_eq!(skin.drag_groups, ["alpha", "beta"]);
         skin.execute("!SetOption Rainmeter SelectedColor 445566", "label", clock)?;
-        assert_eq!(skin.selected_color, 0x445566FF);
+        assert_eq!(skin.selected_color, 0x112233FF);
         Ok(())
     }
 }
