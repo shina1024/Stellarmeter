@@ -27,6 +27,7 @@ pub struct Style {
     pub strike: bool,
     pub spacing: [Option<f32>; 3],
     pub features: Vec<(String, u32)>,
+    pub stretch: Option<u8>,
     case: Option<(Case, usize)>,
 }
 
@@ -93,9 +94,11 @@ impl Inline {
     }
 
     pub fn painted(&self) -> bool {
-        self.spans
-            .iter()
-            .any(|span| span.style.gradient.is_some() || !span.style.shadows.is_empty())
+        self.spans.iter().any(|span| {
+            span.style.gradient.is_some()
+                || !span.style.shadows.is_empty()
+                || span.style.stretch.is_some_and(|stretch| stretch != 5)
+        })
     }
 
     pub fn gradient(&self, index: usize) -> Option<&crate::meter::gradient::Ramp> {
@@ -148,6 +151,20 @@ impl Inline {
         let changed = spans != self.spans;
         self.spans = spans;
         Ok((output, changed))
+    }
+}
+
+pub fn stretch_scale(stretch: u8) -> f32 {
+    match stretch.clamp(1, 9) {
+        1 => 0.5,
+        2 => 0.625,
+        3 => 0.75,
+        4 => 0.875,
+        5 => 1.0,
+        6 => 1.125,
+        7 => 1.25,
+        8 => 1.5,
+        _ => 2.0,
     }
 }
 

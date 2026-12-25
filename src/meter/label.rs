@@ -51,8 +51,13 @@ pub struct Label {
 }
 
 impl Label {
+    #[cfg(test)]
     pub fn text(&self, values: &Readings) -> Result<String> {
-        let mut text = self.template.clone();
+        self.text_with_template(None, values)
+    }
+
+    pub fn text_with_template(&self, template: Option<&str>, values: &Readings) -> Result<String> {
+        let mut text = template.unwrap_or(&self.template).to_owned();
         for (i, key) in self.bindings.iter().enumerate().rev() {
             text = text.replace(&format!("%{}", i + 1), &self.numeric.format(&values[key])?);
         }
@@ -161,7 +166,7 @@ impl Label {
     }
 }
 
-fn alignment(value: &str) -> Result<(Align, Vertical)> {
+pub(crate) fn alignment(value: &str) -> Result<(Align, Vertical)> {
     use {
         Align::{Left, Right},
         Vertical::{Bottom, Top},

@@ -111,24 +111,56 @@ impl Skin {
                 .with_context(|| format!("Container [{}]", layer.section.name))?;
         }
         let bounds = layer.bounds();
-        if self.ini.meters.get(&layer.section.name) == Some(&bounds) {
+        let anchor = layer.anchor();
+        self.ini.meter_sizes.insert(
+            layer.section.name.clone(),
+            [layer.meter.w as i32, layer.meter.h as i32],
+        );
+        if self.ini.meters.get(&layer.section.name) == Some(&bounds)
+            && self.ini.anchors.get(&layer.section.name) == Some(&anchor)
+        {
             return Ok(false);
         }
         self.ini.meters.insert(layer.section.name.clone(), bounds);
+        self.ini.anchors.insert(layer.section.name.clone(), anchor);
         Ok(true)
     }
 
-    pub(crate) fn refresh_layer(&mut self, i: usize, reflow: bool) -> Result<bool> {
+    pub(crate) fn refresh_layer(
+        &mut self,
+        i: usize,
+        reflow: bool,
+        measure: Option<&crate::meter::TextMeasure<'_>>,
+    ) -> Result<bool> {
         let (before, rest) = self.layers.split_at_mut(i);
         let layer = &mut rest[0];
         let previous = layer.previous.map(|p| &before[p]);
         let parent = layer.section.options.get("container").cloned();
-        let changed = layer.refresh(&self.ini, previous, &self.measures.values, reflow)?;
+        let name = layer.section.name.clone();
+        let (changed, commands) = {
+            let resolver = self.measures.resolver_measured(&self.ini, measure);
+            let changed = layer.refresh(
+                &self.ini,
+                previous,
+                &self.measures.values,
+                Some(&resolver),
+                reflow,
+            )?;
+            (changed, resolver.take_commands())
+        };
+        let parent_changed = changed && parent.as_ref() != layer.section.options.get("container");
+        if !commands.is_empty() {
+            self.pending_commands.push((name, commands));
+        }
         if changed {
-            if parent.as_ref() != layer.section.options.get("container") {
+            if parent_changed {
                 self.link_meters()?;
             } else if !reflow {
                 self.place_meter(i)?;
+                let children = self.layers[i].children.clone();
+                for child in children {
+                    self.place_meter(child)?;
+                }
             }
         }
         Ok(changed)

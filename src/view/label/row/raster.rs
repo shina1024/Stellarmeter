@@ -24,8 +24,9 @@ impl Row {
                     .at(self.start + piece.start + i)
                     .and_then(|style| style.gradient)
                 {
-                    let a = f32::from(at.x + piece.line.x_for_index(i));
-                    let b = f32::from(at.x + piece.line.x_for_index(i + run.len));
+                    let a = f32::from(at.x) + f32::from(piece.line.x_for_index(i)) * piece.stretch;
+                    let b = f32::from(at.x)
+                        + f32::from(piece.line.x_for_index(i + run.len)) * piece.stretch;
                     let (left, right) = extent.entry(key).or_insert((a, b));
                     *left = left.min(a.min(b));
                     *right = right.max(a.max(b));
@@ -122,8 +123,9 @@ impl Canvas<'_> {
                 first = end;
                 continue;
             }
-            let left = line.x_for_index(first);
-            let width = line.x_for_index(end) - left;
+            let left = f32::from(line.x_for_index(first)) * piece.stretch;
+            let width = (f32::from(line.x_for_index(end)) - f32::from(line.x_for_index(first)))
+                * piece.stretch;
             first = end;
             for (thickness, y) in [
                 (style.underline.as_ref().map(|s| s.thickness), underline),
@@ -131,9 +133,9 @@ impl Canvas<'_> {
             ] {
                 if let Some(t) = thickness
                     && let Some(rect) = Rect::from_xywh(
-                        (origin.x + left).into(),
+                        f32::from(origin.x) + left,
                         (origin.y + y).into(),
-                        width.into(),
+                        width,
                         t.into(),
                     )
                 {
@@ -158,8 +160,8 @@ impl Canvas<'_> {
                     continue;
                 };
                 let variants = f32::from(SUBPIXEL_VARIANTS_X);
-                let left =
-                    (f32::from(origin.x + glyph.position.x) * variants * scale).round() / variants;
+                let pen_x = f32::from(origin.x) + f32::from(glyph.position.x) * piece.stretch;
+                let left = (pen_x * variants * scale).round() / variants;
                 let top = (f32::from(origin.y + baseline + glyph.position.y) * scale).round();
                 let params = RenderGlyphParams {
                     font_id: run.font_id,
@@ -171,25 +173,34 @@ impl Canvas<'_> {
                     subpixel_rendering: false,
                     dilation: ink.dilation,
                 };
-                self.glyph(&params, left.floor() as i32, top as i32, ink)?;
+                self.glyph(&params, left.floor() as i32, top as i32, piece.stretch, ink)?;
             }
         }
         Ok(())
     }
 
-    fn glyph(&mut self, params: &RenderGlyphParams, x: i32, y: i32, ink: &Ink) -> Result<()> {
+    fn glyph(
+        &mut self,
+        params: &RenderGlyphParams,
+        x: i32,
+        y: i32,
+        stretch: f32,
+        ink: &Ink,
+    ) -> Result<()> {
         let bounds = self.fonts.glyph_raster_bounds(params)?;
         if bounds.size.width.0 <= 0 || bounds.size.height.0 <= 0 {
             return Ok(());
         }
-        raster::check_size(bounds.size.width.into(), bounds.size.height.into())?;
-        let x = x.saturating_add(bounds.origin.x.0);
+        let width = bounds.size.width.0 as f32 * stretch;
+        raster::check_size(width.ceil() as u32, bounds.size.height.0 as u32)?;
+        let x = x.saturating_add((bounds.origin.x.0 as f32 * stretch).round() as i32);
         let y = y.saturating_add(bounds.origin.y.0);
         let inverse_scale = 1. / params.scale_factor;
         let transform = self
             .matrix
             .pre_scale(inverse_scale, inverse_scale)
-            .pre_translate(x as f32, y as f32);
+            .pre_translate(x as f32, y as f32)
+            .pre_scale(stretch, 1.);
         let rect = Rect::from_xywh(
             0.,
             0.,
@@ -222,7 +233,8 @@ impl Canvas<'_> {
             let mut paint = gradient.clone();
             let scale = params.scale_factor;
             paint.shader.transform(
-                Transform::from_scale(scale, scale).post_translate(-(x as f32), -(y as f32)),
+                Transform::from_scale(scale / stretch, scale)
+                    .post_translate(-(x as f32) / stretch, -(y as f32)),
             );
             pixels.fill_rect(
                 size.to_int_rect(0, 0).to_rect(),

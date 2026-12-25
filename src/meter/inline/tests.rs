@@ -104,9 +104,34 @@ fn spacing_wildcards_keep_earlier_settings_and_size_converts_to_dips() -> Result
 }
 
 #[test]
+fn stretch_parses_directwrite_values_and_clamps() -> Result<()> {
+    let mut style = inline(&[
+        ("Stretch | 1", "A"),
+        ("Stretch | 99", "B"),
+        ("Stretch | 0", "C"),
+    ])?;
+    style.format("ABC".into())?;
+    assert_eq!(style.at(0).unwrap().stretch, Some(1));
+    assert_eq!(style.at(1).unwrap().stretch, Some(9));
+    assert_eq!(style.at(2).unwrap().stretch, Some(1));
+    assert!(style.painted());
+
+    let mut normal = inline(&[("Stretch | 5", "")])?;
+    normal.format("A".into())?;
+    assert_eq!(normal.at(0).unwrap().stretch, Some(5));
+    assert!(!normal.painted());
+    assert_eq!(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9].map(stretch_scale),
+        [0.5, 0.625, 0.75, 0.875, 1.0, 1.125, 1.25, 1.5, 2.0]
+    );
+    Ok(())
+}
+
+#[test]
 fn invalid_settings_and_byte_splitting_patterns_report_errors() -> Result<()> {
     assert!(inline(&[("Weight | 1000", "")]).is_err());
     assert!(inline(&[("Size | -1", "")]).is_err());
+    assert!(inline(&[("Stretch | bad", "")]).is_err());
     assert!(inline(&[("Color | FF0022", "(")]).is_err());
     assert!(
         inline(&[("Underline", r"(\C)\C\C")])?

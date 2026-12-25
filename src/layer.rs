@@ -3,7 +3,7 @@ use crate::{
     measure::Readings,
     meter::{Kind, Meter},
     mouse_actions::MouseActions,
-    section::Section,
+    section::{CustomResolver, Section},
 };
 use anyhow::Result;
 
@@ -18,6 +18,7 @@ pub struct Layer {
     pub revision: u64,
     pub shape_hovered: bool,
     pub text: String,
+    pub string_text: Option<String>,
     pub needs_layout: bool,
     pub pending_layout: bool,
     pub fraction: f32,
@@ -38,6 +39,7 @@ impl Layer {
             shape_hovered: false,
             section,
             text: String::new(),
+            string_text: None,
             needs_layout: true,
             pending_layout: true,
             fraction: 0.,
@@ -54,6 +56,11 @@ impl Layer {
         [m.x as i32, m.y as i32, w, h]
     }
 
+    pub fn anchor(&self) -> [i32; 2] {
+        let (x, y) = self.meter.anchor();
+        [x as i32, y as i32]
+    }
+
     fn sync_text(&mut self, values: &Readings) -> Result<bool> {
         let Kind::String(label) = &mut self.meter.kind else {
             return Ok(false);
@@ -61,7 +68,9 @@ impl Layer {
         let (text, restyled) = match &self.meter.edit {
             Some(field) if field.placeholder().is_some() => (field.display(), false),
             Some(field) => label.inline.format(field.display())?,
-            None => label.inline.format(label.text(values)?)?,
+            None => label
+                .inline
+                .format(label.text_with_template(self.string_text.as_deref(), values)?)?,
         };
         let changed = restyled || text != self.text;
         if changed {
@@ -81,10 +90,14 @@ impl Layer {
         ini: &Ini,
         prev: Option<&Self>,
         values: &Readings,
+        custom: Option<&dyn CustomResolver>,
         reflow: bool,
     ) -> Result<bool> {
+        if self.section.enabled("dynamicvariables") {
+            self.string_text = None;
+        }
         let mut changed = false;
-        if let Some(mut new) = self.section.update(ini, values, |opts| {
+        if let Some(mut new) = self.section.update(ini, values, custom, |opts| {
             Meter::parse(opts, prev.map(|p| &p.meter), values)
         })? {
             if let (Kind::Graph(next), Kind::Graph(old)) = (&mut new.kind, &mut self.meter.kind) {
@@ -109,9 +122,14 @@ impl Layer {
         }
         self.mouse_actions.sync(&self.section.options);
         let bounds = self.meter.content_size();
+        let matrix = self.meter.matrix;
+        let origin = (
+            self.meter.x + self.meter.padding[0],
+            self.meter.y + self.meter.padding[1],
+        );
         match &mut self.meter.kind {
             Kind::Graph(graph) => {
-                graph.update(values, bounds)?;
+                graph.update_with(values, bounds, matrix, origin)?;
                 changed = true;
             }
             Kind::Roundline(line) => changed |= line.update(values, bounds)?,

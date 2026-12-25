@@ -23,7 +23,10 @@ pub use fill::{Fill, color, color_value, components, edges};
 mod label;
 mod matrix;
 pub mod textedit;
+pub(crate) use label::alignment;
 pub use label::{Align, Label, TextEffect, Vertical};
+
+pub type TextMeasure<'a> = dyn Fn(&Label, &str, Option<f32>, bool) -> Result<(f32, f32)> + 'a;
 
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
     let mut names = Vec::new();
@@ -79,6 +82,10 @@ fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<
 }
 
 impl Meter {
+    pub fn anchor(&self) -> (f32, f32) {
+        self.anchor
+    }
+
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
         let mut w = number(get("w"))? as f32;
@@ -207,4 +214,103 @@ impl Meter {
         }
         Ok(())
     }
+}
+
+pub fn preview_size(opts: &Options, values: &Readings) -> Result<Option<(f32, f32)>> {
+    let kind = opts.get("meter").map(String::as_str).unwrap_or_default();
+    if kind.eq_ignore_ascii_case("string") || kind.eq_ignore_ascii_case("textedit") {
+        return Ok(None);
+    }
+    let mut meter = Meter::parse(opts, None, values)?;
+    let [left, top, right, bottom] = meter.padding;
+    if let Kind::Image(picture) = &mut meter.kind
+        && let Some((w, h)) = picture.update(opts, values)?
+    {
+        meter.w = w + left + right;
+        meter.h = h + top + bottom;
+    }
+    Ok(Some((meter.w, meter.h)))
+}
+
+pub fn preview_string(
+    opts: &Options,
+    values: &Readings,
+    old_size: [i32; 2],
+    accurate: bool,
+    measure: &TextMeasure<'_>,
+) -> Result<Option<[i32; 2]>> {
+    let textedit = opts
+        .get("meter")
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("textedit"));
+    let mut text_opts;
+    let parse_opts = if textedit {
+        text_opts = opts.clone();
+        text_opts.retain(|key, _| !key.starts_with("measurename"));
+        &text_opts
+    } else {
+        opts
+    };
+    let mut label = Label::parse(parse_opts, values)?;
+    if textedit {
+        let field = textedit::Field::parse(parse_opts, values, &mut label)?;
+        if let Some(placeholder) = field.placeholder() {
+            return preview_label(
+                placeholder,
+                field.display(),
+                opts,
+                old_size,
+                accurate,
+                measure,
+            );
+        }
+        let text = label.inline.format(field.display())?.0;
+        return preview_label(&label, text, opts, old_size, accurate, measure);
+    }
+    let text = label
+        .inline
+        .format(label.text_with_template(None, values)?)?
+        .0;
+    preview_label(&label, text, opts, old_size, accurate, measure)
+}
+
+fn preview_label(
+    label: &Label,
+    text: String,
+    opts: &Options,
+    old_size: [i32; 2],
+    accurate: bool,
+    measure: &TextMeasure<'_>,
+) -> Result<Option<[i32; 2]>> {
+    if !label.auto_width && !label.auto_height {
+        return Ok(None);
+    }
+    let [left, top, right, bottom] = edges(opts, "padding")?.map(|value| value as f32);
+    let inset = 2. * label.inset(accurate);
+    let width = if label.auto_width {
+        label.max_width
+    } else {
+        Some(number(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32)
+    };
+    let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
+    let (w, h) = measure(label, &text, wrap, accurate)?;
+    let extent = |value: f32| {
+        if accurate {
+            value.ceil()
+        } else {
+            value.floor()
+        }
+    };
+    let mut size = old_size;
+    if label.auto_width {
+        size[0] = (extent(w + inset)
+            .max(1.)
+            .min(label.max_width.unwrap_or(f32::MAX))
+            + left
+            + right) as i32;
+    }
+    if label.auto_height {
+        size[1] =
+            (extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom) as i32;
+    }
+    Ok(Some(size))
 }

@@ -3,7 +3,7 @@ mod raster;
 use super::{label_font, spacing};
 use crate::meter::{
     Align, Label,
-    inline::{Slant, Style},
+    inline::{Slant, Style, stretch_scale},
 };
 use gpui::{
     App, FontFeatures, FontStyle, FontWeight, Pixels, Point, ShapedLine, StrikethroughStyle,
@@ -27,6 +27,7 @@ struct Piece {
     height: f32,
     line: ShapedLine,
     styles: Vec<TextRun>,
+    stretch: f32,
 }
 
 #[derive(Default)]
@@ -49,6 +50,7 @@ impl Layout<'_> {
         let mut runs = Vec::new();
         let mut size = self.label.size;
         let mut spacing = [self.tracking / 2., self.tracking / 2., 0.];
+        let mut stretch = 1.;
         let mut begin = 0;
         let mut cursor = 0;
         let end = start
@@ -71,13 +73,17 @@ impl Layout<'_> {
                 style.spacing[1].unwrap_or(self.tracking / 2.),
                 style.spacing[2].unwrap_or_default(),
             ];
-            if cursor > begin && (next_size != size || spacing != next_spacing) {
-                row.append(self, &text[begin..cursor], size, spacing, &runs);
+            let next_stretch = style.stretch.map_or(1., stretch_scale);
+            if cursor > begin
+                && (next_size != size || spacing != next_spacing || next_stretch != stretch)
+            {
+                row.append(self, &text[begin..cursor], size, spacing, stretch, &runs);
                 runs.clear();
                 begin = cursor;
             }
             size = next_size;
             spacing = next_spacing;
+            stretch = next_stretch;
             runs.push(self.run(style, stop - cursor, size));
             cursor = stop;
             i += 1;
@@ -85,7 +91,7 @@ impl Layout<'_> {
         if runs.is_empty() {
             runs.push(self.run(&fallback, 0, size));
         }
-        row.append(self, &text[begin..], size, spacing, &runs);
+        row.append(self, &text[begin..], size, spacing, stretch, &runs);
         row
     }
 
@@ -131,6 +137,7 @@ impl Row {
         text: &str,
         size: f32,
         spacing: [f32; 3],
+        stretch: f32,
         runs: &[TextRun],
     ) {
         let system = layout.window.text_system();
@@ -154,7 +161,7 @@ impl Row {
             .last()
             .map_or(0, |last| last.start + last.line.len());
         let left = self.width;
-        self.width += f32::from(line.width());
+        self.width += f32::from(line.width()) * stretch;
         self.pieces.push(Piece {
             left,
             start,
@@ -162,6 +169,7 @@ impl Row {
             height: ascent + descent,
             line,
             leading: spacing[0],
+            stretch,
             styles: if layout.raster {
                 runs.to_vec()
             } else {
@@ -187,7 +195,7 @@ impl Row {
         for piece in &mut self.pieces {
             piece.left = self.width;
             piece.line = spacing::apply(std::mem::take(&mut piece.line), [0.; 3], extra);
-            self.width += f32::from(piece.line.width());
+            self.width += f32::from(piece.line.width()) * piece.stretch;
         }
     }
 
@@ -207,7 +215,7 @@ impl Row {
                     .map(move |g| {
                         (
                             piece.start + g.index,
-                            piece.left + f32::from(g.position.x) - piece.leading,
+                            piece.left + (f32::from(g.position.x) - piece.leading) * piece.stretch,
                         )
                     })
             })

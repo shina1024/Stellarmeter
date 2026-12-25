@@ -108,6 +108,8 @@ impl Skin {
         &mut self,
         measure: impl Fn(&Label, &str, Option<f32>) -> Result<(f32, f32)>,
     ) -> Result<bool> {
+        let measured =
+            |label: &Label, text: &str, wrap: Option<f32>, _: bool| measure(label, text, wrap);
         let previous = (self.width, self.height);
         let accurate = self.accurate_text();
         let mut changed_before = false;
@@ -119,7 +121,7 @@ impl Skin {
                 && !layer.section.dirty
                 && layer.section.enabled("dynamicvariables")
             {
-                self.refresh_layer(i, true)?;
+                self.refresh_layer(i, true, Some(&measured))?;
             }
             let layer = &mut self.layers[i];
             layer.pending_layout = false;
@@ -141,7 +143,7 @@ impl Skin {
                     Some(meter.content_size().0)
                 };
                 let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
-                let (w, h) = measure(label, &layer.text, wrap)
+                let (w, h) = measured(label, &layer.text, wrap, accurate)
                     .with_context(|| format!("measuring [{}]", layer.section.name))?;
                 let extent = |value: f32| {
                     if accurate {

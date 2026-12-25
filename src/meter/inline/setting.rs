@@ -24,6 +24,7 @@ pub(super) enum Setting {
     Strike,
     Spacing([Option<f32>; 3]),
     Typography(String, u32),
+    Stretch(u8),
 }
 
 impl Setting {
@@ -93,6 +94,11 @@ impl Setting {
                     .context("invalid feature index")?;
                 Self::Typography(value.to_ascii_lowercase(), index)
             }
+            "stretch" => {
+                let stretch = number(value)?;
+                ensure!(stretch.is_finite(), "invalid inline stretch");
+                Self::Stretch(stretch.trunc().clamp(1., 9.) as u8)
+            }
             _ => return Ok(None),
         };
         Ok(Some(result))
@@ -128,6 +134,7 @@ impl Setting {
                 style.features.retain(|(key, _)| key != tag);
                 style.features.push((tag.clone(), *index));
             }
+            Self::Stretch(stretch) => style.stretch = Some(*stretch),
         }
     }
 }
