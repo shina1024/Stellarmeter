@@ -5,15 +5,31 @@ use lyon::{
     path::Path,
     tessellation::{StrokeOptions, VertexBuffers},
 };
+use tiny_skia::Transform;
 
-pub(super) fn grid(drawing: &mut Drawing, w: f32, h: f32, high: f64, ink: Fill) -> Result<()> {
+fn map(value: Point, transform: Option<Transform>) -> Point {
+    transform.map_or(value, |transform| {
+        let mut mapped = tiny_skia::Point::from_xy(value.x, value.y);
+        transform.map_point(&mut mapped);
+        point(mapped.x, mapped.y)
+    })
+}
+
+pub(super) fn grid(
+    drawing: &mut Drawing,
+    w: f32,
+    h: f32,
+    high: f64,
+    ink: Fill,
+    transform: Option<Transform>,
+) -> Result<()> {
     let spacing = (h as u32 / 4).max(2).next_power_of_two();
     let count = (high as u32) % spacing + 1;
     let mut builder = Path::builder();
     for i in 1..=count {
         let y = h - (i * h as u32 / (count + 1)) as f32 - 0.5;
-        builder.begin(point(0., y));
-        builder.line_to(point(w - 1., y));
+        builder.begin(map(point(0., y), transform));
+        builder.line_to(map(point(w - 1., y), transform));
         builder.end(false);
     }
     drawing.stroke(&builder.build(), ink, &StrokeOptions::default())
@@ -26,6 +42,7 @@ impl Graph {
         w: f32,
         h: f32,
         stroke: &StrokeOptions,
+        transform: Option<Transform>,
     ) -> Result<()> {
         let (span, range) = if self.horizontal {
             (h as usize, w)
@@ -56,9 +73,9 @@ impl Graph {
                 }
             };
             let mut path = Path::builder();
-            path.begin(position(span - 1));
+            path.begin(map(position(span - 1), transform));
             for age in (0..span - 1).rev() {
-                path.line_to(position(age));
+                path.line_to(map(position(age), transform));
             }
             path.end(false);
             out.stroke(&path.build(), trace.ink, stroke)?;

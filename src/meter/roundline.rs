@@ -18,6 +18,7 @@ pub struct Roundline {
     shifted_length: (f32, f32),
     width: f32,
     solid: bool,
+    anti_alias: bool,
     color: Fill,
     last: Option<f32>,
     pub drawing: Arc<Drawing>,
@@ -53,6 +54,7 @@ impl Roundline {
             ),
             width: read("linewidth", 1.)?,
             solid: enabled("solid"),
+            anti_alias: enabled("antialias"),
             color: Fill::solid(color(opts, "linecolor", 0x000000ff)?),
             last: None,
             drawing: Arc::default(),
@@ -69,7 +71,10 @@ impl Roundline {
         let b = radius(self.shifted_length);
         let origin = point(w / 2., h / 2.);
         let sweep = self.rotation.sweep as f32 * if self.control_angle { fraction } else { 1. };
-        let mut drawing = Drawing::default();
+        let mut drawing = Drawing {
+            anti_alias: self.anti_alias,
+            ..Drawing::default()
+        };
         if self.solid {
             let ring = sector(origin, self.rotation.start as f32, sweep, a, b);
             drawing.fill(&ring, self.color, FillRule::EvenOdd)?;
@@ -86,6 +91,7 @@ impl Roundline {
                 &StrokeOptions::default().with_line_width(self.width),
             )?;
         }
+        drawing.cache_texture()?;
         self.drawing = Arc::new(drawing);
         self.last = Some(fraction);
         Ok(true)

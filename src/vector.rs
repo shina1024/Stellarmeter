@@ -55,6 +55,7 @@ pub struct Drawing {
     pub hitboxes: Option<Vec<[f32; 4]>>,
     pub width: f32,
     pub height: f32,
+    pub anti_alias: bool,
 }
 
 impl Drawing {

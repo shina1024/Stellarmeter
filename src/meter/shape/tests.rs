@@ -22,6 +22,52 @@ fn paint_order_shared_modifiers_and_override() -> Result<()> {
 }
 
 #[test]
+fn antialias_defaults_to_off_and_can_be_enabled() -> Result<()> {
+    let plain = draw("Shape=Rectangle 0,0,10,10 | Fill Color FFFFFF")?;
+    assert!(!plain.anti_alias);
+    assert!(plain.texture.is_some());
+    let smooth = draw("AntiAlias=1\nShape=Rectangle 0,0,10,10 | Fill Color FFFFFF")?;
+    assert!(smooth.anti_alias);
+    assert!(smooth.texture.is_none());
+    let shape = "Shape=Ellipse 20.5,20.5,10.2 | Fill Color FFFFFF";
+    let plain = draw(shape)?.rasterize()?.0;
+    assert!(
+        !plain
+            .pixels()
+            .any(|pixel| pixel.0[3] > 0 && pixel.0[3] < 255)
+    );
+    let smooth = draw(&format!("AntiAlias=1\n{shape}"))?.rasterize()?.0;
+    assert!(
+        smooth
+            .pixels()
+            .any(|pixel| pixel.0[3] > 0 && pixel.0[3] < 255)
+    );
+    Ok(())
+}
+
+#[test]
+fn skin_antialias_option_reaches_shape_drawings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Skin.ini");
+    std::fs::write(
+        &path,
+        b"[Rainmeter]\n[Off]\nMeter=Shape\nW=10\nH=10\nShape=Ellipse 5,5,4 | Fill Color FFFFFF\n\
+          [On]\nMeter=Shape\nAntiAlias=1\nW=10\nH=10\nShape=Ellipse 5,5,4 | Fill Color FFFFFF\n",
+    )?;
+    let skin = crate::skin::Skin::load(&path)?;
+    let flags: Vec<_> = skin
+        .layers
+        .iter()
+        .map(|layer| match &layer.meter.kind {
+            crate::meter::Kind::Shape(drawing) => (drawing.anti_alias, drawing.texture.is_some()),
+            _ => panic!("expected shape meter"),
+        })
+        .collect();
+    assert_eq!(flags, [(false, true), (true, false)]);
+    Ok(())
+}
+
+#[test]
 fn transforms_use_center_then_apply_offsets_in_declared_order() -> Result<()> {
     let sample = "Shape=Rectangle 5,5,20,10 | StrokeWidth 0 | Scale 2,1 | Offset 10,10";
     let a = draw(sample)?;
@@ -291,6 +337,38 @@ fn segment_gaps_have_flat_ends_and_restart_the_dash_pattern() -> Result<()> {
         .0;
     assert_eq!(dashed[(43, 10)][3], 255);
     assert_eq!(dashed[(55, 10)][3], 0);
+    Ok(())
+}
+
+#[test]
+fn triangle_caps_render_on_open_path_ends() -> Result<()> {
+    let (image, origin_x, origin_y) = draw(
+        "Shape=Line 20,20,60,20 | StrokeWidth 20 | Stroke Color FFFFFF | StrokeStartCap Triangle | StrokeEndCap Triangle",
+    )?
+    .rasterize()?;
+    let alpha = |x: f32, y: f32| image.get_pixel((x - origin_x) as u32, (y - origin_y) as u32)[3];
+    assert_eq!(alpha(15., 20.), 255);
+    assert_eq!(alpha(15., 12.), 0);
+    assert_eq!(alpha(65., 20.), 255);
+    assert_eq!(alpha(65., 12.), 0);
+    Ok(())
+}
+
+#[test]
+fn triangle_dash_cap_turns_a_zero_length_dash_into_a_diamond() -> Result<()> {
+    let (image, origin_x, origin_y) = draw(
+        "Shape=Line 10,10,50,10 | StrokeWidth 10 | Stroke Color FFFFFF | StrokeDashes 0,2 | StrokeDashCap Triangle",
+    )?
+    .rasterize()?;
+    let alpha = |x: f32, y: f32| image.get_pixel((x - origin_x) as u32, (y - origin_y) as u32)[3];
+    assert_eq!(alpha(10., 10.), 255);
+    assert_eq!(alpha(10., 6.), 255);
+    assert_eq!(alpha(10., 14.), 255);
+    assert_eq!(alpha(10., 4.), 0);
+    assert_eq!(alpha(6., 10.), 255);
+    assert_eq!(alpha(14., 10.), 255);
+    assert_eq!(alpha(4., 10.), 0);
+    assert_eq!(alpha(16., 10.), 0);
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+mod caps;
 mod combine;
 mod dashes;
 mod geometry;
@@ -9,7 +10,7 @@ use super::fill::{Fill, color_value, components};
 use crate::{formula::number, ini::Options, vector::Drawing};
 use anyhow::{Context, Result, bail, ensure};
 use lyon::path::Path;
-use lyon::tessellation::{FillRule, LineCap, LineJoin, StrokeOptions};
+use lyon::tessellation::{FillRule, LineJoin, StrokeOptions};
 use std::collections::HashMap;
 
 type Modifiers<'a> = HashMap<String, &'a str>;
@@ -57,29 +58,35 @@ fn modifiers<'a>(opts: &'a Options, parts: impl Iterator<Item = &'a str>) -> Res
     Ok(result)
 }
 
-fn cap(raw: &str) -> Result<LineCap> {
-    Ok(match raw.to_ascii_lowercase().as_str() {
-        "flat" => LineCap::Butt,
-        "round" => LineCap::Round,
-        "square" => LineCap::Square,
-        _ => bail!("unsupported cap {raw}"),
-    })
+struct StrokeSettings {
+    options: StrokeOptions,
+    start: caps::Cap,
+    end: caps::Cap,
+    dash: caps::Cap,
 }
 
-fn stroke(attrs: &Modifiers) -> Result<StrokeOptions> {
-    let mut stroke = StrokeOptions::default().with_miter_limit(10.);
+fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
+    let mut settings = StrokeSettings {
+        options: StrokeOptions::default().with_miter_limit(10.),
+        start: caps::Cap::Flat,
+        end: caps::Cap::Flat,
+        dash: caps::Cap::Flat,
+    };
     if let Some(width) = attrs.get("strokewidth") {
-        stroke.line_width = value(width)?;
+        settings.options.line_width = value(width)?;
     }
     if let Some(start) = attrs.get("strokestartcap") {
-        stroke.start_cap = cap(start)?;
+        settings.start = caps::parse(start)?;
     }
     if let Some(end) = attrs.get("strokeendcap") {
-        stroke.end_cap = cap(end)?;
+        settings.end = caps::parse(end)?;
+    }
+    if let Some(dash) = attrs.get("strokedashcap") {
+        settings.dash = caps::parse(dash)?;
     }
     if let Some(join) = attrs.get("strokelinejoin") {
         let mut parts = components(join);
-        stroke.line_join = match parts
+        settings.options.line_join = match parts
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase()
@@ -91,10 +98,10 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeOptions> {
             other => bail!("unsupported stroke join {other}"),
         };
         if let Some(limit) = parts.next() {
-            stroke.miter_limit = value(limit)?.max(1.);
+            settings.options.miter_limit = value(limit)?.max(1.);
         }
     }
-    Ok(stroke)
+    Ok(settings)
 }
 
 struct Shape<'a> {
@@ -140,8 +147,9 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         rule,
         ..
     } = shape;
-    let mut stroke = stroke(&attrs)?;
-    let half = stroke.line_width / 2.;
+    let stroke = stroke(&attrs)?;
+    let mut options = stroke.options;
+    let half = options.line_width / 2.;
     space.bounds = space.bounds.inflate(half, half);
     let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     drawing.fill(&path, fill, rule)?;
@@ -149,25 +157,37 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let (path, joins) =
         segments::outline(path, &controls, closed, attrs.contains_key("strokedashes"));
     if let Some(list) = attrs.get("strokedashes")
-        && stroke.line_width > 0.
+        && options.line_width > 0.
     {
-        let cap = cap(attrs.get("strokedashcap").copied().unwrap_or("flat"))?;
         let offset = attrs
             .get("strokedashoffset")
             .map_or(Ok(0.), |raw| value(raw))?;
-        let dashed = dashes::cut(&path, numbers(list)?, stroke.line_width, offset)?;
-        let joins = segments::dashed_joins(&path, &joins, &dashed);
-        stroke = stroke.with_line_cap(cap);
-        drawing.stroke_with_joins(&dashed, outline, &stroke, &joins, false)
+        let dashed = dashes::cut(&path, numbers(list)?, options.line_width, offset)?;
+        let joins = segments::dashed_joins(&path, &joins, &dashed.path);
+        options = options.with_line_cap(stroke.dash.line());
+        drawing.stroke_with_joins(&dashed.path, outline, &options, &joins, false)?;
+        if stroke.dash == caps::Cap::Triangle {
+            let brush = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
+            caps::dashed_caps(&mut *drawing, &dashed, options.line_width, brush)?;
+        }
     } else {
+        let mut start = stroke.start;
+        let mut end = stroke.end;
         if closed || controls.first().is_some_and(|f| f.hidden) {
-            stroke.start_cap = LineCap::Butt;
+            start = caps::Cap::Flat;
         }
         if closed || controls.last().is_some_and(|f| f.hidden) {
-            stroke.end_cap = LineCap::Butt;
+            end = caps::Cap::Flat;
         }
-        drawing.stroke_with_joins(&path, outline, &stroke, &joins, true)
+        options.start_cap = start.line();
+        options.end_cap = end.line();
+        drawing.stroke_with_joins(&path, outline, &options, &joins, true)?;
+        if start == caps::Cap::Triangle || end == caps::Cap::Triangle {
+            let brush = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
+            caps::path_caps(&mut *drawing, &path, start, end, options.line_width, brush)?;
+        }
     }
+    Ok(())
 }
 
 pub fn parse(
@@ -206,6 +226,7 @@ pub fn parse(
         shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
     }
     let mut drawing = Drawing::shape(crate::input::interactive(opts));
+    drawing.anti_alias = opts.get("antialias").is_some_and(|value| value == "1");
     for (index, shape) in shapes.into_iter().enumerate() {
         if let Some(shape) = shape.filter(|s| !s.consumed) {
             append(&mut drawing, opts, shape).with_context(|| key(index))?;

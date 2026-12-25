@@ -28,18 +28,27 @@ impl Mesh {
         path.finish()
     }
 
-    fn paint(&self, pixels: &mut Pixmap, transform: Transform) {
+    fn paint(&self, pixels: &mut Pixmap, transform: Transform, anti_alias: bool) {
         let Some(path) = self.path() else {
             return;
         };
-        let mut solid = Paint::default();
+        let mut solid = Paint {
+            anti_alias,
+            ..Paint::default()
+        };
+        let gradient;
         let paint = match &self.brush {
             Brush::Color(fill) => {
                 let [r, g, b, a] = fill.start.to_be_bytes();
                 solid.set_color_rgba8(r, g, b, a);
                 &solid
             }
-            Brush::Gradient(paint) => paint.as_ref(),
+            Brush::Gradient(paint) => {
+                let mut copy = (**paint).clone();
+                copy.anti_alias = anti_alias;
+                gradient = copy;
+                &gradient
+            }
             Brush::Image(image) => {
                 solid.shader = tiny_skia::Pattern::new(
                     image.as_ref().as_ref(),
@@ -72,7 +81,7 @@ pub fn into_rgba(pixels: Pixmap) -> Result<RgbaImage> {
 impl Drawing {
     pub fn paint_into(&self, pixels: &mut Pixmap, transform: Transform) {
         for mesh in &self.meshes {
-            mesh.paint(pixels, transform);
+            mesh.paint(pixels, transform, self.anti_alias);
         }
     }
 
@@ -93,10 +102,11 @@ impl Drawing {
     }
 
     pub fn cache_texture(&mut self) -> Result<()> {
-        if self
-            .meshes
-            .iter()
-            .any(|mesh| !matches!(mesh.brush, Brush::Color(_)))
+        if !self.anti_alias
+            || self
+                .meshes
+                .iter()
+                .any(|mesh| !matches!(mesh.brush, Brush::Color(_)))
         {
             let (pixels, x, y) = self.rasterize()?;
             self.texture = Some(Texture {

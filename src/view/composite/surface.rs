@@ -172,7 +172,14 @@ impl Painter<'_> {
             Kind::Solid => {}
             Kind::Shape(drawing) => drawing.paint_into(target, at),
             Kind::Roundline(line) => line.drawing.paint_into(target, at),
-            Kind::Graph(graph) => graph.drawing.paint_into(target, at),
+            Kind::Graph(graph) => {
+                let at = if graph.fixed_stroke() {
+                    Transform::from_translate(-origin.0, -origin.1).post_scale(zoom, zoom)
+                } else {
+                    at
+                };
+                graph.drawing.paint_into(target, at);
+            }
             Kind::Bar(bar) => {
                 if bar.has_image() {
                     bar.paint_image(target, at, layer.fraction);

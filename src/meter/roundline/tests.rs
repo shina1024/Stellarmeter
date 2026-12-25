@@ -80,6 +80,7 @@ fn optional_binding_and_shift_controls_recompute_only_for_changes() -> Result<()
     assert!(ring.update(&values, (100., 100.))?);
     assert_eq!(ring.last, Some(1.));
     assert_eq!((ring.drawing.width, ring.drawing.height), (70., 70.));
+    assert!(ring.drawing.texture.is_some());
     let opts = Options::from([
         ("measurename".into(), "Test".into()),
         ("rotationangle".into(), "0".into()),

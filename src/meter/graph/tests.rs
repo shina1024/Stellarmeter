@@ -71,6 +71,7 @@ fn scaled_line_peaks_leave_window_and_styles_preserve_recent_samples() -> Result
     }
     assert_eq!(styled.series[0].history.len(), 3);
     assert_eq!(styled.drawing.meshes[0].brush.color().start, 0x123456ff);
+    assert!(styled.drawing.texture.is_some());
     Ok(())
 }
 
@@ -79,6 +80,68 @@ fn rejects_unknown_sources_and_unsupported_orientation() {
     assert!(graph(false, "LineCount=3").is_err());
     assert!(graph(true, "GraphStart=Middle").is_err());
     assert!(graph(false, "GraphOrientation=Diagonal").is_err());
+    assert!(graph(false, "TransformStroke=Diagonal").is_err());
+}
+
+#[test]
+fn legacy_graph_aliases_fall_back_and_new_options_override() -> Result<()> {
+    let (line, _) = graph(false, "HorizontalLines=1\nHorizontalColor=112233")?;
+    let GraphKind::Lines {
+        markers: Some(markers),
+        ..
+    } = line.kind
+    else {
+        panic!("expected horizontal line color")
+    };
+    assert_eq!(markers.start, 0x112233ff);
+
+    let (line, _) = graph(
+        false,
+        "HorizontalLines=1\nHorizontalColor=112233\nHorizontalLineColor=445566",
+    )?;
+    let GraphKind::Lines {
+        markers: Some(markers),
+        ..
+    } = line.kind
+    else {
+        panic!("expected horizontal line color")
+    };
+    assert_eq!(markers.start, 0x445566ff);
+
+    let values = Readings::from([
+        ("one".into(), Reading::default()),
+        ("two".into(), Reading::default()),
+    ]);
+    let ini = Ini::parse(b"[graph]\nMeasureName=One\nMeasureName2=\nSecondaryMeasureName=Two\n")?;
+    let histogram = Graph::parse(ini.section("graph")?, &values, true)?;
+    assert_eq!(histogram.series.len(), 2);
+    assert_eq!(histogram.series[1].name, "two");
+    Ok(())
+}
+
+#[test]
+fn fixed_transform_stroke_keeps_the_stroke_width_while_scaling_positions() -> Result<()> {
+    let values = Readings::from([(
+        "one".into(),
+        Reading {
+            value: 0.,
+            max: 10.,
+            ..Reading::default()
+        },
+    )]);
+    let transform = tiny_skia::Transform::from_scale(2., 2.);
+    let (mut normal, _) = graph(false, "LineWidth=2\nTransformStroke=Normal")?;
+    assert!(!normal.fixed_stroke());
+    normal.update_with(&values, (10., 10.), transform, (0., 0.))?;
+    let normal = bounds(&normal.drawing.meshes[0]);
+    let (mut fixed, _) = graph(false, "LineWidth=2\nTransformStroke=Fixed")?;
+    assert!(fixed.fixed_stroke());
+    fixed.update_with(&values, (10., 10.), transform, (0., 0.))?;
+    let fixed = bounds(&fixed.drawing.meshes[0]);
+    assert!((fixed[2] - fixed[0] - 2. * (normal[2] - normal[0])).abs() < 0.01);
+    assert!((fixed[3] - fixed[1] - 2.).abs() < 0.01);
+    assert!((normal[3] - normal[1] - 2.).abs() < 0.01);
+    Ok(())
 }
 
 #[test]

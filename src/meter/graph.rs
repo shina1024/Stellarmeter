@@ -5,6 +5,7 @@ use crate::{formula::number, ini::Options, measure::Readings, vector::Drawing};
 use anyhow::{Context, Result, bail, ensure};
 use lyon::tessellation::{LineJoin, StrokeOptions};
 use std::{collections::VecDeque, sync::Arc};
+use tiny_skia::Transform;
 
 struct Trace {
     name: String,
@@ -33,6 +34,8 @@ pub struct Graph {
     left: bool,
     horizontal: bool,
     flip: bool,
+    fixed_stroke: bool,
+    anti_alias: bool,
     pub drawing: Arc<Drawing>,
 }
 
@@ -53,12 +56,13 @@ impl Graph {
     pub fn parse(opts: &Options, values: &Readings, hist: bool) -> Result<Self> {
         let enabled = |key: &str| opts.get(key).is_some_and(|v| v == "1");
         let read = |key: &str, default: f64| opts.get(key).map_or(Ok(default), |raw| number(raw));
+        let secondary = || {
+            opts.get("measurename2")
+                .filter(|s| !s.is_empty())
+                .or_else(|| opts.get("secondarymeasurename").filter(|s| !s.is_empty()))
+        };
         let count = if hist {
-            if opts.get("measurename2").is_some_and(|s| !s.is_empty()) {
-                2
-            } else {
-                1
-            }
+            if secondary().is_some() { 2 } else { 1 }
         } else {
             let count = read("linecount", 1.)?;
             ensure!(count >= 1. && count.fract() == 0., "invalid LineCount");
@@ -71,10 +75,13 @@ impl Graph {
             } else {
                 index.to_string()
             };
-            let name = opts
-                .get(&format!("measurename{suffix}"))
-                .with_context(|| format!("missing MeasureName{suffix}"))?
-                .to_ascii_lowercase();
+            let name = if hist && index == 2 {
+                secondary()
+            } else {
+                opts.get(&format!("measurename{suffix}"))
+            }
+            .with_context(|| format!("missing MeasureName{suffix}"))?
+            .to_ascii_lowercase();
             ensure!(values.contains_key(&name), "unknown measure {name}");
             let (ink, scale) = if !hist {
                 (
@@ -95,6 +102,15 @@ impl Graph {
                 max: 1.,
             });
         }
+        let transform_stroke = match opts
+            .get("transformstroke")
+            .map(|value| value.to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("normal") => false,
+            Some("fixed") => true,
+            Some(value) => bail!("invalid TransformStroke {value}"),
+        };
         let kind = if hist {
             GraphKind::Histogram {
                 overlap: Fill::solid(color(opts, "bothcolor", 0xffff00ff)?),
@@ -117,7 +133,10 @@ impl Graph {
                 .with_line_join(join)
                 .with_miter_limit(if miter >= 1. { miter } else { 10. });
             let markers = enabled("horizontallines")
-                .then(|| color(opts, "horizontallinecolor", 0x000000ff).map(Fill::solid))
+                .then(|| {
+                    let fallback = color(opts, "horizontalcolor", 0x000000ff)?;
+                    color(opts, "horizontallinecolor", fallback).map(Fill::solid)
+                })
                 .transpose()?;
             GraphKind::Lines { stroke, markers }
         };
@@ -128,6 +147,8 @@ impl Graph {
             left: pair(opts, "graphstart", "left", "right")?,
             horizontal: pair(opts, "graphorientation", "horizontal", "vertical")?,
             flip: enabled("flip"),
+            fixed_stroke: !hist && transform_stroke,
+            anti_alias: enabled("antialias"),
             drawing: Arc::default(),
         })
     }
@@ -153,7 +174,22 @@ impl Graph {
         }
     }
 
+    pub fn fixed_stroke(&self) -> bool {
+        self.fixed_stroke
+    }
+
+    #[cfg(test)]
     pub fn update(&mut self, values: &Readings, (w, h): (f32, f32)) -> Result<()> {
+        self.update_with(values, (w, h), Transform::identity(), (0., 0.))
+    }
+
+    pub fn update_with(
+        &mut self,
+        values: &Readings,
+        (w, h): (f32, f32),
+        matrix: Transform,
+        origin: (f32, f32),
+    ) -> Result<()> {
         ensure!(
             (1.0..=16384.).contains(&w) && (1.0..=16384.).contains(&h),
             "invalid graph dimensions"
@@ -182,23 +218,29 @@ impl Graph {
             lo = lo.min(trace.min);
             hi = hi.max(trace.max);
         }
-        let mut drawing = Drawing::default();
+        let mut drawing = Drawing {
+            anti_alias: self.anti_alias,
+            ..Drawing::default()
+        };
+        let transform = self
+            .fixed_stroke
+            .then_some(matrix.pre_translate(origin.0, origin.1));
         match &self.kind {
             GraphKind::Lines { stroke, markers } => {
                 if let Some(ink) = markers {
-                    draw::grid(&mut drawing, w, h, hi, *ink)?;
+                    draw::grid(&mut drawing, w, h, hi, *ink, transform)?;
                 }
                 for series in &mut self.series {
                     series.min = lo;
                     series.max = hi;
                 }
-                self.lines(&mut drawing, w, h, stroke)?;
+                self.lines(&mut drawing, w, h, stroke, transform)?;
             }
             GraphKind::Histogram { overlap, images } => {
                 self.histogram(&mut drawing, w, h, *overlap, images)?;
-                drawing.cache_texture()?;
             }
         }
+        drawing.cache_texture()?;
         self.drawing = Arc::new(drawing);
         Ok(())
     }
