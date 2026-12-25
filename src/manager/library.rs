@@ -48,7 +48,7 @@ pub fn sources(directory: Option<PathBuf>) -> Vec<Source> {
     let examples = PathBuf::from("examples");
     if examples.is_dir() {
         sources.push(Source {
-            label: "サンプル".into(),
+            label: crate::language::text(crate::language::id::SAMPLES),
             directory: examples,
         });
     }

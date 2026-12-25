@@ -1,15 +1,17 @@
 use crate::{
     Widget,
     bang::{Bang, HostAction},
+    cli::Flags,
+    language,
     section::Target,
     skin::ContextEntry,
 };
 use anyhow::Result;
-use gpui::{Context as GpuiContext, Window};
+use gpui::{App, Context as GpuiContext, Window};
 use std::path::{Path, PathBuf};
 use windows::{
     Win32::{
-        Foundation::{LPARAM, POINT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
         UI::WindowsAndMessaging::*,
     },
     core::PCWSTR,
@@ -40,6 +42,14 @@ const ID_REFRESH_SELECTION: u32 = 1301;
 const ID_UNLOAD_SELECTION: u32 = 1302;
 const ID_VARIANT_BASE: u32 = 2000;
 const ID_CUSTOM_BASE: u32 = 3000;
+const ID_APP_MANAGE: u32 = 4000;
+const ID_APP_DEBUG: u32 = 4001;
+const ID_APP_ABOUT: u32 = 4002;
+const ID_APP_HELP: u32 = 4003;
+const ID_APP_REFRESH_ALL: u32 = 4004;
+const ID_APP_EXIT: u32 = 4005;
+const ID_LANGUAGE_BASE: u32 = 5000;
+const ID_THEME_BASE: u32 = 5100;
 const ZOOMS: [u16; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
 
 struct Menu(HMENU);
@@ -61,6 +71,15 @@ impl Drop for Menu {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn popup_flags() -> TRACK_POPUP_MENU_FLAGS {
+    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN;
+    if language::is_rtl() {
+        flags | TPM_LAYOUTRTL
+    } else {
+        flags
+    }
 }
 
 fn append_item(menu: HMENU, flags: MENU_ITEM_FLAGS, id: u32, text: &str) -> Result<()> {
@@ -114,7 +133,11 @@ fn append_entries(menu: HMENU, entries: &[ContextEntry]) -> Result<()> {
 }
 
 fn zoom_entries(current: u16, override_set: bool) -> Vec<(u32, String, bool)> {
-    let mut entries = vec![(ID_ZOOM_DEFAULT, "Default".to_owned(), !override_set)];
+    let mut entries = vec![(
+        ID_ZOOM_DEFAULT,
+        language::text(language::id::DEFAULT),
+        !override_set,
+    )];
     let standard = ZOOMS.contains(&current);
     if !standard && current < ZOOMS[0] {
         entries.push((ID_ZOOM_CUSTOM, format!("{current}%"), true));
@@ -143,16 +166,31 @@ fn build_menu(
     let top = Menu::new()?;
     if kind == Kind::Selection {
         let label = if selected_count == 1 {
-            "1 skin selected".to_owned()
+            language::format(language::id::SKIN_SELECTED, &["1"])
         } else {
-            format!("{selected_count} skins selected")
+            language::format(language::id::SKINS_SELECTED, &[&selected_count.to_string()])
         };
         append_item(top.0, MF_STRING | MF_GRAYED, 0, &label)?;
         append_separator(top.0)?;
-        append_item(top.0, MF_STRING, ID_SELECT_ALL, "Select all skins")?;
+        append_item(
+            top.0,
+            MF_STRING,
+            ID_SELECT_ALL,
+            &language::text(language::id::SELECT_ALL_SKINS),
+        )?;
         append_separator(top.0)?;
-        append_item(top.0, MF_STRING, ID_REFRESH_SELECTION, "Refresh selection")?;
-        append_item(top.0, MF_STRING, ID_UNLOAD_SELECTION, "Unload selection")?;
+        append_item(
+            top.0,
+            MF_STRING,
+            ID_REFRESH_SELECTION,
+            &language::text(language::id::REFRESH_SELECTION),
+        )?;
+        append_item(
+            top.0,
+            MF_STRING,
+            ID_UNLOAD_SELECTION,
+            &language::text(language::id::UNLOAD_SELECTION),
+        )?;
         return Ok(top);
     }
     if kind == Kind::Custom {
@@ -171,12 +209,21 @@ fn build_menu(
 
     if !entries.is_empty() {
         if entries.len() <= 3 {
-            append_item(top.0, MF_STRING | MF_GRAYED, 0, "Custom skin actions")?;
+            append_item(
+                top.0,
+                MF_STRING | MF_GRAYED,
+                0,
+                &language::text(language::id::CUSTOM_SKIN_ACTIONS),
+            )?;
             append_entries(top.0, entries)?;
         } else {
             let submenu = Menu::new()?;
             append_entries(submenu.0, entries)?;
-            append_popup(top.0, submenu, "Custom skin actions")?;
+            append_popup(
+                top.0,
+                submenu,
+                &language::text(language::id::CUSTOM_SKIN_ACTIONS),
+            )?;
         }
         append_separator(top.0)?;
     }
@@ -196,7 +243,7 @@ fn build_menu(
                 unsafe { CheckMenuItem(submenu.0, id, MF_CHECKED.0) };
             }
         }
-        append_popup(top.0, submenu, "Variants")?;
+        append_popup(top.0, submenu, &language::text(language::id::VARIANTS))?;
         append_separator(top.0)?;
     }
 
@@ -205,25 +252,25 @@ fn build_menu(
     append_toggle(
         settings_menu.0,
         ID_DRAGGABLE,
-        "Draggable",
+        &language::text(language::id::DRAGGABLE),
         widget.presentation.draggable,
     )?;
     append_toggle(
         settings_menu.0,
         ID_SNAP_EDGES,
-        "Snap to edges",
+        &language::text(language::id::SNAP_TO_EDGES),
         widget.presentation.snap_edges,
     )?;
     append_toggle(
         settings_menu.0,
         ID_KEEP_ON_SCREEN,
-        "Keep on screen",
+        &language::text(language::id::KEEP_ON_SCREEN),
         widget.presentation.keep_on_screen,
     )?;
     append_toggle(
         settings_menu.0,
         ID_AUTO_SELECT_SCREEN,
-        "Auto-select monitor",
+        &language::text(language::id::AUTO_SELECT_MONITOR),
         widget.presentation.auto_select_screen,
     )?;
     append_separator(settings_menu.0)?;
@@ -245,7 +292,11 @@ fn build_menu(
     }
     // SAFETY: settings_menu is live; the returned count is the position of the next item.
     let zoom_position = unsafe { GetMenuItemCount(Some(settings_menu.0)) };
-    append_popup(settings_menu.0, zoom_menu, "Zoom")?;
+    append_popup(
+        settings_menu.0,
+        zoom_menu,
+        &language::text(language::id::ZOOM),
+    )?;
     if zoom_settings.force_default_zoom && zoom_position >= 0 {
         // SAFETY: settings_menu is live and zoom_position identifies the Zoom submenu.
         let _ = unsafe {
@@ -256,17 +307,46 @@ fn build_menu(
             )
         };
     }
-    append_popup(top.0, settings_menu, "Settings")?;
+    append_popup(
+        top.0,
+        settings_menu,
+        &language::text(language::id::SETTINGS),
+    )?;
     append_separator(top.0)?;
 
-    append_item(top.0, MF_STRING, ID_EDIT_SKIN, "Edit skin")?;
-    append_item(top.0, MF_STRING, ID_REFRESH, "Refresh skin")?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_EDIT_SKIN,
+        &language::text(language::id::EDIT_SKIN),
+    )?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_REFRESH,
+        &language::text(language::id::REFRESH_SKIN),
+    )?;
     append_separator(top.0)?;
-    append_item(top.0, MF_STRING, ID_UNLOAD, "Unload skin")?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_UNLOAD,
+        &language::text(language::id::UNLOAD_SKIN),
+    )?;
     append_separator(top.0)?;
     let submenu = Menu::new()?;
-    append_item(submenu.0, MF_STRING, ID_REFRESH_ALL, "Refresh all")?;
-    append_item(submenu.0, MF_STRING, ID_QUIT, "Exit")?;
+    append_item(
+        submenu.0,
+        MF_STRING,
+        ID_REFRESH_ALL,
+        &language::text(language::id::REFRESH_ALL),
+    )?;
+    append_item(
+        submenu.0,
+        MF_STRING,
+        ID_QUIT,
+        &language::text(language::id::EXIT),
+    )?;
     append_popup(top.0, submenu, "Rainmeter")?;
     Ok(top)
 }
@@ -336,16 +416,7 @@ pub fn show_skin_menu(
         let _ = unsafe { SetForegroundWindow(hwnd) };
         // SAFETY: menu is live and hwnd is live; TrackPopupMenu blocks until the user chooses or cancels.
         let command = unsafe {
-            TrackPopupMenu(
-                menu.0,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN,
-                pos.x,
-                pos.y,
-                None,
-                hwnd,
-                None,
-            )
-            .0 as u32
+            TrackPopupMenu(menu.0, popup_flags(), pos.x, pos.y, None, hwnd, None).0 as u32
         };
         // SAFETY: hwnd is live; WM_NULL is a harmless message used to finish menu tracking.
         let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
@@ -357,6 +428,162 @@ pub fn show_skin_menu(
         }
     })
     .detach();
+}
+
+fn build_app_menu() -> Result<Menu> {
+    let top = Menu::new()?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_MANAGE,
+        &language::text(language::id::MANAGE),
+    )?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_DEBUG,
+        &language::text(language::id::DEBUG_MODE),
+    )?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_ABOUT,
+        &language::text(language::id::ABOUT_STELLARMETER),
+    )?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_HELP,
+        &language::text(language::id::HELP),
+    )?;
+    append_separator(top.0)?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_REFRESH_ALL,
+        &language::text(language::id::REFRESH_ALL),
+    )?;
+    append_item(
+        top.0,
+        MF_STRING,
+        ID_APP_EXIT,
+        &language::text(language::id::EXIT),
+    )?;
+    Ok(top)
+}
+
+pub fn show_app_menu(owner: Option<isize>, flags: Flags, cx: &mut App) {
+    let menu = match build_app_menu() {
+        Ok(menu) => menu,
+        Err(error) => {
+            eprintln!("Application menu: {error:#}");
+            return;
+        }
+    };
+    let mut pos = POINT::default();
+    // SAFETY: GetCursorPos writes the cursor position into the local POINT.
+    if unsafe { GetCursorPos(&mut pos) }.is_err() {
+        return;
+    }
+    let hwnd = owner
+        .map(|hwnd| HWND(hwnd as *mut _))
+        .filter(|hwnd| !hwnd.0.is_null())
+        .or_else(|| {
+            // SAFETY: GetForegroundWindow returns the current foreground window or null.
+            let hwnd = unsafe { GetForegroundWindow() };
+            (!hwnd.0.is_null()).then_some(hwnd)
+        })
+        .unwrap_or_else(|| {
+            // SAFETY: GetDesktopWindow returns the desktop window handle.
+            unsafe { GetDesktopWindow() }
+        });
+    cx.spawn(async move |cx| {
+        // SAFETY: hwnd is live; making it foreground lets the popup menu dismiss correctly.
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        // SAFETY: menu is live and hwnd is live; TrackPopupMenu blocks until the user chooses or cancels.
+        let command = unsafe {
+            TrackPopupMenu(menu.0, popup_flags(), pos.x, pos.y, None, hwnd, None).0 as u32
+        };
+        // SAFETY: hwnd is live; WM_NULL is a harmless message used to finish menu tracking.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
+        drop(menu);
+        if command != 0 {
+            cx.update(|cx| execute_app_command(command, flags, cx));
+        }
+    })
+    .detach();
+}
+
+pub fn choose_language(
+    owner: isize,
+    current: u32,
+    languages: &[language::LanguageInfo],
+) -> Option<u32> {
+    let entries = languages
+        .iter()
+        .enumerate()
+        .map(|(index, language)| {
+            (
+                ID_LANGUAGE_BASE + index as u32,
+                language.name.clone(),
+                language.lcid == current,
+            )
+        })
+        .collect::<Vec<_>>();
+    let command = choose_popup(owner, &entries)?;
+    let index = command.checked_sub(ID_LANGUAGE_BASE)? as usize;
+    languages.get(index).map(|language| language.lcid)
+}
+
+pub fn choose_theme(owner: isize, current: u32) -> Option<u32> {
+    let entries = [
+        language::text(language::id::AUTO),
+        language::text(language::id::LIGHT),
+        language::text(language::id::DARK),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (ID_THEME_BASE + index as u32, name, index as u32 == current))
+    .collect::<Vec<_>>();
+    let command = choose_popup(owner, &entries)?;
+    let index = command.checked_sub(ID_THEME_BASE)?;
+    (index < 3).then_some(index)
+}
+
+fn choose_popup(owner: isize, entries: &[(u32, String, bool)]) -> Option<u32> {
+    let hwnd = HWND(owner as *mut _);
+    if hwnd.0.is_null() || entries.is_empty() {
+        return None;
+    }
+    let menu = Menu::new().ok()?;
+    for (id, name, checked) in entries {
+        append_toggle(menu.0, *id, name, *checked).ok()?;
+    }
+    let mut pos = POINT::default();
+    // SAFETY: GetCursorPos writes the cursor position into the local POINT.
+    if unsafe { GetCursorPos(&mut pos) }.is_err() {
+        return None;
+    }
+    // SAFETY: hwnd belongs to the live Manager window; making it foreground lets the popup menu dismiss correctly.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+    // SAFETY: menu and hwnd are live; TrackPopupMenu blocks until the user chooses or cancels.
+    let command =
+        unsafe { TrackPopupMenu(menu.0, popup_flags(), pos.x, pos.y, None, hwnd, None).0 as u32 };
+    // SAFETY: hwnd is live; WM_NULL is a harmless message used to finish menu tracking.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
+    (command != 0).then_some(command)
+}
+
+fn execute_app_command(command: u32, flags: Flags, cx: &mut App) {
+    match command {
+        ID_APP_MANAGE => crate::manager::open(None, flags, cx),
+        ID_APP_DEBUG => crate::debug::open_debug(None, None, cx),
+        ID_APP_ABOUT => crate::debug::open_about(cx),
+        ID_APP_HELP => cx.open_url("https://docs.rainmeter.net/manual/"),
+        ID_APP_REFRESH_ALL => crate::host::refresh_all(cx),
+        ID_APP_EXIT => crate::host::quit(cx),
+        _ => {}
+    }
 }
 
 fn execute_command(
@@ -373,7 +600,7 @@ fn execute_command(
                 cx.open_with_system(folder);
             }
         }
-        ID_EDIT_SKIN => cx.open_with_system(&widget.path),
+        ID_EDIT_SKIN => crate::launch::open_editor(&widget.path),
         ID_REFRESH => widget.run_action("rainmeter", "[!Refresh]", window, cx),
         ID_REFRESH_ALL => widget.run_action("rainmeter", "[!RefreshApp]", window, cx),
         ID_UNLOAD => widget.run_action("rainmeter", "[!DeactivateConfig]", window, cx),
@@ -391,19 +618,11 @@ fn execute_command(
         }
         ID_REFRESH_SELECTION => {
             let actions = selected_actions(cx, Bang::Refresh);
-            widget.post(
-                actions,
-                window.bounds(),
-                crate::desktop::selection::app_mut(cx),
-            );
+            widget.post(actions, window, crate::desktop::selection::app_mut(cx));
         }
         ID_UNLOAD_SELECTION => {
             let actions = selected_actions(cx, Bang::Close);
-            widget.post(
-                actions,
-                window.bounds(),
-                crate::desktop::selection::app_mut(cx),
-            );
+            widget.post(actions, window, crate::desktop::selection::app_mut(cx));
         }
         ID_ZOOM_DEFAULT => widget.run_action("rainmeter", "[!SetZoomFactor Default]", window, cx),
         id if (ID_ZOOM_BASE..ID_ZOOM_BASE + ZOOMS.len() as u32).contains(&id) => {
@@ -469,12 +688,22 @@ mod tests {
     #[test]
     fn zoom_menu_marks_default_standard_and_custom_entries() {
         let entries = zoom_entries(100, false);
-        assert_eq!(entries[0], (ID_ZOOM_DEFAULT, "Default".into(), true));
+        assert_eq!(
+            entries[0],
+            (ID_ZOOM_DEFAULT, language::text(language::id::DEFAULT), true)
+        );
         assert_eq!(entries[3], (ID_ZOOM_BASE + 2, "100%".into(), true));
         assert_eq!(entries.len(), 1 + ZOOMS.len());
 
         let entries = zoom_entries(125, true);
-        assert_eq!(entries[0], (ID_ZOOM_DEFAULT, "Default".into(), false));
+        assert_eq!(
+            entries[0],
+            (
+                ID_ZOOM_DEFAULT,
+                language::text(language::id::DEFAULT),
+                false
+            )
+        );
         let custom = entries
             .iter()
             .position(|(id, _, _)| *id == ID_ZOOM_CUSTOM)
