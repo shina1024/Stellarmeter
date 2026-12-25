@@ -7,10 +7,108 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
 };
 
 pub type Options = HashMap<String, String>;
+
+const RAINMETER_VERSION: [u32; 4] = [5, 0, 2, 5423];
+
+fn app_version_parts(raw: &str) -> Option<Vec<u32>> {
+    if raw.is_empty()
+        || !raw
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return None;
+    }
+    Some(
+        raw.split('.')
+            .map(|part| part.parse::<u32>().unwrap_or(0))
+            .collect(),
+    )
+}
+
+fn app_version_string(raw: &str) -> String {
+    if raw.contains('.') {
+        return raw.to_owned();
+    }
+    let packed = if raw.starts_with('(') && raw.ends_with(')') {
+        crate::formula::number(raw)
+            .ok()
+            .filter(|value| *value >= 0. && *value <= f64::from(u32::MAX))
+            .map_or(0, |value| value as u32)
+    } else {
+        let digits: String = raw
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .map(char::from)
+            .collect();
+        digits.parse::<u32>().unwrap_or(0)
+    };
+    if packed % 1000 != 0 {
+        format!(
+            "{}.{}.{}",
+            packed / 1_000_000,
+            (packed / 1_000) % 1_000,
+            packed % 1_000
+        )
+    } else {
+        format!("{}.{}", packed / 1_000_000, (packed / 1_000) % 1_000)
+    }
+}
+
+fn version_is_newer(required: &[u32], supported: &[u32]) -> bool {
+    let len = required.len().max(supported.len());
+    for index in 0..len {
+        let left = required.get(index).copied().unwrap_or(0);
+        let right = supported.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
+    }
+    false
+}
+
+fn folder(path: &Path) -> String {
+    format!(
+        "{}{}",
+        path.display().to_string().trim_end_matches(['/', '\\']),
+        std::path::MAIN_SEPARATOR
+    )
+}
+
+fn program_drive(path: &Path) -> Option<String> {
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    Some(match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", letter as char),
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(
+            "\\\\{}\\{}\\",
+            server.to_string_lossy(),
+            share.to_string_lossy()
+        ),
+        _ => return None,
+    })
+}
+
+fn program_paths(vars: &mut Options) {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(directory) = executable.parent() else {
+        return;
+    };
+    vars.insert("programpath".into(), folder(directory));
+    vars.insert("pluginspath".into(), folder(&directory.join("Plugins")));
+    if let Some(drive) = program_drive(directory) {
+        vars.insert("programdrive".into(), drive);
+    }
+    if let Some(settings) = crate::config::settings() {
+        vars.insert("addonspath".into(), folder(&settings.join("Addons")));
+    }
+}
 
 pub(crate) fn load_sections(path: &Path) -> Option<Vec<(String, Options)>> {
     let bytes = fs::read(path).ok()?;
@@ -21,6 +119,10 @@ pub(crate) fn load_sections(path: &Path) -> Option<Vec<(String, Options)>> {
             .map(|section| (section.name, section.values))
             .collect(),
     )
+}
+
+pub(crate) fn expand_environment(input: &str) -> Result<String> {
+    environment::expand(input, true)
 }
 
 #[derive(Default)]
@@ -64,6 +166,8 @@ pub struct Ini {
     pub syntax_v2: bool,
     pub displays: crate::displays::Displays,
     pub meters: HashMap<String, [i32; 4]>,
+    pub anchors: HashMap<String, [i32; 2]>,
+    pub meter_sizes: HashMap<String, [i32; 2]>,
     pub zoom: f32,
 }
 
@@ -76,13 +180,24 @@ impl Default for Ini {
             syntax_v2: false,
             displays: Default::default(),
             meters: HashMap::new(),
+            anchors: HashMap::new(),
+            meter_sizes: HashMap::new(),
             zoom: 1.0,
         }
     }
 }
 
 pub(crate) fn zoom_factor_text(zoom: f32) -> String {
-    let text = format!("{zoom:.3}");
+    significant_text(zoom)
+}
+
+pub(crate) fn significant_text(value: f32) -> String {
+    if value == 0. || !value.is_finite() {
+        return value.to_string();
+    }
+    let exponent = value.abs().log10().floor() as i32;
+    let decimals = (4 - exponent).max(0) as usize;
+    let text = format!("{value:.decimals$}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
@@ -94,13 +209,6 @@ impl Ini {
             .ancestors()
             .find(|p| p.parent() == Some(skins))
             .unwrap_or(skins);
-        let folder = |path: &Path| {
-            format!(
-                "{}{}",
-                path.display().to_string().trim_end_matches(['/', '\\']),
-                std::path::MAIN_SEPARATOR
-            )
-        };
         let mut ini = Self {
             builtins: Options::from([
                 ("@".into(), folder(&root.join("@Resources"))),
@@ -126,6 +234,9 @@ impl Ini {
             ]),
             ..Self::default()
         };
+        program_paths(&mut ini.builtins);
+        ini.builtins
+            .insert("configeditor".into(), crate::config::config_editor());
         if let Some(settings) = crate::config::settings() {
             ini.builtins
                 .insert("settingspath".into(), folder(&settings));
@@ -164,11 +275,33 @@ impl Ini {
             ensure!(version <= 2, "unsupported SyntaxVersion={version}");
             self.syntax_v2 = version == 2;
         }
+        if let Some(raw) = self
+            .section("rainmeter")
+            .ok()
+            .and_then(|s| s.get("appversion"))
+        {
+            let raw = self.expand(raw, "rainmeter")?;
+            let raw = app_version_string(raw.trim());
+            if let Some(required) = app_version_parts(&raw)
+                && version_is_newer(&required, &RAINMETER_VERSION)
+            {
+                bail!("AppVersion {raw} requires a newer Rainmeter version");
+            }
+        }
         Ok(())
     }
 
     pub fn library(&self) -> Option<&Path> {
         self.builtins.get("skinspath").map(Path::new)
+    }
+
+    pub fn accurate_text(&self) -> bool {
+        self.syntax_v2
+            || self
+                .resolve("rainmeter")
+                .ok()
+                .and_then(|options| options.get("accuratetext").map(|value| value == "1"))
+                .unwrap_or(false)
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
@@ -202,24 +335,50 @@ impl Ini {
         &mut self.sections[index].1
     }
 
-    pub fn resolve(&self, name: &str) -> Result<Options> {
+    fn merged(&self, name: &str) -> Result<Options> {
         let options = self.section(name)?;
         let mut merged = Options::new();
-        if let Some(styles) = options.get("meterstyle") {
-            for style in self
-                .expand(styles, name)?
-                .split('|')
-                .filter(|s| !s.trim().is_empty())
-            {
-                merged.extend(self.section(style.trim())?.clone());
+        let inherit = options
+            .get("@inherit")
+            .map(|raw| self.expand(raw, name))
+            .transpose()?
+            .filter(|raw| !raw.trim().is_empty());
+        let parents = match inherit {
+            Some(parents) => Some(parents),
+            None if options.contains_key("meter") => options
+                .get("meterstyle")
+                .map(|raw| self.expand(raw, name))
+                .transpose()?,
+            None => None,
+        };
+        if let Some(parents) = parents {
+            for parent in parents.split('|').filter(|s| !s.trim().is_empty()) {
+                merged.extend(
+                    self.section(parent.trim())?
+                        .iter()
+                        .filter(|(key, _)| {
+                            !matches!(key.as_str(), "meter" | "measure" | "@inherit")
+                        })
+                        .map(|(key, value)| (key.clone(), value.clone())),
+                );
             }
         }
         merged.extend(options.clone());
+        Ok(merged)
+    }
+
+    pub(crate) fn resolve_raw(&self, name: &str, section_variables: bool) -> Result<Options> {
+        let mut merged = self.merged(name)?;
         for value in merged.values_mut() {
             if value.contains(['#', '%']) {
-                *value = self.expand(value, name)?;
+                *value = self.expand_mode(value, name, section_variables)?;
             }
         }
+        Ok(merged)
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<Options> {
+        let mut merged = self.resolve_raw(name, true)?;
         if crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "webparser")
             && let Some(dir) = self.builtins.get("currentpath")
         {
@@ -249,6 +408,17 @@ impl Ini {
         if crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "dragdrop")
             && let Some(dir) = self.builtins.get("currentpath")
             && let Some(path) = merged.get_mut("path")
+            && !path.is_empty()
+            && !Path::new(path.as_str()).is_absolute()
+        {
+            *path = Path::new(dir)
+                .join(path.as_str())
+                .to_string_lossy()
+                .into_owned();
+        }
+        if crate::measure::measure_type(&merged).is_ok_and(|kind| kind == "nowplaying")
+            && let Some(dir) = self.builtins.get("currentpath")
+            && let Some(path) = merged.get_mut("playerpath")
             && !path.is_empty()
             && !Path::new(path.as_str()).is_absolute()
         {
@@ -343,6 +513,25 @@ impl Ini {
             .insert("$skinvisible".into(), u8::from(visible).to_string());
     }
 
+    pub fn set_config_editor(&mut self, editor: String) {
+        self.builtins.insert("configeditor".into(), editor);
+    }
+
+    pub fn set_z_pos(&mut self, z: i8) {
+        self.builtins
+            .insert("currentconfigzpos".into(), z.to_string());
+        self.builtins.insert("$skinzpos".into(), z.to_string());
+    }
+
+    pub fn set_window_position(&mut self, x: i32, y: i32) {
+        for (key, value) in [("x", x), ("y", y)] {
+            self.builtins
+                .insert(format!("currentconfig{key}"), value.to_string());
+            self.builtins
+                .insert(format!("$skin{key}"), value.to_string());
+        }
+    }
+
     pub fn extent(&mut self, width: f32, height: f32) {
         for (key, value) in [("width", width), ("height", height)] {
             self.builtins
@@ -372,6 +561,18 @@ impl Ini {
     }
 
     pub(crate) fn expand(&self, input: &str, section: &str) -> Result<String> {
+        self.expand_mode(input, section, true)
+    }
+
+    pub(crate) fn expand_variables(&self, input: &str, section: &str) -> Result<String> {
+        self.expand_mode(input, section, false)
+    }
+
+    fn expand_mode(&self, input: &str, section: &str, section_variables: bool) -> Result<String> {
+        let current =
+            (!section_variables && !section.is_empty() && input.contains("[#CURRENTSECTION]"))
+                .then(|| input.replace("[#CURRENTSECTION]", self.spelling(section)));
+        let input = current.as_deref().unwrap_or(input);
         let mut output = String::new();
         let variables = self.section("variables").ok();
         let mut stack = vec![input];
@@ -399,6 +600,8 @@ impl Ini {
                 output.push('#');
             } else if key == "currentsection" {
                 output.push_str(self.spelling(section));
+            } else if key == "configeditor" {
+                output.push_str(&crate::config::config_editor());
             } else if let Some(value) = self.builtins.get(&key) {
                 output.push_str(value);
             } else if let Some(value) = variables.and_then(|v| v.get(&key)) {
@@ -411,7 +614,12 @@ impl Ini {
             }
         }
         if output.contains('%') {
-            return environment::expand(&output, !self.syntax_v2);
+            if section_variables {
+                return environment::expand(&output, !self.syntax_v2);
+            }
+            if !self.syntax_v2 {
+                return environment::expand_legacy(&output);
+            }
         }
         Ok(output)
     }

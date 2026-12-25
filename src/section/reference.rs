@@ -3,30 +3,101 @@ use crate::{
     measure::{Reading, Readings},
 };
 
+pub trait CustomResolver {
+    fn custom_function(
+        &self,
+        caller: &str,
+        measure: &str,
+        function: &str,
+        args: &[String],
+    ) -> Option<String>;
+
+    fn inline_lua(
+        &self,
+        _caller: &str,
+        _measure: &str,
+        _function: &str,
+        _raw_args: &str,
+    ) -> Option<String> {
+        None
+    }
+
+    fn inline_lua_variable(&self, _caller: &str, _measure: &str, _name: &str) -> Option<String> {
+        None
+    }
+}
+
 pub fn expand(input: &str, values: &Readings, ini: &Ini) -> String {
-    expand_option(input, values, ini, &mut false)
+    expand_option_with("", input, values, ini, &mut false, None)
 }
 
-pub(super) fn expand_option(
+pub fn expand_in(caller: &str, input: &str, values: &Readings, ini: &Ini) -> String {
+    expand_option_with(caller, input, values, ini, &mut false, None)
+}
+
+pub fn expand_custom_in(
+    caller: &str,
     input: &str,
     values: &Readings,
     ini: &Ini,
-    geometry: &mut bool,
+    custom: &dyn CustomResolver,
 ) -> String {
-    expand_with(input, values, ini, geometry, None)
+    expand_option_with(caller, input, values, ini, &mut false, Some(custom))
 }
 
-pub fn expand_input(input: &str, values: &Readings, ini: &Ini, field: Option<&[String]>) -> String {
-    expand_with(input, values, ini, &mut false, field)
-}
-
-fn expand_with(
+pub(super) fn expand_option_with(
+    caller: &str,
     input: &str,
     values: &Readings,
     ini: &Ini,
     geometry: &mut bool,
+    custom: Option<&dyn CustomResolver>,
+) -> String {
+    expand_with(
+        &Expansion {
+            caller,
+            values,
+            ini,
+            field: None,
+            custom,
+        },
+        input,
+        geometry,
+        0,
+    )
+}
+
+pub fn expand_input_with(
+    caller: &str,
+    input: &str,
+    values: &Readings,
+    ini: &Ini,
     field: Option<&[String]>,
+    custom: Option<&dyn CustomResolver>,
 ) -> String {
+    expand_with(
+        &Expansion {
+            caller,
+            values,
+            ini,
+            field,
+            custom,
+        },
+        input,
+        &mut false,
+        0,
+    )
+}
+
+struct Expansion<'a> {
+    caller: &'a str,
+    values: &'a Readings,
+    ini: &'a Ini,
+    field: Option<&'a [String]>,
+    custom: Option<&'a dyn CustomResolver>,
+}
+
+fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth: usize) -> String {
     if !input.contains('[') {
         return input.to_owned();
     }
@@ -42,7 +113,7 @@ fn expand_with(
             && let Some(at) = positions.pop()
         {
             let name = &out[at + 1..];
-            let capture = field.and_then(|values| {
+            let capture = context.field.and_then(|values| {
                 let key = name.to_ascii_lowercase();
                 let index = if key == "$input" {
                     Some(0)
@@ -53,7 +124,21 @@ fn expand_with(
                 };
                 index.map(|i| values.get(i).cloned().unwrap_or_default())
             });
-            if let Some(v) = capture.or_else(|| resolve(name, values, ini, geometry)) {
+            if let Some(v) = capture.or_else(|| {
+                resolve(
+                    context.caller,
+                    name,
+                    context.values,
+                    context.ini,
+                    geometry,
+                    context.custom,
+                )
+            }) {
+                let v = if depth < 10 && (name.starts_with('#') || name.starts_with('&')) {
+                    expand_with(context, &v, geometry, depth + 1)
+                } else {
+                    v
+                };
                 if at.saturating_add(v.len()) > 8 * 1024 * 1024 {
                     return input.to_owned();
                 }
@@ -67,7 +152,14 @@ fn expand_with(
     out
 }
 
-fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Option<String> {
+fn resolve(
+    caller: &str,
+    name: &str,
+    values: &Readings,
+    ini: &Ini,
+    geometry: &mut bool,
+    custom: Option<&dyn CustomResolver>,
+) -> Option<String> {
     if let Some(literal) = name.strip_prefix('*').and_then(|n| n.strip_suffix('*')) {
         return Some(format!("[{literal}]"));
     }
@@ -90,6 +182,9 @@ fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Opt
         return ini.variable(&name.to_ascii_lowercase()).map(str::to_owned);
     }
     if let Some(key) = name.strip_prefix('#') {
+        if key.eq_ignore_ascii_case("currentsection") {
+            return (!caller.is_empty()).then(|| ini.spelling(caller).to_owned());
+        }
         return ini.variable(&key.to_ascii_lowercase()).map(str::to_owned);
     }
     let name = name.strip_prefix('&').unwrap_or(name);
@@ -115,19 +210,132 @@ fn resolve(name: &str, values: &Readings, ini: &Ini, geometry: &mut bool) -> Opt
         reading
             .text
             .clone()
-            .unwrap_or_else(|| reading.value.to_string())
+            .unwrap_or_else(|| crate::formula::format_result(reading.value))
     };
     let Some(params) = params else {
         return Some(text());
     };
+    if params.contains('(') {
+        if let Some((function, raw_args)) = inline_call(params)
+            && let Some(value) =
+                custom.and_then(|custom| custom.inline_lua(caller, &key, function, raw_args))
+        {
+            return Some(value);
+        }
+    } else if !numeric_modifier(params)
+        && let Some(variable) = inline_variable_name(params)
+        && let Some(value) =
+            custom.and_then(|custom| custom.inline_lua_variable(caller, &key, variable))
+    {
+        return Some(value);
+    }
+    if let Some((function, args)) = custom_call(params) {
+        return custom.and_then(|custom| custom.custom_function(caller, &key, function, &args));
+    }
     let params = params.to_ascii_lowercase();
     match params.as_str() {
         "timestamp" => Some(reading.timestamp.unwrap_or_default().to_string()),
         "percent" => Some(format!("{:.0}", reading.fraction * 100.)),
-        "encodeurl" => Some(encode(&text())),
-        "escaperegexp" => Some(escape(&text())),
+        "encodeurl" => Some(encode(reading.text.as_deref().unwrap_or(""))),
+        "escaperegexp" => Some(escape(reading.text.as_deref().unwrap_or(""))),
         _ => numeric(reading, &params),
     }
+}
+
+fn inline_call(params: &str) -> Option<(&str, &str)> {
+    let open = params.find('(')?;
+    let function = params[..open].trim();
+    if function.is_empty() {
+        return None;
+    }
+    let close = params.rfind(')')?;
+    (close >= open).then_some((function, &params[open + 1..close]))
+}
+
+fn inline_variable_name(params: &str) -> Option<&str> {
+    let name = params.trim();
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    if !(first.is_alphabetic() || first == '_')
+        || !chars.all(|ch| ch.is_alphanumeric() || ch == '_')
+    {
+        return None;
+    }
+    Some(name)
+}
+
+fn numeric_modifier(params: &str) -> bool {
+    let lower = params.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "timestamp" | "percent" | "encodeurl" | "escaperegexp"
+    ) {
+        return true;
+    }
+    let (kind, args) = params.split_once(':').unwrap_or((params, ""));
+    let minmax = kind.eq_ignore_ascii_case("minvalue") || kind.eq_ignore_ascii_case("maxvalue");
+    let fields = if minmax { args } else { params };
+    if fields.trim().is_empty() {
+        return true;
+    }
+    for field in fields.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(divisor) = field.strip_prefix('/') {
+            match divisor.trim().parse::<f64>() {
+                Ok(scale) if scale.is_finite() && scale != 0. => {}
+                _ => return false,
+            }
+        } else if field == "%" {
+            if minmax {
+                return false;
+            }
+        } else if field.parse::<i32>().is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn custom_call(params: &str) -> Option<(&str, Vec<String>)> {
+    let open = params.find('(')?;
+    let function = params[..open].trim();
+    if function.is_empty() {
+        return None;
+    }
+    let args = params[open + 1..].trim_end().strip_suffix(')')?;
+    Some((function, custom_args(args)))
+}
+
+fn custom_args(raw: &str) -> Vec<String> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                current.push(ch);
+            }
+            ',' if !quoted => {
+                args.push(strip_quotes(&current));
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    args.push(strip_quotes(&current));
+    args
+}
+
+fn strip_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(trimmed)
+        .to_owned()
 }
 
 fn numeric(reading: &Reading, params: &str) -> Option<String> {
@@ -195,19 +403,30 @@ mod tests {
     fn numeric_references_distinguish_the_display_and_the_underlying_value() -> anyhow::Result<()> {
         let mut ini = Ini::parse(b"[Variables]\nPrefix=Level\n[Dummy]\nText=Title")?;
         ini.meters.insert("bar".into(), [4, 6, 80, 7]);
-        let values = Readings::from([(
-            "level".into(),
-            Reading {
-                text: Some("Level: low".into()),
-                value: 1234.567,
-                min: -100.,
-                max: 4096.,
-                fraction: 0.125,
-                ..Reading::default()
-            },
-        )]);
+        let values = Readings::from([
+            (
+                "level".into(),
+                Reading {
+                    text: Some("Level: low".into()),
+                    value: 1234.567,
+                    min: -100.,
+                    max: 4096.,
+                    fraction: 0.125,
+                    ..Reading::default()
+                },
+            ),
+            (
+                "third".into(),
+                Reading {
+                    value: 1. / 3.,
+                    ..Reading::default()
+                },
+            ),
+        ]);
         for (input, expected) in [
             ("[Level] / [Level:]", "Level: low / 1234.567"),
+            ("[Third] / [Third:]", "0.33333 / 0.3333333333"),
+            ("[Third:EncodeURL] [Third:EscapeRegExp]", " "),
             ("[&LeVel:%,3]", "12.500"),
             ("[Level:/1000,2]", "1.23"),
             ("[Level:MaxValue:/1024,1] [Level:MinValue]", "4.0 -100"),
@@ -271,5 +490,21 @@ mod tests {
             r"夏 \(\+\) \[x]"
         );
         assert_eq!(expand("[Query]", &values, &ini), "夏 (+) [x]");
+    }
+
+    #[test]
+    fn new_style_variables_resolve_nested_values_and_current_section() -> anyhow::Result<()> {
+        let ini = Ini::parse(b"[Variables]\nOuter=[#Inner]\nInner=Done")?;
+        let values = Readings::default();
+        assert_eq!(expand_in("Target", "[#Outer]", &values, &ini), "Done");
+        assert_eq!(
+            expand_in("Target", "[#CURRENTSECTION]", &values, &ini),
+            "Target"
+        );
+        assert_eq!(
+            expand("[#CURRENTSECTION]", &values, &ini),
+            "[#CURRENTSECTION]"
+        );
+        Ok(())
     }
 }

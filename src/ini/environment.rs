@@ -7,7 +7,7 @@ pub(crate) fn lookup(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-pub(super) fn expand(input: &str, legacy: bool) -> Result<String> {
+fn expand_mode(input: &str, non_bracketed: bool, bracketed_allowed: bool) -> Result<String> {
     let mut output = String::new();
     let mut copied = 0;
     for (i, _) in input.match_indices('%') {
@@ -15,7 +15,7 @@ pub(super) fn expand(input: &str, legacy: bool) -> Result<String> {
             continue;
         }
         let bracketed = input[..i].ends_with('[');
-        if !legacy && !bracketed {
+        if bracketed && !bracketed_allowed || !bracketed && !non_bracketed {
             continue;
         }
         let tail = &input[i + 1..];
@@ -38,10 +38,19 @@ pub(super) fn expand(input: &str, legacy: bool) -> Result<String> {
     Ok(output)
 }
 
+pub(super) fn expand(input: &str, legacy: bool) -> Result<String> {
+    expand_mode(input, legacy, true)
+}
+
+pub(super) fn expand_legacy(input: &str) -> Result<String> {
+    expand_mode(input, true, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ini::Ini, section, skin::Skin};
+    use anyhow::Context;
     use std::{fs, path::Path};
 
     #[test]
@@ -87,6 +96,42 @@ mod tests {
             );
         }
         assert!(Ini::parse(b"[Rainmeter]\nSyntaxVersion=3").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn app_version_accepts_supported_versions_and_rejects_newer_requirements() -> Result<()> {
+        for version in [
+            "0",
+            "4.5.28",
+            "5.0",
+            "5.0.2",
+            "5.0.2.5423",
+            "5000000",
+            "5000002",
+            "(5000000)",
+            "5abc",
+            "5000002abc",
+            "5abc.0",
+            "invalid",
+        ] {
+            Ini::parse(format!("[Rainmeter]\nAppVersion={version}\n").as_bytes())
+                .with_context(|| format!("expected {version} to be accepted"))?;
+        }
+        for version in [
+            "5.0.2.5424",
+            "5.1",
+            "6.0",
+            "5001000",
+            "6000000",
+            "(6000000)",
+            "6000000abc",
+        ] {
+            assert!(
+                Ini::parse(format!("[Rainmeter]\nAppVersion={version}\n").as_bytes()).is_err(),
+                "expected {version} to be rejected"
+            );
+        }
         Ok(())
     }
 

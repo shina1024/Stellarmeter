@@ -142,7 +142,83 @@ mod tests {
         let opts = ini.resolve("Percent")?;
         assert_eq!(opts["fontcolor"], "98E2C3");
         assert_eq!(opts["w"], "(304 - 2 * 18)");
+        assert!(
+            ini.variable("programpath")
+                .is_some_and(|path| path.ends_with('\\'))
+        );
+        assert!(
+            ini.variable("pluginspath")
+                .is_some_and(|path| path.ends_with("Plugins\\"))
+        );
+        assert!(
+            ini.variable("programdrive")
+                .is_some_and(|path| !path.is_empty())
+        );
+        assert!(
+            ini.variable("configeditor")
+                .is_some_and(|path| !path.is_empty())
+        );
         Ok(())
+    }
+
+    #[test]
+    fn inherit_merges_parents_in_order_and_does_not_inherit_identity() -> Result<()> {
+        let ini = Ini::parse(
+            b"[First]\nMeter=Image\nText=parent\nFontColor=FF0000\nFontFace=First\n\
+              [Second]\nFontColor=00FF00\nStringStyle=Italic\n\
+              [Child]\nMeter=String\nMeterStyle=First\n@Inherit=First|Second\nText=child\n\
+              [Fallback]\nMeter=String\n@Inherit=\nMeterStyle=First\n\
+              [Grand]\nFontSize=20\n[Parent]\n@Inherit=Grand\nFontFace=Parent\n\
+              [Measure]\nMeasure=Calc\n@Inherit=First|Parent\nFormula=2+2\n\
+              [MeasureLegacy]\nMeasure=Calc\nMeterStyle=First\nFormula=3+3\n",
+        )?;
+        let child = ini.resolve("Child")?;
+        assert_eq!(child["text"], "child");
+        assert_eq!(child["fontcolor"], "00FF00");
+        assert_eq!(child["fontface"], "First");
+        assert_eq!(child["stringstyle"], "Italic");
+        assert_eq!(child["meter"], "String");
+        let fallback = ini.resolve("Fallback")?;
+        assert_eq!(fallback["fontcolor"], "FF0000");
+        assert_eq!(fallback["fontface"], "First");
+        let measure = ini.resolve("Measure")?;
+        assert_eq!(measure["formula"], "2+2");
+        assert_eq!(measure["fontface"], "Parent");
+        assert_eq!(measure["measure"], "Calc");
+        assert!(!measure.contains_key("fontsize"));
+        let legacy = ini.resolve("MeasureLegacy")?;
+        assert_eq!(legacy["formula"], "3+3");
+        assert!(!legacy.contains_key("fontcolor"));
+        Ok(())
+    }
+
+    #[test]
+    fn currentsection_in_inherited_options_uses_the_child_name() -> Result<()> {
+        let ini = Ini::parse(b"[Parent]\nText=#CURRENTSECTION#\n[Child]\n@Inherit=Parent\n")?;
+        assert_eq!(ini.resolve("Child")?["text"], "Child");
+        Ok(())
+    }
+
+    #[test]
+    fn config_editor_variable_expands_to_a_command() -> Result<()> {
+        let ini = Ini::parse(b"[Child]\nText=#CONFIGEDITOR#\n")?;
+        assert!(!ini.resolve("Child")?["text"].trim().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn program_drive_extracts_disk_and_unc_roots() {
+        use crate::ini::program_drive;
+        use std::path::Path;
+        assert_eq!(
+            program_drive(Path::new(r"C:\Program Files\App")),
+            Some("C:".into())
+        );
+        assert_eq!(
+            program_drive(Path::new(r"\\server\share\App")),
+            Some(r"\\server\share\".into())
+        );
+        assert_eq!(program_drive(Path::new(r"relative\path")), None);
     }
 
     #[test]

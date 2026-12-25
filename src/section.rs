@@ -4,7 +4,7 @@ use crate::{
     measure::Readings,
 };
 use anyhow::{Context, Result, ensure};
-pub use reference::{expand, expand_input};
+pub use reference::{CustomResolver, expand, expand_custom_in, expand_in, expand_input_with};
 use std::path::PathBuf;
 
 pub struct Section {
@@ -17,8 +17,18 @@ pub struct Section {
 }
 
 impl Section {
+    #[cfg(test)]
     pub fn new(ini: &Ini, name: &str, values: &Readings) -> Result<Self> {
-        let (options, references_geometry) = resolved(ini, name, values)?;
+        Self::new_with_custom(ini, name, values, None)
+    }
+
+    pub fn new_with_custom(
+        ini: &Ini,
+        name: &str,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<Self> {
+        let (options, references_geometry) = resolved(ini, name, values, custom)?;
         let default_divider = default_update_divider(ini)?;
         Ok(Self {
             name: name.into(),
@@ -34,12 +44,13 @@ impl Section {
         &mut self,
         ini: &Ini,
         values: &Readings,
+        custom: Option<&dyn CustomResolver>,
         parse: impl FnOnce(&Options) -> Result<T>,
     ) -> Result<Option<T>> {
         if !self.dirty && !self.enabled("dynamicvariables") {
             return Ok(None);
         }
-        let (options, references_geometry) = resolved(ini, &self.name, values)?;
+        let (options, references_geometry) = resolved(ini, &self.name, values, custom)?;
         self.references_geometry = references_geometry;
         if self.options == options {
             self.dirty = false;
@@ -47,7 +58,11 @@ impl Section {
         }
         let parsed = parse(&options).with_context(|| format!("[{}]", self.name))?;
         let mut schedule = Schedule::parse_with_default(&options, self.default_divider)?;
-        schedule.reset();
+        if schedule.divider == self.schedule.divider {
+            schedule.remaining = self.schedule.remaining;
+        } else {
+            schedule.force_ready();
+        }
         self.schedule = schedule;
         self.options = options;
         self.dirty = false;
@@ -80,6 +95,14 @@ impl Section {
         } else {
             self.schedule.due()
         }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.schedule.ready()
+    }
+
+    pub fn force_ready(&mut self) {
+        self.schedule.force_ready();
     }
 
     pub fn advance(&mut self, skipped: u64) {
@@ -159,6 +182,16 @@ impl Schedule {
         self.remaining = u32::try_from(self.divider).ok().map(|n| n - 1);
     }
 
+    pub fn ready(&self) -> bool {
+        self.remaining == Some(0)
+    }
+
+    pub fn force_ready(&mut self) {
+        if self.remaining.is_some() {
+            self.remaining = Some(0);
+        }
+    }
+
     pub fn due(&mut self) -> bool {
         match self.remaining {
             None => false,
@@ -177,8 +210,7 @@ impl Schedule {
         if self.divider > 0
             && let Some(remaining) = self.remaining
         {
-            let divider = self.divider as u64;
-            self.remaining = Some(((remaining as u64 + skipped % divider) % divider) as u32);
+            self.remaining = Some(u64::from(remaining).saturating_sub(skipped) as u32);
         }
     }
 }
@@ -199,7 +231,12 @@ fn default_update_divider(ini: &Ini) -> Result<i32> {
     Ok(divider)
 }
 
-fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)> {
+fn resolved(
+    ini: &Ini,
+    name: &str,
+    values: &Readings,
+    custom: Option<&dyn CustomResolver>,
+) -> Result<(Options, bool)> {
     let mut geometry = false;
     let mut options = ini.resolve(name)?;
     let kind = crate::measure::measure_type(&options).ok();
@@ -227,10 +264,19 @@ fn resolved(ini: &Ini, name: &str, values: &Readings) -> Result<(Options, bool)>
                 .ends_with("action")
             && value.contains('[')
         {
-            *value = reference::expand_option(value, values, ini, &mut geometry);
+            *value = reference::expand_option_with(name, value, values, ini, &mut geometry, custom);
         }
     }
     Ok((options, geometry))
+}
+
+pub(crate) fn resolve_with_custom(
+    ini: &Ini,
+    name: &str,
+    values: &Readings,
+    custom: Option<&dyn CustomResolver>,
+) -> Result<Options> {
+    Ok(resolved(ini, name, values, custom)?.0)
 }
 
 #[cfg(test)]
