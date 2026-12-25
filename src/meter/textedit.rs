@@ -6,6 +6,18 @@ use super::{Label, color};
 use crate::{formula::number, ini::Options, measure::Readings, pattern::InputMask};
 use anyhow::{Context, Result, bail, ensure};
 
+fn system_selection_color() -> u32 {
+    let color = unsafe {
+        windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::COLOR_HIGHLIGHT)
+    };
+    u32::from_be_bytes([
+        (color & 0xff) as u8,
+        ((color >> 8) & 0xff) as u8,
+        ((color >> 16) & 0xff) as u8,
+        128,
+    ])
+}
+
 pub struct Field {
     pub state: State,
     initial: String,
@@ -113,7 +125,7 @@ impl Field {
             read_only: get("readonly") == "1",
             password: get("password") == "1",
             caret_color: color(opts, "caretcolor", label.color)?,
-            selection_color: color(opts, "selectioncolor", 0x0078d780)?,
+            selection_color: color(opts, "selectioncolor", system_selection_color())?,
             border_color: color(opts, "focusbordercolor", 0)?,
             border,
             mask,
@@ -189,5 +201,22 @@ impl Field {
             captures.push(text.clone());
         }
         Ok(captures)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_caret_uses_font_color_and_selection_uses_system_highlight() -> Result<()> {
+        let opts = Options::from([("fontcolor".into(), "112233".into())]);
+        let values = Readings::new();
+        let mut label = Label::parse(&opts, &values)?;
+        let field = Field::parse(&opts, &values, &mut label)?;
+        assert_eq!(field.caret_color, 0x112233ff);
+        assert_eq!(field.selection_color, system_selection_color());
+        assert_eq!(field.selection_color & 255, 128);
+        Ok(())
     }
 }

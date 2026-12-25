@@ -32,11 +32,24 @@ impl Batch {
 
     pub fn prompt(self, action: String, overrides: Options, skin: &mut Skin) -> Result<Prompt> {
         let mut opts = options(skin, &self.name)?.clone();
-        for (key, value) in overrides {
-            opts.insert(
-                key,
-                crate::section::expand(&value, &skin.measures.values, &skin.ini),
-            );
+        let commands = {
+            let resolver = skin.measures.resolver(&skin.ini);
+            for (key, value) in overrides {
+                opts.insert(
+                    key,
+                    crate::section::expand_custom_in(
+                        &self.name,
+                        &value,
+                        &skin.measures.values,
+                        &skin.ini,
+                        &resolver,
+                    ),
+                );
+            }
+            resolver.take_commands()
+        };
+        if !commands.is_empty() {
+            skin.pending_commands.push((self.name.clone(), commands));
         }
         Ok(Prompt {
             name: self.name.clone(),

@@ -4,14 +4,24 @@ mod buffer;
 mod draw;
 mod ime;
 mod layout;
+mod window;
 pub(crate) use self::buffer::Buffer;
 use crate::{Widget, formula::number, meter::color};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, ShapedLine, Window, point, px,
+    AppContext, Bounds, Context, Entity, FocusHandle, Pixels, ShapedLine, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    size,
 };
 use layout::MultiLayout;
 use std::sync::Arc;
+pub use window::EditorWindow;
+
+pub struct Session {
+    entity: Entity<EditorWindow>,
+    window: Option<WindowHandle<EditorWindow>>,
+    dismiss: bool,
+}
 
 pub struct Editor {
     prompt: Prompt,
@@ -119,37 +129,183 @@ fn topmost(opts: &crate::ini::Options) -> Option<bool> {
 }
 
 impl Widget {
-    pub fn begin_edit(
+    pub(crate) fn begin_edit(
         &mut self,
         prompt: Prompt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
+        self.close_editor_silent(window, cx);
         let editor = Editor::new(prompt, cx.focus_handle())?;
-        self.presentation.begin_editor(window, editor.topmost)?;
-        window.activate_window();
-        window.focus(&editor.focus, cx);
-        self.editor = Some(editor);
-        cx.notify();
+        let owner_window = window
+            .window_handle()
+            .downcast::<Widget>()
+            .context("missing skin window")?;
+        let origin = window.bounds().origin + point(editor.x, editor.y);
+        let editor_size = size(editor.width, editor.height);
+        let skin = crate::desktop::bounds(window)?;
+        let scale = window.scale_factor();
+        let desired = (
+            skin.x + (f32::from(editor.x) * scale).round() as i32,
+            skin.y + (f32::from(editor.y) * scale).round() as i32,
+        );
+        let editor_width = (f32::from(editor.width) * scale).round() as i32;
+        let editor_height = (f32::from(editor.height) * scale).round() as i32;
+        let bounds = Bounds::new(origin, editor_size);
+        let center = bounds.center();
+        let display_id = cx
+            .displays()
+            .into_iter()
+            .find(|display| display.bounds().contains(&center))
+            .or_else(|| cx.primary_display())
+            .map(|display| display.id());
+        let topmost = editor
+            .topmost
+            .unwrap_or_else(|| self.presentation.is_topmost());
+        let dismiss = editor.dismiss;
+        let background = editor.background;
+        if !dismiss {
+            crate::desktop::set_enabled(window, false)?;
+        }
+        let entity = cx.new(|cx| EditorWindow::new(editor, owner_window, cx));
+        self.editor = Some(Session {
+            entity: entity.clone(),
+            window: None,
+            dismiss,
+        });
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id,
+            titlebar: Some(TitlebarOptions {
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            focus: true,
+            show: true,
+            kind: WindowKind::PopUp,
+            is_resizable: false,
+            is_minimizable: false,
+            is_movable: false,
+            window_min_size: Some(size(px(1.), px(1.))),
+            window_background: if background & 255 < 255 {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
+            ..Default::default()
+        };
+        let session_entity = entity.clone();
+        let opening = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Stellarmeter InputText");
+            if let Err(error) = crate::desktop::remove_frame(window) {
+                eprintln!("InputText: {error:#}");
+            }
+            if let Err(error) = crate::desktop::resize_client(window, editor_width, editor_height) {
+                eprintln!("InputText: {error:#}");
+            }
+            if let Err(error) = crate::desktop::move_to(window, desired.0, desired.1) {
+                eprintln!("InputText: {error:#}");
+            }
+            if let Err(error) = crate::desktop::set_topmost(window, topmost) {
+                eprintln!("InputText: {error:#}");
+            }
+            if let Some(focus) = entity.read(cx).focus() {
+                window.focus(&focus, cx);
+            }
+            entity.update(cx, |_, cx| {
+                cx.observe_window_activation(window, EditorWindow::activation_changed)
+                    .detach();
+            });
+            let weak = entity.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = weak.update(cx, |this, cx| this.finish(false, window, cx, true));
+                true
+            });
+            entity
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = opening.await;
+            match result {
+                Ok(handle) => {
+                    if this
+                        .update_in(cx, |widget, window, cx| {
+                            widget.editor_opened(session_entity.clone(), Ok(handle), window, cx);
+                        })
+                        .is_err()
+                    {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+                Err(error) => {
+                    let _ = this.update_in(cx, |widget, window, cx| {
+                        widget.editor_opened(session_entity.clone(), Err(error), window, cx);
+                    });
+                }
+            }
+        })
+        .detach();
         Ok(())
     }
 
-    pub fn dismiss_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor.as_ref().is_some_and(|e| e.dismiss) {
-            self.end_edit(false, window, cx);
+    fn editor_opened(
+        &mut self,
+        entity: Entity<EditorWindow>,
+        result: Result<WindowHandle<EditorWindow>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let matches = self
+            .editor
+            .as_ref()
+            .is_some_and(|session| session.entity == entity);
+        match result {
+            Ok(handle) => {
+                if matches {
+                    if let Some(session) = &mut self.editor {
+                        session.window = Some(handle);
+                    }
+                } else {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            Err(error) => {
+                if matches {
+                    let dismiss = self.editor.take().is_some_and(|session| session.dismiss);
+                    if !dismiss && let Err(error) = crate::desktop::set_enabled(window, true) {
+                        eprintln!("InputText: {error:#}");
+                    }
+                }
+                eprintln!("InputText: {error:#}");
+            }
         }
     }
 
-    fn end_edit(&mut self, submit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.take() else {
+    pub(crate) fn finish_edit(
+        &mut self,
+        editor_window: Entity<EditorWindow>,
+        editor: Editor,
+        submit: bool,
+        activate_owner: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let matches = self
+            .editor
+            .as_ref()
+            .is_some_and(|session| session.entity == editor_window);
+        if !matches {
             return;
-        };
-        if let Err(error) = self.presentation.end_editor(window) {
+        }
+        self.editor = None;
+        if !editor.dismiss
+            && let Err(error) = crate::desktop::set_enabled(window, true)
+        {
             eprintln!("InputText: {error:#}");
         }
-        window.blur(cx);
-        cx.notify();
+        if activate_owner {
+            window.activate_window();
+        }
         if submit {
             match self
                 .skin
@@ -161,71 +317,52 @@ impl Widget {
         } else if let Some(command) = editor.dismiss_action {
             self.run_action(&editor.prompt.name, &command, window, cx);
         }
+        cx.notify();
     }
 
-    fn edit_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
+    pub(crate) fn dismiss_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.editor.take() else {
             return;
         };
-        if editor.buffer.marked.is_some() {
+        if !session.dismiss {
+            self.editor = Some(session);
             return;
         }
-        let modifiers = e.keystroke.modifiers;
-        let key = e.keystroke.key.as_str();
-        let shift = modifiers.shift;
-        match (modifiers.control, key) {
-            (true, "enter") if editor.buffer.multiline => {
-                editor.buffer.replace(None, "\n");
-                editor.caret_line = None;
-            }
-            (false, "enter") => self.end_edit(true, window, cx),
-            (false, "escape") => self.end_edit(false, window, cx),
-            (false, "backspace" | "delete") => {
-                editor.buffer.delete(key == "backspace");
-                editor.caret_line = None;
-            }
-            (false, "left" | "right") => {
-                editor.buffer.navigate(key == "left", shift);
-                editor.caret_line = None;
-            }
-            (false, "up" | "down") if editor.buffer.multiline => {
-                editor.move_vertical(key == "up", shift)
-            }
-            (false, "home") => editor.move_line_edge(true, shift),
-            (false, "end") => editor.move_line_edge(false, shift),
-            (true, "home") => {
-                editor.buffer.move_caret(0, shift);
-                editor.caret_line = None;
-            }
-            (true, "end") => {
-                editor.buffer.move_caret(editor.buffer.text.len(), shift);
-                editor.caret_line = None;
-            }
-            (true, "a") => {
-                editor.buffer.anchor = 0;
-                editor.buffer.caret = editor.buffer.text.len();
-                editor.caret_line = None;
-            }
-            (true, "c" | "x") if !editor.password && !editor.buffer.selection().is_empty() => {
-                cx.write_to_clipboard(ClipboardItem::new_string(
-                    editor.buffer.text[editor.buffer.selection()].to_owned(),
-                ));
-                if key == "x" {
-                    editor.buffer.replace(None, "");
-                    editor.caret_line = None;
-                }
-            }
-            (true, "v") => {
-                if let Some(value) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    editor.buffer.replace(None, &value);
-                    editor.caret_line = None;
-                }
-            }
-            _ => return,
+        let editor = session.entity.update(cx, |editor_window, _| {
+            editor_window.closing = true;
+            editor_window.editor.take()
+        });
+        if let Some(handle) = session.window {
+            let _ = handle.update(cx, |_, editor_window, _| editor_window.remove_window());
         }
-        cx.stop_propagation();
-        window.prevent_default();
+        let Some(editor) = editor else {
+            return;
+        };
+        if let Some(command) = editor.dismiss_action {
+            self.run_action(&editor.prompt.name, &command, window, cx);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn close_editor_silent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.editor.take() else {
+            return;
+        };
+        let modal = session.entity.update(cx, |editor_window, _| {
+            let modal = editor_window
+                .editor
+                .as_ref()
+                .is_some_and(|editor| !editor.dismiss);
+            editor_window.editor = None;
+            editor_window.closing = true;
+            modal
+        });
+        if modal && let Err(error) = crate::desktop::set_enabled(window, true) {
+            eprintln!("InputText: {error:#}");
+        }
+        if let Some(handle) = session.window {
+            let _ = handle.update(cx, |_, editor_window, _| editor_window.remove_window());
+        }
     }
 }
 

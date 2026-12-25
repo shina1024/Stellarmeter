@@ -52,6 +52,7 @@ impl Skin {
         name: &str,
         command: TextEdit,
         work: &mut Work,
+        measure: Option<&crate::meter::TextMeasure<'_>>,
     ) -> Result<()> {
         if matches!(command, TextEdit::Dismiss) {
             return self.dismiss_field(work);
@@ -66,7 +67,8 @@ impl Skin {
         }
         if matches!(command, TextEdit::Reset) {
             self.layers[index].section.dirty = true;
-            self.refresh_layer(index, false)?;
+            self.refresh_layer(index, false, measure)?;
+            work.flush_pending(self)?;
         }
         let field = self.layers[index]
             .meter

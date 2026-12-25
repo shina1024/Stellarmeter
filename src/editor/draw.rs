@@ -1,8 +1,7 @@
 use super::{
-    Editor,
+    Editor, EditorWindow,
     layout::{MultiLayout, Segment},
 };
-use crate::Widget;
 use gpui::{Context, prelude::*, *};
 use std::sync::Arc;
 
@@ -43,25 +42,26 @@ impl Editor {
             TextAlign::Left
         }
     }
+}
 
-    pub fn draw(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Widget>,
-    ) -> impl IntoElement + use<> {
-        let mut font = font(self.family.clone());
-        if self.bold {
+impl EditorWindow {
+    pub(super) fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(editor) = self.editor.as_mut() else {
+            return div().size_full().into_any_element();
+        };
+        let mut font = font(editor.family.clone());
+        if editor.bold {
             font.weight = FontWeight::BOLD;
         }
-        if self.italic {
+        if editor.italic {
             font.style = FontStyle::Italic;
         }
-        let display = if self.password {
-            "*".repeat(self.buffer.text.encode_utf16().count())
+        let display = if editor.password {
+            "*".repeat(editor.buffer.text.encode_utf16().count())
         } else {
-            self.buffer.text.clone()
+            editor.buffer.text.clone()
         };
-        let color: Hsla = rgba(self.foreground).into();
+        let color: Hsla = rgba(editor.foreground).into();
         let run = TextRun {
             font,
             len: display.len(),
@@ -71,23 +71,25 @@ impl Editor {
             strikethrough: None,
         };
         let inset = px(2.);
-        let right = self.right();
-        let range = self.buffer.selection();
+        let right = editor.right();
+        let range = editor.buffer.selection();
         let display_range = (
-            self.display_index(range.start),
-            self.display_index(range.end),
+            editor.display_index(range.start),
+            editor.display_index(range.end),
         );
-        let mark_range = self
-            .buffer
-            .marked
-            .as_ref()
-            .map(|span| (self.display_index(span.start), self.display_index(span.end)));
-        let caret_index = self.display_index(self.buffer.caret);
-        let selection_color = rgba(0x3388ff00 | ((self.background & 255) * 176 / 255));
-        let (painted, selection, marked, caret, scroll, scroll_y) = if self.buffer.multiline {
+        let mark_range = editor.buffer.marked.as_ref().map(|span| {
+            (
+                editor.display_index(span.start),
+                editor.display_index(span.end),
+            )
+        });
+        let caret_index = editor.display_index(editor.buffer.caret);
+        let selection_color = rgba(0x3388ff00 | ((editor.background & 255) * 176 / 255));
+        let background = editor.background;
+        let (painted, selection, marked, caret, scroll, scroll_y) = if editor.buffer.multiline {
             let lines = match window.text_system().shape_text(
                 display.into(),
-                self.font_size,
+                editor.font_size,
                 &[run],
                 Some(right),
                 None,
@@ -98,46 +100,46 @@ impl Editor {
                     Default::default()
                 }
             };
-            let layout = Arc::new(MultiLayout::new(lines.into_vec(), self.font_size));
+            let layout = Arc::new(MultiLayout::new(lines.into_vec(), editor.font_size));
             let caret =
-                layout.position_for_index(caret_index, self.caret_line, right, self.alignment);
-            let max_scroll = (layout.content_height - self.height).max(px(0.));
-            if caret.y < self.scroll_y {
-                self.scroll_y = caret.y;
+                layout.position_for_index(caret_index, editor.caret_line, right, editor.alignment);
+            let max_scroll = (layout.content_height - editor.height).max(px(0.));
+            if caret.y < editor.scroll_y {
+                editor.scroll_y = caret.y;
             }
-            if caret.y + layout.line_height > self.scroll_y + self.height {
-                self.scroll_y = caret.y + layout.line_height - self.height;
+            if caret.y + layout.line_height > editor.scroll_y + editor.height {
+                editor.scroll_y = caret.y + layout.line_height - editor.height;
             }
-            self.scroll_y = self.scroll_y.max(px(0.)).min(max_scroll);
+            editor.scroll_y = editor.scroll_y.max(px(0.)).min(max_scroll);
             let selection =
-                layout.segments(display_range.0..display_range.1, right, self.alignment);
+                layout.segments(display_range.0..display_range.1, right, editor.alignment);
             let marked = mark_range
-                .map(|(start, end)| layout.segments(start..end, right, self.alignment))
+                .map(|(start, end)| layout.segments(start..end, right, editor.alignment))
                 .unwrap_or_default();
-            self.layout = None;
-            self.multi = Some(layout.clone());
-            self.scroll = px(0.);
+            editor.layout = None;
+            editor.multi = Some(layout.clone());
+            editor.scroll = px(0.);
             (
                 PaintedText::Multi(layout.clone()),
                 selection,
                 marked,
                 caret,
                 px(0.),
-                self.scroll_y,
+                editor.scroll_y,
             )
         } else {
             let line =
                 window
                     .text_system()
-                    .shape_line(display.into(), self.font_size, &[run], None);
+                    .shape_line(display.into(), editor.font_size, &[run], None);
             let caret_x = line.x_for_index(caret_index);
-            self.scroll = (caret_x - right)
-                .max(self.scroll.max(px(0.)).min(caret_x))
+            editor.scroll = (caret_x - right)
+                .max(editor.scroll.max(px(0.)).min(caret_x))
                 .min((line.width - right).max(px(0.)));
             if line.width < right {
-                self.scroll = -(right - line.width) * self.alignment;
+                editor.scroll = -(right - line.width) * editor.alignment;
             }
-            let scroll = self.scroll;
+            let scroll = editor.scroll;
             let (start, end) = (
                 line.x_for_index(display_range.0),
                 line.x_for_index(display_range.1),
@@ -162,9 +164,9 @@ impl Editor {
                 })
                 .unwrap_or_default();
             let caret = point(caret_x - scroll, px(0.));
-            self.layout = Some(line.clone());
-            self.multi = None;
-            self.scroll_y = px(0.);
+            editor.layout = Some(line.clone());
+            editor.multi = None;
+            editor.scroll_y = px(0.);
             (
                 PaintedText::Single(Box::new(line)),
                 selection,
@@ -175,26 +177,22 @@ impl Editor {
             )
         };
         let line_height = match &painted {
-            PaintedText::Single(_) => self.height,
+            PaintedText::Single(_) => editor.height,
             PaintedText::Multi(layout) => layout.line_height,
         };
-        let align = self.text_align();
-        let focus = self.focus.clone();
+        let align = editor.text_align();
+        let focus = editor.focus.clone();
         let entity = cx.entity();
         div()
             .id("input-text")
-            .absolute()
-            .left(self.x)
-            .top(self.y)
-            .w(self.width)
-            .h(self.height)
+            .size_full()
             .occlude()
             .overflow_hidden()
-            .bg(rgba(self.background))
+            .bg(rgba(background))
             .cursor_text()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Widget::edit_key))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.dismiss_editor(window, cx)))
+            .track_focus(&focus)
+            .on_key_down(cx.listener(EditorWindow::edit_key))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -203,17 +201,16 @@ impl Editor {
                         let (offset, line) = if let Some(layout) = &editor.multi {
                             let right = editor.right();
                             let local = point(
-                                event.position.x - editor.x - px(2.),
-                                event.position.y - editor.y + editor.scroll_y,
+                                event.position.x - px(2.),
+                                event.position.y + editor.scroll_y,
                             );
                             let (offset, line) =
                                 layout.hit_position(local, right, editor.alignment);
                             (offset, Some(line))
                         } else if let Some(layout) = &editor.layout {
                             (
-                                layout.closest_index_for_x(
-                                    event.position.x - editor.x - px(2.) + editor.scroll,
-                                ),
+                                layout
+                                    .closest_index_for_x(event.position.x - px(2.) + editor.scroll),
                                 None,
                             )
                         } else {
@@ -301,5 +298,6 @@ impl Editor {
                 )
                 .size_full(),
             )
+            .into_any_element()
     }
 }
