@@ -135,6 +135,13 @@ pub fn number(value: &str) -> Result<f64> {
     Ok(n)
 }
 
+pub fn format_result(value: f64) -> String {
+    format!("{value:.5}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +197,12 @@ mod tests {
         }
         assert!(Formula::parse(&"(".repeat(5000)).is_err());
         assert!(Formula::parse(&"1+".repeat(2000)).is_err());
+    }
+
+    #[test]
+    fn formula_results_use_upstream_five_decimal_formatting() {
+        assert_eq!(format_result(1. / 3.), "0.33333");
+        assert_eq!(format_result(2.), "2");
+        assert_eq!(format_result(1. / 8.), "0.125");
     }
 }
