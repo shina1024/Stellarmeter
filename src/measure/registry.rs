@@ -2,16 +2,31 @@ use super::string::NumberFormat;
 use crate::ini::Options;
 use anyhow::{Result, bail};
 use std::fmt::Write;
+use windows::{
+    Win32::{
+        Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+        System::Registry::{HKEY_PERFORMANCE_DATA, REG_VALUE_TYPE, RegQueryValueExW},
+    },
+    core::PCWSTR,
+};
 use windows_registry::{
     CLASSES_ROOT, CURRENT_CONFIG, CURRENT_USER, Key, LOCAL_MACHINE, Type, USERS, Value,
 };
 
+const MAX_PERFORMANCE_DATA_SIZE: u32 = 64 * 1024 * 1024;
+
 pub struct Registry {
-    root: &'static Key,
+    root: RegistryRoot,
     path: String,
     output: Output,
     delimiter: String,
     number: NumberFormat,
+}
+
+enum RegistryRoot {
+    Standard(&'static Key),
+    PerformanceData,
+    DynData,
 }
 
 enum Output {
@@ -26,11 +41,13 @@ impl Registry {
             .get("reghkey")
             .map_or("HKEY_CURRENT_USER", String::as_str);
         let root = match root.to_ascii_uppercase().as_str() {
-            "HKEY_CURRENT_USER" | "HKCU" => CURRENT_USER,
-            "HKEY_LOCAL_MACHINE" | "HKLM" => LOCAL_MACHINE,
-            "HKEY_CLASSES_ROOT" | "HKCR" => CLASSES_ROOT,
-            "HKEY_CURRENT_CONFIG" | "HKCC" => CURRENT_CONFIG,
-            "HKEY_USERS" | "HKU" => USERS,
+            "HKEY_CURRENT_USER" | "HKCU" => RegistryRoot::Standard(CURRENT_USER),
+            "HKEY_LOCAL_MACHINE" | "HKLM" => RegistryRoot::Standard(LOCAL_MACHINE),
+            "HKEY_CLASSES_ROOT" | "HKCR" => RegistryRoot::Standard(CLASSES_ROOT),
+            "HKEY_CURRENT_CONFIG" | "HKCC" => RegistryRoot::Standard(CURRENT_CONFIG),
+            "HKEY_USERS" | "HKU" => RegistryRoot::Standard(USERS),
+            "HKEY_PERFORMANCE_DATA" | "HKPD" => RegistryRoot::PerformanceData,
+            "HKEY_DYN_DATA" | "HKDD" => RegistryRoot::DynData,
             _ => bail!("unsupported RegHKey {root}"),
         };
         let output = opts.get("outputtype").map_or("Value", String::as_str);
@@ -58,13 +75,75 @@ impl Registry {
     }
 
     fn query(&self) -> Result<(f64, String)> {
-        let key = self.root.open(&self.path)?;
-        let names = match &self.output {
-            Output::Value(name) => return self.decode(key.get_value(name)?),
-            Output::SubKeys => key.keys()?.collect::<Vec<_>>(),
-            Output::Values => key.values()?.map(|(name, _)| name).collect(),
+        match self.root {
+            RegistryRoot::Standard(root) => {
+                let key = root.open(&self.path)?;
+                let names = match &self.output {
+                    Output::Value(name) => return self.decode(key.get_value(name)?),
+                    Output::SubKeys => key.keys()?.collect::<Vec<_>>(),
+                    Output::Values => key.values()?.map(|(name, _)| name).collect(),
+                };
+                Ok((0., names.join(&self.delimiter)))
+            }
+            RegistryRoot::PerformanceData => self.query_performance_data(),
+            RegistryRoot::DynData => Ok(Default::default()),
+        }
+    }
+
+    fn query_performance_data(&self) -> Result<(f64, String)> {
+        let name = match &self.output {
+            Output::Value(name) if !name.is_empty() => name.as_str(),
+            Output::Value(_) if !self.path.is_empty() => self.path.as_str(),
+            _ => return Ok(Default::default()),
         };
-        Ok((0., names.join(&self.delimiter)))
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut buffer_size: u32 = 128;
+        let mut buffer = vec![0u8; buffer_size as usize];
+
+        loop {
+            let mut result_size = buffer_size;
+            let mut value_type = REG_VALUE_TYPE(0);
+            // SAFETY: wide is NUL-terminated UTF-16; buffer is writable for buffer_size bytes;
+            // result_size and value_type are valid output pointers for this synchronous call.
+            let result = unsafe {
+                RegQueryValueExW(
+                    HKEY_PERFORMANCE_DATA,
+                    PCWSTR(wide.as_ptr()),
+                    None,
+                    Some(&mut value_type as *mut REG_VALUE_TYPE),
+                    Some(buffer.as_mut_ptr()),
+                    Some(&mut result_size as *mut u32),
+                )
+            };
+            if result == ERROR_SUCCESS {
+                buffer.truncate(result_size.min(buffer_size) as usize);
+                let mut value = Value::from(buffer.as_slice());
+                value.set_ty(Type::from(value_type.0));
+                return self.decode(value);
+            }
+            if result != ERROR_MORE_DATA {
+                return Ok(Default::default());
+            }
+            if result_size > MAX_PERFORMANCE_DATA_SIZE {
+                return Ok(Default::default());
+            }
+            let next_size = if result_size <= buffer_size {
+                buffer_size.checked_mul(2)
+            } else {
+                Some(
+                    result_size
+                        .max(buffer_size.saturating_mul(2))
+                        .min(MAX_PERFORMANCE_DATA_SIZE),
+                )
+            };
+            let Some(next_size) =
+                next_size.filter(|size| *size > buffer_size && *size <= MAX_PERFORMANCE_DATA_SIZE)
+            else {
+                return Ok(Default::default());
+            };
+            buffer_size = next_size;
+            buffer.resize(buffer_size as usize, 0);
+        }
     }
 
     fn decode(&self, value: Value) -> Result<(f64, String)> {
@@ -162,6 +241,47 @@ mod tests {
         assert_eq!(Registry::parse(&opts)?.read(), (0., None));
         opts.insert("regkey".into(), r"SOFTWARE\StellarmeterMissingKey".into());
         assert_eq!(Registry::parse(&opts)?.read(), (0., None));
+        Ok(())
+    }
+
+    #[test]
+    fn registry_performance_and_dynamic_roots_are_supported() -> Result<()> {
+        for root in ["HKEY_PERFORMANCE_DATA", "HKPD"] {
+            let reg = Registry::parse(&Options::from([("reghkey".into(), root.into())]))?;
+            assert!(matches!(reg.root, RegistryRoot::PerformanceData));
+        }
+        for root in ["HKEY_DYN_DATA", "HKDD"] {
+            let reg = Registry::parse(&Options::from([("reghkey".into(), root.into())]))?;
+            assert!(matches!(reg.root, RegistryRoot::DynData));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn registry_performance_data_queries_global() -> Result<()> {
+        let opts = Options::from([
+            ("reghkey".into(), "HKEY_PERFORMANCE_DATA".into()),
+            ("regvalue".into(), "Global".into()),
+        ]);
+        let (number, text) = Registry::parse(&opts)?.query()?;
+        assert_eq!(number, 0.);
+        assert!(
+            text.starts_with("5000450052004600"),
+            "unexpected prefix {:?}",
+            text.get(..32)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn registry_dynamic_data_returns_default() -> Result<()> {
+        let opts = Options::from([
+            ("reghkey".into(), "HKEY_DYN_DATA".into()),
+            ("regvalue".into(), "PerfData".into()),
+        ]);
+        let reg = Registry::parse(&opts)?;
+        assert_eq!(reg.query()?, (0., String::new()));
+        assert_eq!(reg.read(), (0., None));
         Ok(())
     }
 }
