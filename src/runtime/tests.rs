@@ -81,6 +81,28 @@ fn click_sequence_updates_measure_meter_and_visibility_together() -> Result<()> 
 }
 
 #[test]
+fn set_variable_formats_formulas_and_preserves_invalid_parenthesized_values() -> Result<()> {
+    let mut skin = example()?;
+    for (name, value) in [
+        ("third", "(1/3)"),
+        ("whole", "(2/1)"),
+        ("eighth", "(1/8)"),
+        ("literal", "(not-a-formula)"),
+    ] {
+        skin.execute(
+            &format!("!SetVariable {name} {value}"),
+            "progress",
+            morning(),
+        )?;
+    }
+    assert_eq!(skin.ini.variable("third"), Some("0.33333"));
+    assert_eq!(skin.ini.variable("whole"), Some("2"));
+    assert_eq!(skin.ini.variable("eighth"), Some("0.125"));
+    assert_eq!(skin.ini.variable("literal"), Some("(not-a-formula)"));
+    Ok(())
+}
+
+#[test]
 fn measure_update_does_not_bypass_meter_update() -> Result<()> {
     let mut skin = example()?;
     skin.execute(
@@ -154,6 +176,34 @@ fn forced_measure_update_respects_paused_and_disabled_states() -> Result<()> {
         )?;
         assert_eq!(skin.measures.values["amount"].value, expected);
     }
+    Ok(())
+}
+
+#[test]
+fn disabled_measures_zero_numbers_but_keep_the_previous_string_value() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Str]
+Measure=String
+String=7 Hello
+[Num]
+Measure=Calc
+Formula=7
+[Text]
+Meter=String
+DynamicVariables=1
+Text=[Str]|[Str:]|[Num]|[Num:]
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "text").text, "7 Hello|7|7|7");
+    skin.execute("[!DisableMeasure Str][!Update]", "text", morning())?;
+    assert_eq!(layer(&skin, "text").text, "7 Hello|0|7|7");
+    assert_eq!(skin.measures.values["str"].value, 0.);
+    assert_eq!(skin.measures.values["str"].text.as_deref(), Some("7 Hello"));
     Ok(())
 }
 
@@ -476,6 +526,134 @@ UpdateDivider=1
     assert_eq!(layer(&skin, "label").text, "3");
     skin.window_event(WindowEvent::VisibilityChanged, morning())?;
     assert_eq!(skin.ini.variable("visibility"), Some("1"));
+    Ok(())
+}
+
+#[test]
+fn skipped_invisible_updates_clamp_measure_divider_counters() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Rainmeter]
+Update=1000 | Invisible 2000
+DefaultUpdateDivider=3
+[Count]
+Measure=Loop
+StartValue=0
+EndValue=100
+Increment=1
+[Label]
+Meter=String
+MeasureName=Count
+Text=%1
+UpdateDivider=1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let start = std::time::Instant::now();
+    assert!(skin.tick_scheduled(morning(), start)?.is_some());
+    assert_eq!(skin.measures.values["count"].value, 0.);
+    skin.set_visibility(crate::skin::Visibility::Hidden);
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(100))?
+            .is_none()
+    );
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(200))?
+            .is_none()
+    );
+    assert!(
+        skin.tick_scheduled(morning(), start + std::time::Duration::from_millis(2000))?
+            .is_some()
+    );
+    assert_eq!(skin.measures.values["count"].value, 1.);
+    Ok(())
+}
+
+#[test]
+fn paused_and_disabled_measures_keep_their_update_divider_phase() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Rainmeter]
+Update=-1
+[Paused]
+Measure=Loop
+StartValue=0
+EndValue=100
+Increment=1
+UpdateDivider=3
+[Disabled]
+Measure=Loop
+StartValue=0
+EndValue=100
+Increment=1
+UpdateDivider=3
+[Label]
+Meter=String
+Text=Ready
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 0.);
+    assert_eq!(skin.measures.values["disabled"].value, 0.);
+
+    skin.execute(
+        "[!PauseMeasure Paused][!DisableMeasure Disabled]",
+        "label",
+        morning(),
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 0.);
+    assert_eq!(skin.measures.values["disabled"].value, 0.);
+
+    skin.execute(
+        "[!UnpauseMeasure Paused][!EnableMeasure Disabled]",
+        "label",
+        morning(),
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 0.);
+    assert_eq!(skin.measures.values["disabled"].value, 0.);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 0.);
+    assert_eq!(skin.measures.values["disabled"].value, 0.);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 1.);
+    assert_eq!(skin.measures.values["disabled"].value, 1.);
+
+    skin.execute(
+        "[!PauseMeasure Paused][!UpdateMeasure Paused]",
+        "label",
+        morning(),
+    )?;
+    assert_eq!(skin.measures.values["paused"].value, 1.);
+    skin.execute("[!UnpauseMeasure Paused]", "label", morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["paused"].value, 2.);
+    Ok(())
+}
+
+#[test]
+fn set_option_on_rainmeter_only_updates_dynamic_context_entries() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Rainmeter]
+Update=1000
+ContextTitle=Old
+ContextAction=[!Refresh]
+[Label]
+Meter=String
+Text=Ready
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.execute(
+        "[!SetOption Rainmeter Update -1][!SetOption Rainmeter ContextTitle New]",
+        "label",
+        morning(),
+    )?;
+    assert_eq!(skin.update, Some(std::time::Duration::from_millis(1000)));
+    let entries = skin.context_entries()?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "New");
+    assert_eq!(entries[0].action, "[!Refresh]");
     Ok(())
 }
 

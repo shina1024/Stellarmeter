@@ -1,6 +1,10 @@
 mod driver;
 mod textedit;
-use crate::{bang::Bang, formula::number, skin::Skin};
+use crate::{
+    bang::Bang,
+    formula::{format_result, number},
+    skin::Skin,
+};
 use anyhow::{Context, Result, ensure};
 pub use driver::WindowEvent;
 use driver::Work;
@@ -31,7 +35,13 @@ pub struct Effects {
 }
 
 impl Skin {
-    fn apply(&mut self, bang: Bang, work: &mut Work) -> Result<()> {
+    fn apply(
+        &mut self,
+        bang: Bang,
+        work: &mut Work,
+        clock: crate::measure::Clock,
+        measure: Option<&crate::measure::TextMeasure<'_>>,
+    ) -> Result<()> {
         match bang {
             Bang::Audio(name, action) => {
                 if let Some(updates) = self.measures.audio_action(&name, action)? {
@@ -40,13 +50,18 @@ impl Skin {
                     anyhow::bail!("audio bang requires an Audio measure [{name}]");
                 }
             }
-            Bang::TextEdit(name, command) => self.edit_command(&name, command, work)?,
+            Bang::TextEdit(name, command) => self.edit_command(&name, command, work, measure)?,
             Bang::Host(command) => work.effects.host.push(command),
-            Bang::Window(action) => work.effects.window.push(action),
+            Bang::Window(action) => {
+                if let crate::bang::WindowAction::Move(x, y) = action {
+                    self.ini.set_window_position(x, y);
+                }
+                work.effects.window.push(action);
+            }
             Bang::Write(change) => work.effects.writes.push(change),
             Bang::Variable(key, value) => {
                 let value = if value.starts_with('(') && value.ends_with(')') {
-                    number(&value)?.to_string()
+                    number(&value).map(format_result).unwrap_or(value)
                 } else {
                     value
                 };
@@ -59,14 +74,30 @@ impl Skin {
                 );
                 if matches!(&target, crate::section::Target::Name(name) if name.eq_ignore_ascii_case("rainmeter"))
                 {
-                    self.set_rainmeter_option(&key, &value)?;
+                    if key.starts_with("context") {
+                        self.set_rainmeter_option(&key, &value)?;
+                    }
+                    return Ok(());
                 }
-                let sections = self
+                for layer in self
                     .layers
                     .iter_mut()
-                    .map(|l| &mut l.section)
-                    .chain(self.measures.sections());
-                for section in sections.filter(|s| s.matches(&target)) {
+                    .filter(|layer| layer.section.matches(&target))
+                {
+                    let options = self.ini.section_mut(&layer.section.name);
+                    if value.is_empty() {
+                        options.remove(&key);
+                    } else {
+                        options.insert(key.clone(), value.clone());
+                    }
+                    layer.section.dirty = true;
+                    layer.string_text = None;
+                }
+                for section in self
+                    .measures
+                    .sections()
+                    .filter(|section| section.matches(&target))
+                {
                     let options = self.ini.section_mut(&section.name);
                     if value.is_empty() {
                         options.remove(&key);
@@ -76,6 +107,50 @@ impl Skin {
                     section.dirty = true;
                 }
             }
+            Bang::MeterOption(target, key, value) => {
+                ensure!(
+                    !matches!(key.as_str(), "measure" | "meter"),
+                    "cannot change section type"
+                );
+                let indices: Vec<_> = self
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, layer)| layer.section.matches(&target))
+                    .map(|(index, _)| index)
+                    .collect();
+                for &index in &indices {
+                    let name = self.layers[index].section.name.clone();
+                    let options = self.ini.section_mut(&name);
+                    if value.is_empty() {
+                        options.remove(&key);
+                    } else {
+                        options.insert(key.clone(), value.clone());
+                    }
+                    self.layers[index].section.dirty = true;
+                }
+                for index in indices {
+                    let string_text = self.layers[index].string_text.clone();
+                    let text = self.layers[index].text.clone();
+                    self.refresh_layer(index, false, measure)?;
+                    if string_text.is_some() {
+                        self.layers[index].string_text = string_text;
+                        self.layers[index].text = text;
+                    }
+                }
+                work.flush_pending(self)?;
+            }
+            Bang::MeterText(target, text) => {
+                for layer in self
+                    .layers
+                    .iter_mut()
+                    .filter(|layer| layer.section.matches(&target))
+                {
+                    if matches!(layer.meter.kind, crate::meter::Kind::String(_)) {
+                        layer.string_text = Some(text.clone());
+                    }
+                }
+            }
             Bang::Visibility(target, switch) => {
                 for layer in self
                     .layers
@@ -83,12 +158,20 @@ impl Skin {
                     .filter(|l| l.section.matches(&target))
                 {
                     layer.hidden = switch.apply(layer.hidden);
+                    let hidden = u8::from(layer.hidden).to_string();
+                    layer
+                        .section
+                        .options
+                        .insert("hidden".into(), hidden.clone());
                     self.ini
                         .meters
                         .insert(layer.section.name.clone(), layer.bounds());
                     self.ini
+                        .anchors
+                        .insert(layer.section.name.clone(), layer.anchor());
+                    self.ini
                         .section_mut(&layer.section.name)
-                        .insert("hidden".into(), u8::from(layer.hidden).to_string());
+                        .insert("hidden".into(), hidden);
                 }
             }
             Bang::MeasureState(target, key, switch) => {
@@ -165,7 +248,7 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
-                if !self.command_measure(&name, &action, work)? {
+                if !self.command_measure(&name, &action, work, clock, measure)? {
                     anyhow::bail!("unsupported command on [{name}]");
                 }
             }
@@ -178,9 +261,14 @@ impl Skin {
                     .map(|section| section.name.clone())
                     .collect();
                 for name in names {
-                    if !self.command_measure(&name, &action, work)? {
+                    if !self.command_measure(&name, &action, work, clock, measure)? {
                         eprintln!("!CommandMeasureGroup: [{name}] does not support {action}");
                     }
+                }
+            }
+            Bang::CommandGroupMember(name, action) => {
+                if !self.command_measure(&name, &action, work, clock, measure)? {
+                    eprintln!("!CommandMeasureGroup: [{name}] does not support {action}");
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
@@ -201,7 +289,19 @@ impl Skin {
                 let file = crate::desktop::wallpaper::resolve(&self.ini, &file)?;
                 work.effects.wallpaper = Some(crate::desktop::wallpaper::Request { file, style });
             }
-            Bang::Log(message, level) => eprintln!("[{}] {message}", level.as_str()),
+            Bang::Log(message, level) => {
+                let source = match (
+                    self.ini.variable("currentconfig"),
+                    self.ini.variable("currentfile"),
+                ) {
+                    (Some(config), Some(file)) => format!("{config}\\{file}"),
+                    (Some(config), None) => config.to_owned(),
+                    (None, Some(file)) => file.to_owned(),
+                    (None, None) => "Stellarmeter".into(),
+                };
+                crate::debug::push_log(level.as_str(), source, message.clone());
+                eprintln!("[{}] {message}", level.as_str());
+            }
             Bang::SendKey(key) => work.effects.keys.push(key),
             Bang::EditSkin => {
                 let file = self
@@ -234,7 +334,14 @@ impl Skin {
         Ok(())
     }
 
-    fn command_measure(&mut self, name: &str, action: &str, work: &mut Work) -> Result<bool> {
+    fn command_measure(
+        &mut self,
+        name: &str,
+        action: &str,
+        work: &mut Work,
+        clock: crate::measure::Clock,
+        measure: Option<&crate::measure::TextMeasure<'_>>,
+    ) -> Result<bool> {
         if let Some(result) = self.measures.file_command(&self.ini, name, action)? {
             match result {
                 crate::measure::FileCommand::Open(path) => work.effects.open.push(vec![path]),
@@ -273,6 +380,10 @@ impl Skin {
         if self.measures.nowplaying_command(name, action)? {
             return Ok(true);
         }
+        if let Some(commands) = self.measures.plugin_command(&self.ini, name, action)? {
+            work.script(name, commands)?;
+            return Ok(true);
+        }
         if let Some(updates) = self.measures.run_command(&self.ini, name, action)? {
             work.publish(self, &updates)?;
             return Ok(true);
@@ -283,7 +394,10 @@ impl Skin {
             work.effects
                 .timers
                 .push(crate::timer::command(section, action)?);
-        } else if let Some(commands) = self.measures.script_command(&self.ini, name, action)? {
+        } else if let Some(commands) = self
+            .measures
+            .script_command(&self.ini, name, action, clock, measure)?
+        {
             work.script(name, commands)?;
         } else if crate::measure::measure_type(self.ini.section(name)?)? == "recyclemanager" {
             let Some(command) = crate::recycle::RecycleCommand::parse(action) else {

@@ -103,12 +103,25 @@ impl Widget {
                         };
                         if let Some(command) = command {
                             if input.is_some() {
-                                match widget.skin.execute_input(
-                                    &command,
-                                    &section,
-                                    widget.clock(),
-                                    input.clone(),
-                                ) {
+                                let result = {
+                                    let measure = |label: &crate::meter::Label,
+                                                   text: &str,
+                                                   wrap: Option<f32>,
+                                                   accurate: bool|
+                                     -> anyhow::Result<(f32, f32)> {
+                                        Ok(crate::view::measure_text(
+                                            window, label, text, wrap, accurate,
+                                        ))
+                                    };
+                                    widget.skin.execute_input_measured(
+                                        &command,
+                                        &section,
+                                        widget.clock(),
+                                        input.clone(),
+                                        Some(&measure),
+                                    )
+                                };
+                                match result {
                                     Ok(effects) => widget.apply_effects(effects, window, cx),
                                     Err(error) => {
                                         eprintln!("[{section}] delayed action: {error:#}")

@@ -4,17 +4,21 @@ mod check;
 mod cli;
 mod com;
 mod config;
+mod debug;
 mod desktop;
 mod displays;
 mod editor;
 mod fetch;
 mod fonts;
 mod formula;
+mod gamemode;
 mod host;
 mod ini;
 mod input;
+mod language;
 mod launch;
 mod layer;
+mod layout;
 mod manager;
 mod measure;
 mod meter;
@@ -25,11 +29,14 @@ mod persist;
 mod placement;
 mod raster;
 mod recycle;
+mod restart;
 mod runtime;
 mod section;
 mod skin;
 mod textedit;
+mod theme;
 mod timer;
+mod tray;
 mod vector;
 mod view;
 
@@ -59,7 +66,7 @@ struct Widget {
     tooltips: desktop::Tooltips,
     mouse_capture: Option<input::ActiveMouseCapture>,
     file_drop: input::FileDropState,
-    editor: Option<editor::Editor>,
+    editor: Option<editor::Session>,
     fields: textedit::Fields,
     jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
     pings: std::collections::HashMap<String, (Arc<measure::PingJob>, Task<()>)>,
@@ -79,7 +86,18 @@ impl Widget {
             return;
         }
         let clock = self.clock();
-        match self.skin.tick_scheduled(clock, std::time::Instant::now()) {
+        let result = {
+            let measure = |label: &meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> Result<(f32, f32)> {
+                Ok(view::measure_text(window, label, text, wrap, accurate))
+            };
+            self.skin
+                .tick_scheduled_measured(clock, std::time::Instant::now(), Some(&measure))
+        };
+        match result {
             Ok(Some(effects)) => self.apply_effects(effects, window, cx),
             Ok(None) => {}
             Err(error) => eprintln!("Update failed: {error:#}"),
@@ -108,8 +126,18 @@ impl Widget {
         skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);
         skin.measures.allow_writes = self.flags.allow_write;
+        skin.measures.allow_web = self.flags.allow_web;
         skin.measures.allow_launch = self.flags.allow_launch;
-        let effects = skin.tick(self.clock())?;
+        let effects = {
+            let measure = |label: &meter::Label,
+                           text: &str,
+                           wrap: Option<f32>,
+                           accurate: bool|
+             -> Result<(f32, f32)> {
+                Ok(view::measure_text(window, label, text, wrap, accurate))
+            };
+            skin.tick_measured(self.clock(), Some(&measure))?
+        };
         fonts::load(&skin, cx);
         skin.layout(window)?;
         let image = background::load(&skin)?;
@@ -117,11 +145,11 @@ impl Widget {
         raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
         window.resize(size(px(width), px(height)));
         self.background = image;
-        self.presentation.end_editor(window)?;
-        self.editor = None;
+        self.close_editor_silent(window, cx);
         self.fields = Default::default();
         self.tooltips = Default::default();
         self.mouse_capture = None;
+        crate::input::clear_drop_effect(window);
         self.file_drop = Default::default();
         self.skin.measures.stop_runs();
         self.skin = skin;
@@ -144,30 +172,50 @@ fn system_locale() -> Locale {
         .unwrap_or(Locale::en_US)
 }
 
-fn run_app(start: impl FnOnce(&mut gpui::App) + 'static) {
+fn configure_software_rendering() {
+    let software = !config::GlobalSettings::load().hardware_acceleration;
+    // SAFETY: this runs on the main thread before the GPUI runtime or any worker threads start.
+    unsafe {
+        std::env::set_var(
+            "STELLARMETER_SOFTWARE_RENDERING",
+            if software { "1" } else { "0" },
+        );
+    }
+}
+
+fn run_app(flags: cli::Flags, start: impl FnOnce(&mut gpui::App) + 'static) {
+    gpui_platform_windows::drop_effect::set_drop_effect_provider(Some(Box::new(
+        input::drop_effect_for_window,
+    )));
     let platform = gpui_platform::current_platform(false);
     let fonts = platform.text_system();
     gpui::Application::with_platform(platform).run(move |cx| {
         cx.set_global(view::Fonts(fonts));
-        host::install(cx);
+        host::install(cx, flags);
         start(cx);
     });
 }
 
 fn main() -> Result<()> {
-    let cli = cli::Command::parse(std::env::args_os().skip(1))?;
+    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    restart::wait_if_requested(&mut args)?;
+    let cli = cli::Command::parse(args)?;
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
         cli::Command::Check(path) => check::run(&path)?,
-        cli::Command::Manage(folder, flags) => run_app(move |cx| {
-            manager::open(folder, flags, cx);
-        }),
+        cli::Command::Manage(folder, flags) => {
+            configure_software_rendering();
+            run_app(flags, move |cx| {
+                manager::open(folder, flags, cx);
+            });
+        }
         cli::Command::Show(paths, flags) => {
+            configure_software_rendering();
             let widgets = paths
                 .into_iter()
                 .map(|path| Widget::load(path, flags))
                 .collect::<Result<Vec<_>>>()?;
-            run_app(move |cx| {
+            run_app(flags, move |cx| {
                 host::open_all(widgets, cx);
             });
         }

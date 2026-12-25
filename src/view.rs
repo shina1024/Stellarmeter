@@ -72,10 +72,20 @@ impl Textures {
     }
 }
 
+pub fn measure_text(
+    window: &Window,
+    label: &crate::meter::Label,
+    text: &str,
+    wrap: Option<f32>,
+    accurate: bool,
+) -> (f32, f32) {
+    label::measure(window, label, text, wrap, accurate)
+}
+
 impl Skin {
     pub fn layout(&mut self, window: &Window) -> anyhow::Result<bool> {
         let accurate = self.accurate_text();
-        self.reflow(|label, text, wrap| Ok(label::measure(window, label, text, wrap, accurate)))
+        self.reflow(|label, text, wrap| Ok(measure_text(window, label, text, wrap, accurate)))
     }
 }
 
@@ -108,6 +118,7 @@ impl Widget {
                     .filter_map(|layer| match &layer.meter.kind {
                         Kind::Image(pic) => pic.image.as_ref(),
                         Kind::Shape(shape) => shape.texture.as_ref().map(|t| &t.image),
+                        Kind::Roundline(line) => line.drawing.texture.as_ref().map(|t| &t.image),
                         Kind::Graph(graph) => graph.drawing.texture.as_ref().map(|t| &t.image),
                         Kind::Rotator(hand) => hand.image.as_ref(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
@@ -550,12 +561,9 @@ impl Render for Widget {
             }
             return root.into_any_element();
         }
-        let mut root = self.surface(window, Some(cx));
+        let root = self.surface(window, Some(cx));
         let interactive =
             input::interactive(&self.skin.config) || self.skin.measures.has_mouse_measure();
-        if let Some(editor) = &mut self.editor {
-            root = root.child(editor.draw(window, cx));
-        }
         let has_mouse = self.skin.measures.has_mouse_measure();
         let has_dragdrop = self.skin.measures.has_dragdrop_measure();
         let mut root = if interactive {

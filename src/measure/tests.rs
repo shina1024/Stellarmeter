@@ -14,10 +14,12 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
     let mut reading = Reading::default();
     let mut frame = Frame {
         displays: &Default::default(),
+        ini: &Ini::default(),
         now: Local::now(),
         locale: Locale::en_US,
         counter: 0,
         sample: Sample::default(),
+        allow_web: false,
         allow_launch: false,
     };
     for (free, expected) in [(75, 0.25), (50, 0.25), (25, 0.75)] {
@@ -41,6 +43,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
 fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
     let mut frame = Frame {
         displays: &Default::default(),
+        ini: &Ini::default(),
         now: Local::now(),
         locale: Locale::en_US,
         counter: 0,
@@ -54,6 +57,7 @@ fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
             }),
             ..Default::default()
         },
+        allow_web: false,
         allow_launch: false,
     };
     for (kind, total, expected) in [

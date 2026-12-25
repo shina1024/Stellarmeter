@@ -30,6 +30,6 @@ impl Skin {
         let mut work = Work::default();
         work.batch(prompt.remaining);
         work.action(&prompt.name, &prompt.action)?;
-        work.run(self, clock)
+        work.run(self, clock, None)
     }
 }

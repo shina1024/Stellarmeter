@@ -6,6 +6,27 @@ use crate::{
 use gpui::{AppContext, Context, Window};
 use std::sync::Arc;
 
+fn finish_updates(
+    widget: &mut Widget,
+    window: &Window,
+    updates: Vec<crate::measure::MeasureUpdate>,
+) -> anyhow::Result<Option<Effects>> {
+    let clock = widget.clock();
+    let measure = |label: &crate::meter::Label,
+                   text: &str,
+                   wrap: Option<f32>,
+                   accurate: bool|
+     -> anyhow::Result<(f32, f32)> {
+        Ok(crate::view::measure_text(
+            window, label, text, wrap, accurate,
+        ))
+    };
+    widget
+        .skin
+        .after_fetch_measured(updates, clock, Some(&measure))
+        .map(Some)
+}
+
 pub struct Scanned {
     name: String,
     job: Arc<Scan>,
@@ -32,7 +53,11 @@ impl Widget {
         }
     }
 
-    pub fn finish_scan(&mut self, scan: Scanned) -> anyhow::Result<Option<Effects>> {
+    pub fn finish_scan(
+        &mut self,
+        scan: Scanned,
+        window: &Window,
+    ) -> anyhow::Result<Option<Effects>> {
         let result = scan.result.unwrap_or_else(|error| {
             eprintln!("[{}] File scan: {error:#}", scan.name);
             Snapshot::Missing
@@ -41,12 +66,12 @@ impl Widget {
         if updates.is_empty() {
             return Ok(None);
         }
-        self.skin.after_fetch(updates, self.clock()).map(Some)
+        finish_updates(self, window, updates)
     }
 
     pub fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.scan_files(window, cx, |this, scan, window, cx| {
-            match this.finish_scan(scan) {
+            match this.finish_scan(scan, window) {
                 Ok(Some(effects)) => this.apply_effects(effects, window, cx),
                 Ok(None) => {}
                 Err(error) => eprintln!("File measure: {error:#}"),
@@ -85,12 +110,11 @@ impl Widget {
                     }
                     let response = result.ok();
                     let updated = widget.skin.measures.receive(&name, &job, response.as_ref());
-                    let clock = widget.clock();
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)
                         } else {
-                            widget.skin.after_fetch(changes, clock).map(Some)
+                            finish_updates(widget, window, changes)
                         }
                     }) {
                         Ok(Some(effects)) => widget.apply_effects(effects, window, cx),
@@ -127,12 +151,11 @@ impl Widget {
                     }
                     widget.pings.remove(&name);
                     let updated = widget.skin.measures.receive_ping(&name, &job, result);
-                    let clock = widget.clock();
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)
                         } else {
-                            widget.skin.after_fetch(changes, clock).map(Some)
+                            finish_updates(widget, window, changes)
                         }
                     }) {
                         Ok(Some(effects)) => widget.apply_effects(effects, window, cx),
@@ -169,12 +192,11 @@ impl Widget {
                     }
                     widget.runs.remove(&name);
                     let updated = widget.skin.measures.receive_run(&name, &job, result);
-                    let clock = widget.clock();
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)
                         } else {
-                            widget.skin.after_fetch(changes, clock).map(Some)
+                            finish_updates(widget, window, changes)
                         }
                     }) {
                         Ok(Some(effects)) => widget.apply_effects(effects, window, cx),

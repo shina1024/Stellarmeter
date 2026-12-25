@@ -16,11 +16,19 @@ mod pdh;
 mod perfmon;
 mod ping;
 pub use ping::{PingJob, PingResult};
+mod plugin;
+pub(crate) use plugin::WindowSettings;
+mod plugin_abi;
+pub(crate) use plugin_abi::{
+    RMG_SETTING_CLICK_THROUGH, RMG_SETTING_DRAGGABLE, RMG_SETTING_SCALE, RMG_SETTING_TRANSPARENCY,
+    RMG_SETTING_ZPOSITION,
+};
 mod power;
 mod registry;
 mod resmon;
 mod run;
 mod script;
+pub use crate::meter::TextMeasure;
 pub use run::{RunJob, RunResult};
 pub use script::Command as ScriptCommand;
 mod shared_memory;
@@ -49,11 +57,13 @@ mod calc;
 mod storage;
 use crate::{
     formula::number,
-    ini::Options,
+    ini::{Ini, Options},
     metrics::{Cpu, Sample},
+    section::CustomResolver,
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Local, Locale};
+use std::cell::Cell;
 use std::collections::HashMap;
 use storage::Storage;
 
@@ -88,6 +98,7 @@ enum Source {
     Network(Network),
     PerfMon(perfmon::PerfMon),
     NowPlaying(nowplaying::NowPlaying),
+    Plugin(plugin::Plugin),
     Web(Box<Web>),
     Storage(Storage),
     Calc(calc::Calc),
@@ -96,7 +107,7 @@ enum Source {
     WifiStatus(wifistatus::WifiStatus),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Reading {
     pub value: f64,
     pub min: f64,
@@ -123,10 +134,12 @@ pub use dragdrop::DragDropAction;
 
 struct Frame<'a> {
     displays: &'a crate::displays::Displays,
+    ini: &'a crate::ini::Ini,
     now: DateTime<Local>,
     locale: Locale,
     counter: u64,
     sample: Sample,
+    allow_web: bool,
     allow_launch: bool,
 }
 
@@ -175,12 +188,17 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
         | "mediakey" => Ok(name.to_owned()),
         "drag&drop" | "dragdrop" => Ok("dragdrop".to_owned()),
-        _ => bail!("unsupported plugin {path}"),
+        _ => Ok("plugin".to_owned()),
     }
 }
 
 impl Measure {
+    #[cfg(test)]
     fn parse(opts: &Options) -> Result<Self> {
+        Self::parse_in(opts, "")
+    }
+
+    fn parse_in(opts: &Options, section_name: &str) -> Result<Self> {
         let source = match measure_type(opts)?.as_str() {
             "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
@@ -204,6 +222,7 @@ impl Measure {
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
+            "plugin" => Source::Plugin(plugin::Plugin::parse(opts, section_name)?),
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
                 opts.get("processname")
@@ -304,7 +323,12 @@ impl Measure {
             }
             Source::PerfMon(perfmon) => perfmon.read()?,
             Source::NowPlaying(nowplaying) => {
-                let (value, total) = nowplaying.read(frame.now, &mut text)?;
+                let (value, total) = nowplaying.read(frame.now, frame.allow_web, &mut text)?;
+                (value, total)
+            }
+            Source::Plugin(plugin) => {
+                let (value, total, next_text) = plugin.read(frame.ini, values)?;
+                text = next_text;
                 (value, total)
             }
             Source::Loop(counter) => (counter.read(), 1.),
@@ -317,8 +341,9 @@ impl Measure {
                 1.,
             ),
             Source::Script(script) => {
-                text = script.value.1.take();
-                (script.value.0, 1.)
+                let mut value = script.value.borrow_mut();
+                text = value.1.take();
+                (value.0, 1.)
             }
             Source::SpeedFan(fan) => (fan.read(), 1.),
             Source::Network(net) => net.read(&mut frame.sample.traffic)?,
@@ -427,6 +452,88 @@ impl Measure {
             substitutions: self.substitutions.clone(),
         })
     }
+}
+
+thread_local! {
+    static PREVIEW_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+struct PreviewGuard;
+
+impl Drop for PreviewGuard {
+    fn drop(&mut self) {
+        PREVIEW_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+pub(crate) fn preview_update(
+    ini: &Ini,
+    values: &Readings,
+    name: &str,
+    clock: Option<Clock>,
+    counter: u64,
+    custom: Option<&dyn CustomResolver>,
+) -> Result<Option<(String, Reading)>> {
+    let allowed = PREVIEW_DEPTH.with(|depth| {
+        if depth.get() >= 8 {
+            false
+        } else {
+            depth.set(depth.get() + 1);
+            true
+        }
+    });
+    if !allowed {
+        return Ok(None);
+    }
+    let _guard = PreviewGuard;
+
+    let options = crate::section::resolve_with_custom(ini, name, values, custom)?;
+    let kind = measure_type(&options)?;
+    if !matches!(
+        kind.as_str(),
+        "calc"
+            | "string"
+            | "time"
+            | "uptime"
+            | "registry"
+            | "sysinfo"
+            | "process"
+            | "physicalmemory"
+            | "swapmemory"
+            | "memory"
+            | "resmon"
+            | "power"
+    ) {
+        return Ok(None);
+    }
+    if options.contains_key("averagesize") {
+        return Ok(None);
+    }
+    if kind == "calc"
+        && options
+            .get("formula")
+            .is_some_and(|formula| formula.to_ascii_lowercase().contains("random"))
+    {
+        return Ok(None);
+    }
+
+    let mut measure = Measure::parse_in(&options, name)?;
+    let clock = clock.unwrap_or_else(|| Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    });
+    let mut frame = Frame {
+        displays: &ini.displays,
+        ini,
+        now: clock.now,
+        locale: clock.locale,
+        counter,
+        sample: Sample::default(),
+        allow_web: false,
+        allow_launch: false,
+    };
+    let reading = measure.read(&mut frame, values)?;
+    Ok(Some((name.to_ascii_lowercase(), reading)))
 }
 
 fn memory_reading(
