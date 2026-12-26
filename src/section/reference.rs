@@ -205,14 +205,13 @@ fn resolve(context: &Expansion<'_>, name: &str, geometry: &mut bool) -> Option<S
         return Some(value.to_string());
     }
     let reading = values.get(&key)?;
-    let text = || {
-        reading
-            .text
-            .clone()
-            .unwrap_or_else(|| crate::formula::format_result(reading.value))
-    };
     let Some(params) = params else {
-        return Some(text());
+        return reading.text.clone().or_else(|| {
+            reading
+                .substitutions
+                .apply(crate::formula::format_result(reading.value))
+                .ok()
+        });
     };
     if params.contains('(') {
         if let Some((function, raw_args)) = inline_call(params)
@@ -397,6 +396,31 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_display_references_use_substitutes_without_changing_math() -> anyhow::Result<()> {
+        let ini = Ini::parse(
+            b"[State]\nMeasure=Calc\nFormula=0\nSubstitute=\"0\":\"Play\",\"1\":\"Pause\"",
+        )?;
+        let mut measures = crate::measure::Measures::parse(&ini)?;
+        measures.update(
+            &ini,
+            crate::measure::Clock {
+                now: chrono::Local::now(),
+                locale: chrono::Locale::en_US,
+            },
+            None,
+        )?;
+        assert_eq!(
+            expand(
+                "[State].png [&State] [State:] [State:0]",
+                &measures.values,
+                &ini
+            ),
+            "Play.png Play 0 0"
+        );
+        Ok(())
+    }
 
     #[test]
     fn numeric_references_distinguish_the_display_and_the_underlying_value() -> anyhow::Result<()> {
