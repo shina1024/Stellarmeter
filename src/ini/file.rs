@@ -192,10 +192,14 @@ impl Ini {
                         eprintln!("{message}");
                         continue;
                     }
-                    let before = self.sections.len();
+                    let anchor = self.sections.get(next).map(|(name, _)| name.clone());
                     self.read_file(&include, active, next)
                         .with_context(|| format!("@Include in {}", path.display()))?;
-                    next += self.sections.len() - before;
+                    next = anchor
+                        .and_then(|anchor| {
+                            self.sections.iter().position(|(name, _)| name == &anchor)
+                        })
+                        .unwrap_or(self.sections.len());
                     slot = self
                         .sections
                         .iter()
@@ -246,6 +250,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["variables", "style", "inserted", "a", "b"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn nested_include_at_end_keeps_the_outer_insertion_point() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Test.ini");
+        fs::write(
+            &path,
+            "[Base]\n@Include=first.inc\n@Include2=second.inc\n[After]\nMeter=String",
+        )?;
+        fs::write(dir.path().join("first.inc"), "[First]\n@Include=tail.inc")?;
+        fs::write(dir.path().join("tail.inc"), "[Tail]\nMeter=String")?;
+        fs::write(dir.path().join("second.inc"), "[Second]\nMeter=String")?;
+        let ini = Ini::load(&path, None)?;
+        let names: Vec<_> = ini.sections.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["base", "first", "second", "after", "tail"]);
         Ok(())
     }
 
