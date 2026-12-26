@@ -43,6 +43,24 @@ pub struct Measures {
     pub counter: u64,
 }
 
+impl Measure {
+    fn initialize_plugin(
+        &mut self,
+        section: &str,
+        ini: &Ini,
+        values: &Readings,
+    ) -> Option<PluginHandle> {
+        let Source::Plugin(plugin) = &mut self.source else {
+            return None;
+        };
+        if let Err(error) = plugin.initialize(ini, values) {
+            self.source = Source::unavailable_plugin(section, format!("{error:#}"));
+            return None;
+        }
+        plugin.handle()
+    }
+}
+
 impl Measures {
     pub fn parse(ini: &Ini) -> Result<Self> {
         let mut entries = Vec::new();
@@ -73,13 +91,8 @@ impl Measures {
             .with_context(|| format!("[{name}]"))?;
             let mut measure =
                 Measure::parse_in(&section.options, name).with_context(|| format!("[{name}]"))?;
-            if let Source::Plugin(plugin) = &mut measure.source {
-                plugin
-                    .initialize(ini, &values)
-                    .with_context(|| format!("[{name}]"))?;
-                if let Some(handle) = plugin.handle() {
-                    plugins.insert(name.to_ascii_lowercase(), handle);
-                }
+            if let Some(handle) = measure.initialize_plugin(name, ini, &values) {
+                plugins.insert(name.to_ascii_lowercase(), handle);
             }
             entries.push((section, measure));
         }
@@ -99,10 +112,17 @@ impl Measures {
     }
 
     pub fn validate_plugins(&self) -> Result<()> {
+        let mut seen = HashSet::new();
+        let mut errors = Vec::new();
         for (section, measure) in &self.entries {
-            if let Source::MissingPlugin(message) = &measure.source {
-                bail!("[{}] {message}", section.name);
+            if let Source::MissingPlugin(message) = &measure.source
+                && seen.insert(super::plugin_name(&section.options["plugin"]))
+            {
+                errors.push(format!("[{}] {message}", section.name));
             }
+        }
+        if !errors.is_empty() {
+            bail!("{}", errors.join("; "));
         }
         Ok(())
     }
@@ -615,17 +635,10 @@ impl Measures {
                     parents.remove(&key);
                 }
                 *measure = new;
-                match &measure.source {
-                    Source::Plugin(plugin) => {
-                        if let Some(handle) = plugin.handle() {
-                            self.plugins.insert(key, handle);
-                        } else {
-                            self.plugins.remove(&key);
-                        }
-                    }
-                    _ => {
-                        self.plugins.remove(&key);
-                    }
+                if let Some(handle) = measure.initialize_plugin(&section_name, ini, &self.values) {
+                    self.plugins.insert(key, handle);
+                } else {
+                    self.plugins.remove(&key);
                 }
             }
             let paused = section.enabled("paused");

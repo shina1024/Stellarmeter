@@ -39,6 +39,57 @@ fn explicit_plugin_directory_loads_a_skin_without_a_rainmeter_header() {
 }
 
 #[test]
+fn reports_each_unavailable_plugin_once_in_skin_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Plugin.ini");
+    std::fs::write(dir.path().join("BadBinary.dll"), b"not a DLL").unwrap();
+    std::fs::write(
+        &path,
+        "[First]\nMeasure=Plugin\nPlugin=BadBinary\n\
+         [Second]\nMeasure=Plugin\nPlugin=StellarmeterAbsent\n\
+         [Repeat]\nMeasure=Plugin\nPlugin=Plugins\\stellarmeterabsent.dll\n\
+         [Text]\nMeter=String\nText=ok",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_Stellarmeter"))
+        .env("STELLARMETER_PLUGIN_DIR", dir.path())
+        .arg("--check")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("BadBinary.dll"), "{text}");
+    assert!(
+        text.contains("[second] unsupported plugin StellarmeterAbsent"),
+        "{text}"
+    );
+    assert!(
+        text.find("[first]").unwrap() < text.find("[second]").unwrap(),
+        "{text}"
+    );
+    assert!(!text.contains("[repeat]"), "{text}");
+}
+
+#[test]
+fn reports_a_plugin_enabled_by_a_startup_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Startup.ini");
+    std::fs::write(&path,
+        "[Rainmeter]\nOnRefreshAction=[!SetOption Slot Plugin StellarmeterAbsent][!UpdateMeasure Slot]\n\
+         [Slot]\nMeasure=Plugin\nPlugin=Process\nProcessName=Stellarmeter.exe\n\
+         [Text]\nMeter=String\nText=ok"
+    ).unwrap();
+    let output = run(&["--check", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("unsupported plugin StellarmeterAbsent"),
+        "{text}"
+    );
+}
+
+#[test]
 fn checks_examples_in_directory_order() {
     let output = run(&["--check", "examples"]);
     assert!(output.status.success(), "{output:?}");

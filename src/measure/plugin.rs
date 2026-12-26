@@ -1384,6 +1384,37 @@ mod tests {
     }
 
     #[test]
+    fn failed_plugin_load_is_local_and_can_recover_on_reload() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (directory, mut ini) = load(
+            "[Old]\nMeasure=Plugin\nPlugin=BadBinary\nDynamicVariables=1\nLabel=old-import\n\
+             [Healthy]\nMeasure=Calc\nFormula=42\n",
+        )?;
+        fs::write(directory.path().join("BadBinary.dll"), b"not a DLL")?;
+        fs::copy(
+            PathBuf::from(env!("OUT_DIR")).join("plugin_old.dll"),
+            directory.path().join("plugin_old.dll"),
+        )?;
+        set_test_plugin_dir(directory.path().to_owned());
+        let mut measures = Measures::parse(&ini)?;
+        for plugin in ["BadBinary", "plugin_old", "BadBinary"] {
+            ini.section_mut("old")
+                .insert("plugin".into(), plugin.into());
+            measures.update(&ini, clock(), None)?;
+            assert_eq!(measures.values["healthy"].value, 42.);
+            if plugin == "BadBinary" {
+                let error = measures.validate_plugins().unwrap_err();
+                assert!(error.to_string().contains("BadBinary.dll"), "{error}");
+                assert_eq!(measures.values["old"].value, 0.);
+            } else {
+                measures.validate_plugins()?;
+                assert_eq!(measures.values["old"].text.as_deref(), Some("old-ok"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn legacy_plugin_api_is_supported() -> Result<()> {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let (_directory, ini) = load(

@@ -155,6 +155,16 @@ struct Measure {
     substitutions: Substitutions,
 }
 
+fn plugin_name(path: &str) -> String {
+    let file = path
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    file.strip_suffix(".dll").unwrap_or(&file).to_owned()
+}
+
 pub fn measure_type(opts: &Options) -> Result<String> {
     let kind = opts
         .get("measure")
@@ -164,13 +174,8 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         return Ok(kind);
     }
     let path = opts.get("plugin").context("missing Plugin")?;
-    let file = path
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let name = file.strip_suffix(".dll").unwrap_or(&file);
-    match name {
+    let name = plugin_name(path);
+    match name.as_str() {
         "powerplugin" | "power" => Ok("power".to_owned()),
         "advancedcpu" | "advancedcpuplugin" => Ok("advancedcpu".to_owned()),
         "coretemp" | "coretempplugin" => Ok("coretemp".to_owned()),
@@ -191,6 +196,14 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         | "mediakey" | "mouse" => Ok(name.to_owned()),
         "drag&drop" | "dragdrop" => Ok("dragdrop".to_owned()),
         _ => Ok("plugin".to_owned()),
+    }
+}
+
+impl Source {
+    fn unavailable_plugin(section: &str, message: String) -> Self {
+        crate::debug::push_log("Error", section, message.clone());
+        eprintln!("[{section}] {message}");
+        Source::MissingPlugin(message)
     }
 }
 
@@ -226,12 +239,10 @@ impl Measure {
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
                 Some(plugin) => Source::Plugin(plugin),
-                None => {
-                    let message = format!("unsupported plugin {}", opts["plugin"]);
-                    crate::debug::push_log("Error", section_name, message.clone());
-                    eprintln!("[{section_name}] {message}");
-                    Source::MissingPlugin(message)
-                }
+                None => Source::unavailable_plugin(
+                    section_name,
+                    format!("unsupported plugin {}", opts["plugin"]),
+                ),
             },
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
