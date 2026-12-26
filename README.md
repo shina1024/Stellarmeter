@@ -318,6 +318,7 @@ cargo run -- --check 'C:\RainmeterSuite\Skins'
 - `Initialize()` は読み込み時に一度、`Update()` は Measure の更新時に呼び出されます。数値と文字列を別々に返すスクリプト、`!CommandMeasure` からの関数呼び出しにも対応します。
 - `SKIN` から変数、Measure、Meter の取得、オプション変更、数式評価、変数展開、Bang の実行ができます。`SELF` と取得したオブジェクトからは名前・オプション、Measure の値、Meter の位置やサイズなどを取得できます。Lua からの命令も通常のスキンと同じ外部起動・通信の設定に従います。
 - `os.time`、`os.date`、`os.clock`、`os.difftime`、日時用の `os.setlocale` が使えます。`loadstring` は 1 MiB 以下のテキストを同じ Lua 環境でコンパイルします。バイトコードは受け付けません。
+- `pcall`、`xpcall` で Lua のエラーを処理できます。実行時間・命令数、読み込むファイル数、アクション数の上限を超えた場合は、保護呼び出しの中でも処理を中断します。
 - `io.open` はテキストの読み取り（`r`）と上書き（`w`）に対応します。`read`、`lines`、`write`、`flush`、`close` が使えます。書き込み先は開いた時点で空になり、内容は `flush` または `close` で保存されます。ファイルの範囲と書き込み権限は `SKIN:ReadTextFile`、`SKIN:WriteTextFile` と同じです。
 - LuaJIT 固有の機能、`io.popen`、`os.execute`、`package`、`debug` には対応していません。`ScriptFile` は `.lua` ファイルを指定します。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下のファイルに限ります。`SKIN:ReadTextFile(path)` と `SKIN:WriteTextFile(path, text, encoding)` は `#ROOTCONFIGPATH#` 配下のテキストファイルだけを扱い、書き込みには `--allow-write` が必要です。`encoding` は `UTF-8`（既定、BOM 付き）、`ANSI`、`UTF-16` に対応します。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
 - BOM なしのスクリプトを `SyntaxVersion=1` で使う場合は、旧式の `PROPERTIES` テーブルとスクリプトの `GetStringValue()` も処理します。

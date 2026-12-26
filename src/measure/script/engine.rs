@@ -188,8 +188,6 @@ impl Engine {
             "getfenv",
             "setfenv",
             "coroutine",
-            "pcall",
-            "xpcall",
             "print",
         ] {
             globals.raw_set(key, mlua::Nil)?;

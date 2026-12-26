@@ -3,12 +3,47 @@ use chrono::{
     DateTime, Local, Locale, Utc,
     format::{Item, StrftimeItems},
 };
-use mlua::{LuaString, Value};
+use mlua::{LuaString, MultiValue, Value};
 use std::cell::Cell;
 use std::rc::Rc;
 
+fn protected_call(native: &Function, args: MultiValue) -> mlua::Result<MultiValue> {
+    let result = native.call::<MultiValue>(args)?;
+    if matches!(result.front(), Some(Value::Boolean(false)))
+        && let Some(Value::Error(error)) = result.get(1)
+        && super::super::is_limit_error(error)
+    {
+        return Err((**error).clone());
+    }
+    Ok(result)
+}
+
 pub(super) fn install(lua: &Lua, encodings: Encodings) -> mlua::Result<()> {
     let globals = lua.globals();
+    let native_call: Function = globals.raw_get("pcall")?;
+    let call = native_call.clone();
+    globals.raw_set(
+        "pcall",
+        lua.create_function(move |_, args: MultiValue| protected_call(&call, args))?,
+    )?;
+    globals.raw_set(
+        "xpcall",
+        lua.create_function(move |lua, (target, handler): (Value, Value)| {
+            let mut result = protected_call(&native_call, MultiValue::from_vec(vec![target]))?;
+            if matches!(result.front(), Some(Value::Boolean(false))) {
+                let error = result.pop_back().unwrap_or(Value::Nil);
+                let mut handled =
+                    protected_call(&native_call, MultiValue::from_vec(vec![handler, error]))?;
+                let message = if matches!(handled.pop_front(), Some(Value::Boolean(true))) {
+                    handled.pop_front().unwrap_or(Value::Nil)
+                } else {
+                    Value::String(lua.create_string("error in error handling")?)
+                };
+                result.push_back(message);
+            }
+            Ok(result)
+        })?,
+    )?;
     let native: Table = globals.raw_get("os")?;
     let os = lua.create_table()?;
     for key in ["time", "clock", "difftime"] {

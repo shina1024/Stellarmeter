@@ -713,6 +713,59 @@ end"#,
 }
 
 #[test]
+fn lua_protected_calls_keep_values_and_original_error_objects() -> Result<()> {
+    let (_dir, mut skin) = files(
+        br#"
+function Update()
+  local ok, a, b, c = pcall(function(x) return x, nil, x + 2 end, 7)
+  assert(ok and a == 7 and b == nil and c == 9)
+  local marker = {}
+  local function fail() error(marker) end
+  local caught, value = pcall(fail)
+  assert(not caught and value == marker)
+  local handled, result = xpcall(fail, function(err)
+    assert(err == marker)
+    return 'handled'
+  end)
+  assert(not handled and result == 'handled')
+  local success, first, last = xpcall(function() return 'a', 'b' end, fail)
+  assert(success and first == 'a' and last == 'b')
+  local double, reason = xpcall(fail, fail)
+  assert(not double and reason == 'error in error handling')
+  return 42
+end
+"#,
+        "",
+    )?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 42.);
+    Ok(())
+}
+
+#[test]
+fn protected_lua_calls_cannot_catch_execution_limits() -> Result<()> {
+    for call in [
+        "pcall(run)",
+        "xpcall(run, function() return 'handled' end)",
+        "pcall(pcall, run)",
+    ] {
+        let script =
+            format!("function run() while true do end end\nfunction Update() {call} return 42 end");
+        let (_dir, mut skin) = files(script.as_bytes(), "")?;
+        skin.measures.allow_scripts(true);
+        let Err(error) = skin.tick(morning()) else {
+            anyhow::bail!("{call} did not propagate the execution limit")
+        };
+        assert!(
+            format!("{error:#}").contains("limit exceeded"),
+            "{call} {error:#}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn scripts_reject_outside_files_and_interrupt_unbounded_work() -> Result<()> {
     let (dir, mut skin) = files(b"function Update() while true do end end", "")?;
     skin.measures.allow_scripts(true);
