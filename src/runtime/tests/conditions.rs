@@ -23,6 +23,47 @@ fn disabled_conditions_can_wait_for_values_supplied_at_runtime() -> Result<()> {
 }
 
 #[test]
+fn calc_waits_for_dynamic_text_to_become_a_formula_and_recovers() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Variables]
+Input=
+[Field]
+Measure=String
+String=#Input#
+DynamicVariables=1
+RegExpSubstitute=1
+Substitute="^([^|]*).*$":"\1"
+[Reading]
+Measure=Calc
+Formula=([Field] > 0 ? [Field] : 0)
+DynamicVariables=1
+[Live]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Reading
+MeasureName2=Live
+Text=%1 / %2
+"#,
+    )?;
+    for (input, expected) in [
+        ("", "0 / 1"),
+        ("16|x", "16 / 2"),
+        ("", "16 / 3"),
+        ("24|x", "24 / 4"),
+    ] {
+        skin.ini
+            .section_mut("variables")
+            .insert("input".into(), input.into());
+        skin.tick(morning())?;
+        assert_eq!(layer(&skin, "label").text, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn calc_recovers_from_empty_or_zero_inputs_without_stalling_other_measures() -> Result<()> {
     let mut skin = fixture(
         "[Rainmeter]\n[Variables]\nInput=\n[Denominator]\nMeasure=Calc\nFormula=#Input#\nDynamicVariables=1\n[Ratio]\nMeasure=Calc\nFormula=12/Denominator\n[Live]\nMeasure=Calc\nFormula=Counter\n[Label]\nMeter=String\nMeasureName=Ratio\nMeasureName2=Live\nText=%1 / %2",

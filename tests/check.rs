@@ -86,6 +86,21 @@ fn startup_setoption_does_not_replace_the_loaded_plugin() {
 }
 
 #[test]
+fn malformed_static_calc_still_fails_validation_with_the_section_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Calc.ini");
+    std::fs::write(
+        &path,
+        "[Broken]\nMeasure=Calc\nFormula=1 + )\n[Live]\nMeter=String\nText=ok",
+    )
+    .unwrap();
+    let output = run(&["--check", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("[broken]"), "{text}");
+}
+
+#[test]
 fn checks_examples_in_directory_order() {
     let output = run(&["--check", "examples"]);
     assert!(output.status.success(), "{output:?}");

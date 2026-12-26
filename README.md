@@ -193,6 +193,7 @@ cargo run -- --check examples/Agenda.ini
 - WebParser の RegExp、IfMatch、RegExpSubstitute に PCRE2 を使います。先読み・後読み、後方参照、名前付きキャプチャ、`\K` などに対応します。`\w` などに Unicode 文字属性を適用するにはパターン先頭に `(*UCP)` を付けます。1 回の照合にマッチ処理 100 万回、深さ 1,000、ヒープ 8 MiB の上限があります。
 - Substitute の通常置換と RegExpSubstitute=1。正規表現の置換には `\0`（一致全体）と `\1` 以降（キャプチャ）を使用できます。
 - Calc の四則演算、累乗 `**`、ビット演算、比較、条件演算、数学関数、Measure 名と Counter の参照
+- Calc の数式が一時的に無効な場合、エラーを記録して直前の値（初回は 0）を保持し、他の Measure の更新を続けます。`DynamicVariables=1` の数式は入力が変わると再評価します。`--check` は初回更新後の静的な数式の構文エラーを報告します。
 - Loop の StartValue・EndValue・Increment・LoopCount。終点を超える場合は終点で止まり、指定回数に達するまで繰り返します。`[!Loop:Reset Count]` または `[!CommandMeasure Count Reset]` で開始値に戻せます。
 - Process は `ProcessName=example.exe` のように実行ファイル名を指定します。実行中は 1、停止中は -1 を返します。従来の `Measure=Plugin` と `Plugin=Process.dll` の組み合わせも使えます。
 - `Plugin=ConfigActive` は組み込みで動作し、同じ Stellarmeter プロセスで開いているスキンを調べます。`ConfigName` を指定すると、読み込み中なら 1 と INI ファイル名、未読み込みなら -1 と空文字を返します。`Type=Count`、`Type=Config`・`Type=Skin` と手前から数える `Index`（1 始まり）、セクション変数の `IsActive`・`ConfigVariantName`・`LoadedCount`・`IsHidden` に対応します。`--check` では検査中のスキンだけを読み込み済みとして扱います。

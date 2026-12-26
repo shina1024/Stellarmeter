@@ -44,6 +44,7 @@ fn inspect(path: &Path, clock: Clock) -> Result<(usize, usize)> {
     skin.measures.validate_scripts(&skin.ini)?;
     skin.tick(clock)?;
     skin.measures.validate_plugins()?;
+    skin.measures.validate_static_formulas()?;
     background::load(&skin)?;
     Ok((skin.measures.values.len(), skin.layers.len()))
 }

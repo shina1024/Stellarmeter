@@ -122,6 +122,18 @@ impl Measures {
         Ok(measures)
     }
 
+    pub fn validate_static_formulas(&self) -> Result<()> {
+        for (section, measure) in &self.entries {
+            if let Source::Calc(calc) = &measure.source
+                && !section.enabled("dynamicvariables")
+                && let Some(error) = calc.parse_error()
+            {
+                bail!("[{}] Formula: {error:#}", section.name);
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_plugins(&self) -> Result<()> {
         let mut seen = HashSet::new();
         let mut errors = Vec::new();

@@ -50,7 +50,7 @@ impl Random {
 }
 
 pub struct Calc {
-    formula: Formula,
+    formula: Result<Formula>,
     random: Random,
     update: bool,
     last_value: f64,
@@ -60,10 +60,10 @@ pub struct Calc {
 impl Calc {
     pub fn parse(opts: &Options) -> Result<Self> {
         let raw = opts.get("formula").map(String::as_str).unwrap_or("").trim();
-        let mut formula = Formula::parse(if raw.is_empty() { "0" } else { raw })?;
+        let mut formula = Formula::parse(if raw.is_empty() { "0" } else { raw });
         let mut random = Random::parse(opts)?;
         let update = opts.get("updaterandom").is_some_and(|v| v == "1");
-        if !update {
+        if !update && let Ok(formula) = &mut formula {
             formula.bind("random", &mut || random.draw());
         }
         Ok(Self {
@@ -89,7 +89,14 @@ impl Calc {
         }
     }
 
+    pub(super) fn parse_error(&self) -> Option<&anyhow::Error> {
+        self.formula.as_ref().err()
+    }
+
     pub fn sample(&mut self, values: &Readings, counter: u64) -> f64 {
+        if self.failed && self.formula.is_err() {
+            return self.last_value;
+        }
         match self.read(values, counter) {
             Ok(value) => {
                 self.failed = false;
@@ -105,7 +112,11 @@ impl Calc {
     }
 
     fn read(&mut self, values: &Readings, counter: u64) -> Result<f64> {
-        self.formula.eval(&mut |name| {
+        let formula = self
+            .formula
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        formula.eval(&mut |name| {
             if let Some(reading) = values.get(name) {
                 Ok(reading.value)
             } else {
