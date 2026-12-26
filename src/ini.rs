@@ -1,7 +1,7 @@
 mod environment;
 mod file;
 pub(crate) use environment::lookup as environment_value;
-pub(crate) use file::decode;
+pub(crate) use file::{decode, header, trim, utf16_le};
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -116,7 +116,7 @@ pub(crate) fn load_sections(path: &Path) -> Option<Vec<(String, Options)>> {
     Some(
         sections
             .into_iter()
-            .map(|section| (section.name, section.values))
+            .map(file::Section::into_options)
             .collect(),
     )
 }
@@ -132,12 +132,12 @@ struct WebParserSettings {
 }
 
 fn load_webparser_settings(path: &Path) -> Option<WebParserSettings> {
-    let sections = file::parse(&fs::read(path).ok()?).ok()?;
+    let sections = load_sections(path)?;
     let find = |name: &str| {
         sections
             .iter()
-            .find(|section| section.name == name)
-            .map(|section| &section.values)
+            .find(|(key, _)| key == name)
+            .map(|(_, values)| values)
     };
     let current = find("webparser");
     let legacy = find("webparser.dll");
@@ -251,7 +251,7 @@ impl Ini {
         }
         ini.displays = crate::displays::Displays::load().unwrap_or_default();
         ini.displays.populate(&mut ini.builtins);
-        ini.read_file(path, &mut Vec::new())?;
+        ini.read_file(path, &mut Vec::new(), 0)?;
         ini.select_syntax()?;
         Ok(ini)
     }
@@ -307,8 +307,9 @@ impl Ini {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut ini = Self::default();
         for section in file::parse(bytes)? {
-            ini.spellings.insert(section.name.clone(), section.spelling);
-            ini.sections.push((section.name, section.values));
+            ini.spellings
+                .insert(section.name.clone(), section.spelling.clone());
+            ini.sections.push(section.into_options());
         }
         ini.select_syntax()?;
         Ok(ini)
@@ -353,8 +354,11 @@ impl Ini {
         };
         if let Some(parents) = parents {
             for parent in parents.split('|').filter(|s| !s.trim().is_empty()) {
+                let Ok(style) = self.section(parent.trim()) else {
+                    continue;
+                };
                 merged.extend(
-                    self.section(parent.trim())?
+                    style
                         .iter()
                         .filter(|(key, _)| {
                             !matches!(key.as_str(), "meter" | "measure" | "@inherit")

@@ -54,6 +54,10 @@ fn preserves_boms_and_handles_files_without_a_final_newline() -> Result<()> {
             .collect::<Vec<_>>()
     };
     assert_eq!(document::edit(&utf16(source), &edit)?, utf16(expected));
+    assert_eq!(
+        document::edit(&utf16(source)[2..], &edit)?,
+        &utf16(expected)[2..]
+    );
     for prefix in ["", "\u{feff}"] {
         let bytes = document::edit(format!("{prefix}{source}").as_bytes(), &edit)?;
         assert_eq!(bytes, format!("{prefix}{expected}").as_bytes());

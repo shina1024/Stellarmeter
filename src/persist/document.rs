@@ -47,9 +47,8 @@ pub(super) fn replace_section(
         if text.as_bytes().get(next) == Some(&b'\n') {
             next += 1;
         }
-        let line = text[offset..end].trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            skipping = name.trim().eq_ignore_ascii_case(section);
+        if let Some(name) = crate::ini::header(&text[offset..end]) {
+            skipping = name.eq_ignore_ascii_case(section);
         }
         if !skipping {
             output.push_str(&text[offset..next]);
@@ -72,8 +71,11 @@ pub(super) fn replace_section(
 }
 
 fn encode(original: &[u8], mut text: String) -> Result<Vec<u8>> {
-    if original.starts_with(&[0xff, 0xfe]) {
-        return Ok(std::iter::once(0xfeff)
+    if crate::ini::utf16_le(original) {
+        return Ok(original
+            .starts_with(&[0xff, 0xfe])
+            .then_some(0xfeff)
+            .into_iter()
             .chain(text.encode_utf16())
             .flat_map(u16::to_le_bytes)
             .collect());
@@ -128,17 +130,17 @@ fn apply(text: &mut String, change: &Change) {
             next += 1;
         }
         let raw = &text[offset..end];
-        let line = raw.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let line = crate::ini::trim(raw);
+        if let Some(name) = crate::ini::header(line) {
             if insert.is_some() {
                 break;
             }
-            if name.trim().eq_ignore_ascii_case(&change.section) {
+            if name.eq_ignore_ascii_case(&change.section) {
                 insert = Some(next);
             }
         } else if insert.is_some() && !line.is_empty() {
             if let Some((key, _)) = raw.split_once('=')
-                && key.trim().eq_ignore_ascii_case(&change.key)
+                && crate::ini::trim(key).eq_ignore_ascii_case(&change.key)
             {
                 let from = offset + key.len() + 1;
                 text.replace_range(from..next, &format!("{}\r\n", change.value));

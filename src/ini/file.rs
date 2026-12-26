@@ -1,5 +1,5 @@
 use super::{Ini, Options};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashSet,
     fs,
@@ -9,8 +9,18 @@ use std::{
 pub(super) struct Section {
     pub name: String,
     pub spelling: String,
-    pub values: Options,
-    includes: Vec<String>,
+    entries: Vec<(String, String)>,
+}
+
+impl Section {
+    pub fn into_options(self) -> (String, Options) {
+        let values = self
+            .entries
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("@include"))
+            .collect();
+        (self.name, values)
+    }
 }
 
 fn legacy(bytes: &[u8], page: u32) -> Result<String> {
@@ -27,8 +37,22 @@ fn legacy(bytes: &[u8], page: u32) -> Result<String> {
     Ok(String::from_utf16(&output[..count as usize])?)
 }
 
+pub(crate) fn utf16_le(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0xfe])
+        || (!bytes.starts_with(&[0xef, 0xbb, 0xbf])
+            && bytes
+                .chunks_exact(2)
+                .take(256)
+                .any(|unit| matches!(unit, [b'[' | b']' | b'=' | b'\n' | b'\r' | b'\t', 0])))
+}
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<String> {
-    if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
+    ensure!(
+        !bytes.starts_with(&[0xfe, 0xff]),
+        "unsupported UTF-16BE input"
+    );
+    if utf16_le(bytes) {
+        let data = bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(bytes);
         let (pairs, remainder) = data.as_chunks::<2>();
         ensure!(remainder.is_empty(), "truncated UTF-16 input");
         let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
@@ -42,59 +66,72 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<String> {
     }
 }
 
+pub(crate) fn trim(value: &str) -> &str {
+    value.trim_matches(|c| c <= ' ')
+}
+
+pub(crate) fn header(line: &str) -> Option<&str> {
+    let rest = trim(line).strip_prefix('[')?;
+    Some(trim(rest.split_once(']').map_or(rest, |(name, _)| name)))
+}
+
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
     let source = decode(bytes)?;
     let mut sections = Vec::new();
     let mut seen = HashSet::new();
-    let mut duplicate = false;
-    for (index, line) in source.lines().enumerate() {
-        let line = line.trim();
+    let mut keys = HashSet::new();
+    let mut reading = false;
+    for line in source.split(['\r', '\n']) {
+        let line = trim(line);
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
-        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let name = header.trim().to_ascii_lowercase();
-            duplicate = !seen.insert(name.clone());
-            if !duplicate {
+        if let Some(header) = header(line) {
+            let name = header.to_ascii_lowercase();
+            reading = !name.is_empty() && seen.insert(name.clone());
+            keys.clear();
+            if reading {
                 sections.push(Section {
                     name,
-                    spelling: header.trim().into(),
-                    values: Options::new(),
-                    includes: Vec::new(),
+                    spelling: header.into(),
+                    entries: Vec::new(),
                 });
             }
             continue;
         }
-        if duplicate {
+        if !reading {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            bail!("invalid INI line {}", index + 1)
+        let (Some(section), Some((key, value))) = (sections.last_mut(), line.split_once('='))
+        else {
+            continue;
         };
-        let section = sections.last_mut().context("option before first section")?;
-        let key = key.trim().to_ascii_lowercase();
-        let value = value.trim();
+        let key = trim(key).to_ascii_lowercase();
+        if key.is_empty() || !keys.insert(key.clone()) {
+            continue;
+        }
+        let value = trim(value);
         let value = if key == "substitute" {
             value
         } else {
             value
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| value.strip_prefix('\'')?.strip_suffix('\''))
                 .unwrap_or(value)
         };
-        if key.starts_with("@include") {
-            if !value.is_empty() {
-                section.includes.push(value.to_owned());
-            }
-        } else {
-            section.values.insert(key, value.to_owned());
-        }
+        section.entries.push((key, value.to_owned()));
     }
     Ok(sections)
 }
 
 impl Ini {
-    pub(super) fn read_file(&mut self, path: &Path, active: &mut Vec<PathBuf>) -> Result<()> {
+    pub(super) fn read_file(
+        &mut self,
+        path: &Path,
+        active: &mut Vec<PathBuf>,
+        mut insert: usize,
+    ) -> Result<()> {
         let canonical = path
             .canonicalize()
             .with_context(|| format!("loading {}", path.display()))?;
@@ -106,15 +143,54 @@ impl Ini {
         active.push(canonical);
         let dir = path.parent().context("missing include directory")?;
         let sections = parse(&fs::read(path)?).with_context(|| path.display().to_string())?;
-        for section in sections {
-            self.spellings
-                .entry(section.name.clone())
-                .or_insert(section.spelling);
-            self.section_mut(&section.name).extend(section.values);
-            for include in section.includes {
-                let name = self.expand(&include, &section.name)?;
-                self.read_file(&dir.join(name), active)
-                    .with_context(|| format!("@Include in {}", path.display()))?;
+        // Reserve the file's section order before an include can supply options for a later section.
+        for section in &sections {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.spellings.entry(section.name.clone())
+            {
+                entry.insert(section.spelling.clone());
+                self.sections
+                    .insert(insert, (section.name.clone(), Options::new()));
+                insert += 1;
+            }
+        }
+        let count = sections.len();
+        for (index, section) in sections.into_iter().enumerate() {
+            let mut slot = self
+                .sections
+                .iter()
+                .position(|(name, _)| name == &section.name)
+                .context("unregistered INI section")?;
+            let mut next = if index + 1 == count {
+                self.sections.len()
+            } else {
+                slot + 1
+            };
+            for (key, value) in section.entries {
+                if !key.starts_with("@include") {
+                    self.sections[slot].1.insert(key, value);
+                } else if !value.is_empty() {
+                    let include = dir.join(self.expand(&value, &section.name)?);
+                    if !include.try_exists()? {
+                        let message = format!("Missing @Include: {}", include.display());
+                        crate::debug::push_log(
+                            "Error",
+                            path.display().to_string(),
+                            message.clone(),
+                        );
+                        eprintln!("{message}");
+                        continue;
+                    }
+                    let before = self.sections.len();
+                    self.read_file(&include, active, next)
+                        .with_context(|| format!("@Include in {}", path.display()))?;
+                    next += self.sections.len() - before;
+                    slot = self
+                        .sections
+                        .iter()
+                        .position(|(name, _)| name == &section.name)
+                        .context("unregistered INI section")?;
+                }
             }
         }
         active.pop();
@@ -125,6 +201,42 @@ impl Ini {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_lines_keep_first_key_and_ignore_non_options() -> Result<()> {
+        let ini = Ini::parse(b"ignored=1\r[A] ; title\rRight\rX='abc=def'\rx=last\r[B\rY=ok")?;
+        assert_eq!(ini.section("a")?["x"], "abc=def");
+        assert_eq!(ini.section("b")?["y"], "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn includes_merge_in_place_and_keep_later_sections_in_their_original_slots() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Test.ini");
+        fs::write(
+            &path,
+            "[Variables]\nFile=part.inc\n@Include=#File#\n@INCLUDE=other.inc\nColor=red\n[A]\nMeter=String\nMeterStyle=Missing|Style\n[B]\nMeter=String",
+        )?;
+        fs::write(
+            dir.path().join("part.inc"),
+            "[Variables]\nColor=green\n[B]\nText=B\n[Style]\nFontSize=11\n[Inserted]\nMeter=Image",
+        )?;
+        fs::write(dir.path().join("other.inc"), "[Variables]\nFile=wrong")?;
+        let ini = Ini::load(&path, None)?;
+        assert_eq!(ini.variable("color"), Some("red"));
+        assert_eq!(ini.variable("file"), Some("part.inc"));
+        assert_eq!(ini.resolve("a")?["fontsize"], "11");
+        assert_eq!(ini.section("b")?["text"], "B");
+        assert_eq!(
+            ini.sections
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>(),
+            ["variables", "style", "inserted", "a", "b"]
+        );
+        Ok(())
+    }
 
     #[test]
     fn only_first_section_in_the_same_file_is_used() -> Result<()> {
