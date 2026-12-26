@@ -122,6 +122,12 @@ impl Widget {
             self.close(window, cx);
             return;
         }
+        if let Err(error) = self
+            .presentation
+            .sync_blur(window, self.skin.measures.window_blur())
+        {
+            eprintln!("FrostedGlass: {error:#}");
+        }
         for action in effects.window {
             if let Err(error) = self.apply_window(action, window, cx) {
                 eprintln!("Window: {error:#}");

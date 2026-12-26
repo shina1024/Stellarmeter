@@ -33,6 +33,56 @@ fn example() -> Result<Skin> {
 }
 
 #[test]
+fn frosted_glass_commands_and_dynamic_options_follow_the_skin() -> Result<()> {
+    use crate::measure::Blur;
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Variables]
+Mode=Acrylic
+[Glass]
+Measure=Plugin
+Plugin=FrostedGlass.dll
+Type=#Mode#
+Border=Left | Bottom
+DynamicVariables=1
+[Panel]
+Meter=String
+Text=Glass
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.measures.validate_plugins()?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["glass"].value, 0.);
+    assert_eq!(skin.measures.window_blur(), Blur::Acrylic(0x120));
+    for (command, expected) in [
+        ("DisableBlur", Blur::Off),
+        ("EnableBlur", Blur::Behind(0)),
+        ("ToggleBlur", Blur::Off),
+    ] {
+        skin.execute(
+            &format!("!CommandMeasure Glass {command}"),
+            "panel",
+            morning(),
+        )?;
+        assert_eq!(skin.measures.window_blur(), expected);
+    }
+    skin.execute(
+        "[!SetVariable Mode Blur][!UpdateMeasure Glass]",
+        "panel",
+        morning(),
+    )?;
+    assert_eq!(skin.measures.window_blur(), Blur::Behind(0x120));
+    skin.execute(
+        "[!SetOption Glass BlurEnabled 0][!UpdateMeasure Glass]",
+        "panel",
+        morning(),
+    )?;
+    assert_eq!(skin.measures.window_blur(), Blur::Off);
+    Ok(())
+}
+
+#[test]
 fn stopwatch_pauses_resumes_and_resets_without_counting_paused_time() -> Result<()> {
     let mut skin = Skin::load(Path::new("examples/Stopwatch.ini"))?;
     let at = |seconds| Clock {

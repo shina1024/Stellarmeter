@@ -935,6 +935,21 @@ impl Measures {
         Ok(true)
     }
 
+    pub(crate) fn window_blur(&self) -> super::Blur {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|(section, measure)| {
+                if let Source::FrostedGlass(blur) = measure.source
+                    && !section.enabled("disabled")
+                {
+                    return Some(blur);
+                }
+                None
+            })
+            .unwrap_or_default()
+    }
+
     pub fn plugin_command(
         &mut self,
         ini: &Ini,
@@ -948,6 +963,10 @@ impl Measures {
         else {
             return Ok(None);
         };
+        if let Source::FrostedGlass(blur) = &mut measure.source {
+            blur.command(action);
+            return Ok(Some(Vec::new()));
+        }
         if matches!(measure.source, Source::MissingPlugin(_)) {
             return Ok(Some(Vec::new()));
         }

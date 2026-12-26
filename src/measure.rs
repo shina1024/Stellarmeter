@@ -8,6 +8,8 @@ pub use audio::AudioAction;
 mod coretemp;
 mod dragdrop;
 mod events;
+mod frosted_glass;
+pub(crate) use frosted_glass::Blur;
 pub(crate) mod files;
 mod looping;
 mod mouse;
@@ -80,6 +82,7 @@ enum Source {
     ConfigActive(config_active::ConfigActive),
     ThreadsPerCore,
     SysColor(syscolor::SysColor),
+    FrostedGlass(Blur),
     Chameleon(Box<chameleon::Chameleon>),
     MediaKey,
     WindowMessage(window::WindowMessage),
@@ -210,6 +213,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 impl Source {
     fn plugin_fallback(opts: &Options) -> Option<Self> {
         match plugin_name(opts.get("plugin")?).as_str() {
+            "frostedglass" => return Some(Self::FrostedGlass(Blur::parse(opts))),
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
             "chameleon" => {
                 return chameleon::Chameleon::parse(opts)
@@ -347,6 +351,7 @@ impl Measure {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer
+            | Source::FrostedGlass(_)
             | Source::MediaKey
             | Source::Mouse(_)
             | Source::MissingPlugin(_) => (0., 1.),

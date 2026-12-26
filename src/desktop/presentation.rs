@@ -41,6 +41,7 @@ impl OnHover {
 }
 
 pub struct Presentation {
+    blur: crate::measure::Blur,
     pub draggable: bool,
     pub placement: crate::placement::Placement,
     pub keep_on_screen: bool,
@@ -97,6 +98,7 @@ fn set_z_order(hwnd: HWND, target: HWND) -> Result<()> {
 impl Presentation {
     pub fn new(flags: Flags) -> Self {
         Self {
+            blur: Default::default(),
             draggable: true,
             placement: Default::default(),
             keep_on_screen: true,
@@ -131,6 +133,31 @@ impl Presentation {
             stay_topmost: None,
             hover_task: None,
         }
+    }
+
+    pub fn sync_blur(&mut self, window: &Window, blur: crate::measure::Blur) -> Result<()> {
+        use crate::measure::Blur;
+        if self.blur == blur {
+            return Ok(());
+        }
+        let hwnd = handle(window)?;
+        self.blur = blur;
+        match blur {
+            Blur::Off => {
+                window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent)
+            }
+            Blur::Behind(flags) | Blur::Acrylic(flags) => {
+                ensure!(
+                    gpui_platform_windows::set_window_blur(
+                        hwnd.0 as isize,
+                        matches!(blur, Blur::Acrylic(_)),
+                        flags
+                    ),
+                    "Windows rejected the requested blur effect"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn attach(&mut self, hwnd: HWND) -> Result<()> {

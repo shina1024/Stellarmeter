@@ -1694,6 +1694,35 @@ fn set_window_composition_attribute(
         return;
     }
 
+    let mut color = color.unwrap_or_default();
+    let is_acrylic = state == 4;
+    if is_acrylic && color.3 == 0 {
+        color.3 = 1;
+    }
+    apply_window_accent(
+        hwnd,
+        AccentPolicy {
+            accent_state: state,
+            accent_flags: if is_acrylic { 0 } else { 2 },
+            gradient_color: u32::from_le_bytes([color.0, color.1, color.2, color.3]),
+            animation_id: 0,
+        },
+    );
+}
+
+pub fn set_window_blur(hwnd: isize, acrylic: bool, borders: u32) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    let policy = |accent_state| AccentPolicy {
+        accent_state,
+        accent_flags: borders,
+        gradient_color: 0x01000000,
+        animation_id: 1,
+    };
+    apply_window_accent(hwnd, policy(0));
+    apply_window_accent(hwnd, policy(if acrylic { 4 } else { 3 }))
+}
+
+fn apply_window_accent(hwnd: HWND, accent: AccentPolicy) -> bool {
     unsafe {
         type SetWindowCompositionAttributeType =
             unsafe extern "system" fn(HWND, *mut WINDOWCOMPOSITIONATTRIBDATA) -> BOOL;
@@ -1705,32 +1734,19 @@ fn set_window_composition_attribute(
             let func_name = PCSTR::from_raw(c"SetWindowCompositionAttribute".as_ptr() as *const u8);
             let Some(raw_set_window_composition_attribute) = GetProcAddress(user32, func_name)
             else {
-                return;
+                return false;
             };
             let set_window_composition_attribute: SetWindowCompositionAttributeType =
                 std::mem::transmute(raw_set_window_composition_attribute);
-            let mut color = color.unwrap_or_default();
-            let is_acrylic = state == 4;
-            if is_acrylic && color.3 == 0 {
-                color.3 = 1;
-            }
-            let accent = AccentPolicy {
-                accent_state: state,
-                accent_flags: if is_acrylic { 0 } else { 2 },
-                gradient_color: (color.0 as u32)
-                    | ((color.1 as u32) << 8)
-                    | ((color.2 as u32) << 16)
-                    | ((color.3 as u32) << 24),
-                animation_id: 0,
-            };
             let mut data = WINDOWCOMPOSITIONATTRIBDATA {
                 attrib: 0x13,
                 pv_data: &accent as *const _ as *mut _,
                 cb_data: std::mem::size_of::<AccentPolicy>(),
             };
-            let _ = set_window_composition_attribute(hwnd, &mut data as *mut _ as _);
+            return set_window_composition_attribute(hwnd, &mut data).as_bool();
         }
     }
+    false
 }
 
 // When the platform title bar is hidden, Windows may think that our application is meant to appear 'fullscreen'
