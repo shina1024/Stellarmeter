@@ -128,7 +128,7 @@ impl Widget {
         skin.measures.allow_writes = self.flags.allow_write;
         skin.measures.allow_web = self.flags.allow_web;
         skin.measures.allow_launch = self.flags.allow_launch;
-        let effects = {
+        let mut effects = {
             let measure = |label: &meter::Label,
                            text: &str,
                            wrap: Option<f32>,
@@ -138,6 +138,14 @@ impl Widget {
             };
             skin.tick_measured(self.clock(), Some(&measure))?
         };
+        if effects.refresh {
+            effects.refresh = false;
+            crate::debug::push_log(
+                "Warning",
+                self.path.display().to_string(),
+                "Ignored a second !Refresh while reloading the skin",
+            );
+        }
         fonts::load(&skin, cx);
         skin.layout(window)?;
         let image = background::load(&skin)?;

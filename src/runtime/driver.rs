@@ -312,10 +312,6 @@ impl Skin {
         }
         let effects = work.run(self, clock, measure)?;
         self.initialized = true;
-        ensure!(
-            !(initial && effects.refresh),
-            "recursive refresh during skin initialization"
-        );
         Ok(effects)
     }
 

@@ -2,6 +2,24 @@ use super::*;
 use crate::{bang::HostAction, ini::Ini};
 
 #[test]
+fn startup_writes_are_applied_before_the_requested_refresh() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Generated.ini");
+    std::fs::write(
+        &path,
+        "[Rainmeter]\n[Variables]\nReady=0\n[Init]\nMeasure=Calc\nFormula=#Ready#\nIfCondition=Init=0\nIfTrueAction=[!WriteKeyValue Variables Ready 1][!Refresh]\n[Label]\nMeter=String\nText=#Ready#",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    let effects = skin.tick(morning())?;
+    assert!(effects.refresh);
+    crate::persist::save(&skin.ini, effects.writes);
+    let mut reloaded = Skin::load(&path)?;
+    assert!(!reloaded.tick(morning())?.refresh);
+    assert_eq!(layer(&reloaded, "label").text, "1");
+    Ok(())
+}
+
+#[test]
 fn dismisses_textedit_before_window_unfocus_and_uses_live_state_on_close() -> Result<()> {
     let ini = Ini::parse(
         br#"[Rainmeter]
