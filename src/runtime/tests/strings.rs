@@ -44,6 +44,21 @@ fn init(raw: &str) -> Result<Skin> {
 }
 
 #[test]
+fn formatted_timestamp_recovers_when_its_source_becomes_available() -> Result<()> {
+    let mut skin = init(
+        "[Rainmeter]\n[Source]\nMeasure=String\nString=pending\n[Clock]\nMeasure=Time\nTimeStamp=[Source]\nTimeStampFormat=%Y-%m-%d %T\nFormat=%H:%M:%S\nDynamicVariables=1\n[Label]\nMeter=String\nMeasureName=Clock",
+    )?;
+    assert_eq!(skin.measures.values["clock"].timestamp, Some(0));
+    skin.execute(
+        r#"[!SetOption Source String "2024-02-29 08:31:45"][!Update]"#,
+        "label",
+        morning(),
+    )?;
+    assert_eq!(layer(&skin, "label").text, "08:31:45");
+    Ok(())
+}
+
+#[test]
 fn string_measure_keeps_its_numeric_prefix_before_regex_replacement() -> Result<()> {
     let mut skin = init(
         r#"

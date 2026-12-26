@@ -127,7 +127,10 @@ impl Time {
                         .map_or("C", String::as_str)
                         .to_owned()
                 };
-                let seconds = parser::parse(input, &mask, &locale)?;
+                let seconds = parser::parse(input, &mask, &locale).unwrap_or_else(|error| {
+                    crate::debug::push_log("Error", "Time", format!("{error}: {input} ({mask})"));
+                    0
+                });
                 Timestamp::Fixed(windows_datetime(seconds)?)
             } else {
                 match number(input).ok().filter(|value| *value >= 0.) {
