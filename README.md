@@ -124,7 +124,9 @@ cargo run -- --check examples/Agenda.ini
 
 ## 現在の対応範囲
 
-- UTF-8 と BOM 付き UTF-16LE の INI（BOM のないファイルが UTF-8 でない場合は Windows の既定の ANSI コードページを使用）、`@Include`、変数の入れ子・エスケープ、`@Inherit`、MeterStyle。`@Inherit` はメーターと Measure の両方で使え、複数の親セクションを `|` で指定した場合は後ろの親が優先されます。`@Inherit` が空のメーターは従来どおり `MeterStyle` にフォールバックします。
+- UTF-8、BOM 付きおよび BOM なしの UTF-16LE、Windows の既定の ANSI コードページの INI を読み込みます。改行は CRLF、LF、CR に対応します。同じファイル内で同名のセクションやキーが重複すると、最初の定義を使います。
+- `@Include` は記述位置で展開します。読み込み先が存在しない場合はログに記録して続行します。変数の入れ子・エスケープ、`@Inherit`、`MeterStyle` に対応します。複数の親は `|` で区切り、後の親を優先します。存在しない親は無視します。
+- サイズのない Image は相対配置の基準にできます。負の Padding、幅や高さが 0 の Container、Shape の自身の寸法参照と数式中の `||` に対応します。
 - Windows の環境変数を `[%SystemDrive]` 形式で参照できます。既定の `SyntaxVersion=1` は従来の `%SystemDrive%` と Image の `Path` も扱います。
 - `SyntaxVersion=2` は常に正確な文字計測を使用し、従来のパス指定には `ImagePath` を使います。通常のオプションにある `%変数名%` はそのまま残ります。先に処理する `[Variables]` 内と `@Include` は例外です。3 以上を指定したスキンは読み込み時にエラーを返します。
 - `[Rainmeter]` の `AppVersion` は `5.0` や `5.0.2.5423` のドット区切り、および旧整数形式（`major * 1000000 + minor * 1000 + patch`）を解釈し、Rainmeter 5.0.2.5423 より新しいバージョンを要求するスキンを拒否します。数字とドット以外を含む値は Rainmeter と同じく無視します。
@@ -202,6 +204,7 @@ cargo run -- --check examples/Agenda.ini
 
 ## 条件と更新
 
+- `Update`、`DefaultUpdateDivider`、`UpdateDivider` には `(1=1) ? 32 : 64` のように括弧で始まる式を使えます。書式付きの TimeStamp がまだ取得できない場合は 0 として扱い、動的な値が更新された時点で再解析します。
 - `IfCondition`、`IfTrueAction`、`IfFalseAction` と、文字列を対象にする `IfMatch`、`IfMatchAction`、`IfNotMatchAction` を処理します。2 以降の番号付き条件も使用できます。
 - 既定では真偽が切り替わるときに実行します。`IfConditionMode=1`、`IfMatchMode=1` は毎回実行します。`IfEqualValue`、`IfAboveValue`、`IfBelowValue` と対応する Action も使用できます。
 - Measure の `OnChangeAction` は初回以降の値の変化で実行します。`OnUpdateAction` は Measure、Meter、スキンに指定できます。`OnRefreshAction` は読み込み直後の更新の最後に実行します。
@@ -290,7 +293,14 @@ InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Me
 
 InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password=1` のように指定すると、その入力欄だけ設定を上書きできます。InputNumber、InputLimit、FocusDismiss、StringAlign、StringStyle、TopMost にも対応します。Password は表示をマスクし、コピーと切り取りを抑止します。入力値はメジャーとスキンのアクションから読み取れるため、信頼できるスキンで使用してください。パスワード以外は長い行を折り返し、Ctrl+Enter で改行を入力できます。改行は InputLimit で2文字として数え、確定時は CRLF になります。入力欄はスキンとは独立したウィンドウとして開き、スキンの範囲外にも表示できます。TopMost は入力欄の Z 位置を指定し、1 で常に最前面、0 で通常、省略時はスキンの TopMost 設定に従います。FocusDismiss が 0 のときはスキンを操作できないモーダル動作になり、1（既定）では入力欄の外をクリックすると入力を取り消して OnDismissAction を実行します。AlwaysOnTop=2（継続的な最前面）のスキンとは併用できません。
 
-外部の Rainmeter プラグイン DLL は、`<実行ファイル>\Plugins`、`<実行ファイル>\Defaults\Plugins`、`%LOCALAPPDATA%\Stellarmeter\Plugins`、`%APPDATA%\Rainmeter\Plugins` の順に探して読み込みます。`Plugin=Plugins\Name.dll` のようにパスが付いていても、ファイル名だけを使ってこれらのフォルダーから探します。従来の `Initialize`・`Finalize`・`Update`・`Update2`・`GetString`・`ExecuteBang` と、現在の `Reload` を使う API に対応し、`RmReadString`、`RmReadStringFromSection`、`RmReadFormula`、`RmReadFormulaFromSection`、`RmReplaceVariables`、`RmPathToAbsolute`、`RmExecute`、`RmGet`、`RmLog`、`RmLogF`、`LSLog`、`ReadConfigString` を提供します。`RmLogF` は printf 形式の書式引数を展開してログへ記録します。プラグインがエクスポートする独自関数は `[Measure:Function(arg1, arg2)]` のセクション変数として呼び出せ、`Initialize`・`Reload`・`Update`・`GetString`・`ExecuteBang`・`Finalize`・`HandleSkinSettingChange`・`Update2`・`GetPluginAuthor`・`GetPluginVersion` は予約名として拒否します。`DynamicVariables=1` でオプションが変わると `Reload` を呼び、`!CommandMeasure` は `ExecuteBang` に渡します。プラグインから `RmExecute` で実行した Bang は通常のスキン命令として処理されます。廃止された `PluginBridge` は `GetConfig`・`GetWindow`・`GetVariable`・`SetVariable` に対応し、未知のコマンドは `noop` を返します。
+外部の Rainmeter プラグイン DLL は、環境変数 `STELLARMETER_PLUGIN_DIR` で指定したローカルの絶対パス、`<実行ファイル>\Plugins`、`<実行ファイル>\Defaults\Plugins`、`%LOCALAPPDATA%\Stellarmeter\Plugins`、`%APPDATA%\Rainmeter\Plugins` の順に探して読み込みます。`Plugin=Plugins\Name.dll` のようにパスが付いていても、ファイル名だけを使ってこれらのフォルダーから探します。従来の `Initialize`・`Finalize`・`Update`・`Update2`・`GetString`・`ExecuteBang` と、現在の `Reload` を使う API に対応し、`RmReadString`、`RmReadStringFromSection`、`RmReadFormula`、`RmReadFormulaFromSection`、`RmReplaceVariables`、`RmPathToAbsolute`、`RmExecute`、`RmGet`、`RmLog`、`RmLogF`、`LSLog`、`ReadConfigString` を提供します。`RmLogF` は printf 形式の書式引数を展開してログへ記録します。プラグインがエクスポートする独自関数は `[Measure:Function(arg1, arg2)]` のセクション変数として呼び出せ、`Initialize`・`Reload`・`Update`・`GetString`・`ExecuteBang`・`Finalize`・`HandleSkinSettingChange`・`Update2`・`GetPluginAuthor`・`GetPluginVersion` は予約名として拒否します。`DynamicVariables=1` でオプションが変わると `Reload` を呼び、`!CommandMeasure` は `ExecuteBang` に渡します。プラグインから `RmExecute` で実行した Bang は通常のスキン命令として処理されます。廃止された `PluginBridge` は `GetConfig`・`GetWindow`・`GetVariable`・`SetVariable` に対応し、未知のコマンドは `noop` を返します。
+
+DLL がない場合、通常表示では該当する Measure のエラーを記録して他の更新を続けます。`--check` では不足した DLL をエラーとして報告します。展開したスキンの DLL を試す場合は、信頼できる DLL だけを含むフォルダーを指定してください。プレビューや検査でもネイティブコードが実行されます。
+
+```powershell
+$env:STELLARMETER_PLUGIN_DIR = 'C:\RainmeterSuite\Plugins\64bit'
+cargo run -- --check 'C:\RainmeterSuite\Skins'
+```
 
 ### TextEdit メーター
 
@@ -306,7 +316,9 @@ InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password
 
 - `Initialize()` は読み込み時に一度、`Update()` は Measure の更新時に呼び出されます。数値と文字列を別々に返すスクリプト、`!CommandMeasure` からの関数呼び出しにも対応します。
 - `SKIN` から変数、Measure、Meter の取得、オプション変更、数式評価、変数展開、Bang の実行ができます。`SELF` と取得したオブジェクトからは名前・オプション、Measure の値、Meter の位置やサイズなどを取得できます。Lua からの命令も通常のスキンと同じ外部起動・通信の設定に従います。
-- LuaJIT 固有の機能、`io`、`os`、`package`、`debug` には対応していません。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下の `.lua` ファイルに限ります。`SKIN:ReadTextFile(path)` と `SKIN:WriteTextFile(path, text, encoding)` は `#ROOTCONFIGPATH#` 配下のテキストファイルだけを扱い、書き込みには `--allow-write` が必要です。`encoding` は `UTF-8`（既定、BOM 付き）、`ANSI`、`UTF-16` に対応します。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
+- `os.time`、`os.date`、`os.clock`、`os.difftime`、日時用の `os.setlocale` が使えます。`loadstring` は 1 MiB 以下のテキストを同じ Lua 環境でコンパイルします。バイトコードは受け付けません。
+- `io.open` はテキストの読み取り（`r`）と上書き（`w`）に対応します。`read`、`lines`、`write`、`flush`、`close` が使えます。書き込み先は開いた時点で空になり、内容は `flush` または `close` で保存されます。ファイルの範囲と書き込み権限は `SKIN:ReadTextFile`、`SKIN:WriteTextFile` と同じです。
+- LuaJIT 固有の機能、`io.popen`、`os.execute`、`package`、`debug` には対応していません。`ScriptFile` は `.lua` ファイルを指定します。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下のファイルに限ります。`SKIN:ReadTextFile(path)` と `SKIN:WriteTextFile(path, text, encoding)` は `#ROOTCONFIGPATH#` 配下のテキストファイルだけを扱い、書き込みには `--allow-write` が必要です。`encoding` は `UTF-8`（既定、BOM 付き）、`ANSI`、`UTF-16` に対応します。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
 - BOM なしのスクリプトを `SyntaxVersion=1` で使う場合は、旧式の `PROPERTIES` テーブルとスクリプトの `GetStringValue()` も処理します。
 
 未対応のオプションは無視されることがあります。
