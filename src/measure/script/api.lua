@@ -123,6 +123,96 @@ function meter:SetH(h) api.set_meter_size(self.name, 'h', number_or(h, 0)) end
 function meter:SetText(text) api.set_text(self.name, lua_text(text)) end
 
 function dofile(path) return api.include(path) end
+
+local handles = setmetatable({}, { __mode = 'k' })
+local file = {}
+local textEncoding = string.uclen and 'UTF-8-RAW' or 'ANSI'
+io = {}
+
+function io.open(path, mode)
+    mode = mode or 'r'
+    local data, err
+    if mode == 'r' then
+        data, err = api.read_text_file(path)
+        if not data then return nil, err end
+    elseif mode == 'w' then
+        local ok
+        ok, err = api.write_text_file(path, '', textEncoding)
+        if not ok then return nil, err end
+        data = ''
+    else
+        return nil, 'unsupported file mode'
+    end
+    local handle = setmetatable({}, { __index = file })
+    handles[handle] = { path = path, mode = mode, data = data, pos = 1 }
+    return handle
+end
+
+function io.type(handle)
+    local state = handles[handle]
+    if state then return state.closed and 'closed file' or 'file' end
+end
+
+function file:read(format)
+    local state = handles[self]
+    if state.closed or state.mode ~= 'r' then return nil, 'file is not readable' end
+    local pos, data = state.pos, state.data
+    if format == '*a' or format == '*all' then
+        state.pos = #data + 1
+        return data:sub(pos)
+    end
+    if pos > #data then return nil end
+    if type(format) == 'number' and format >= 0 then
+        state.pos = math.min(#data + 1, pos + math.floor(format))
+        return data:sub(pos, state.pos - 1)
+    end
+    if format and format ~= '*l' then return nil, 'unsupported read format' end
+    local last = data:find('\n', pos, true) or (#data + 1)
+    state.pos = last + 1
+    return data:sub(pos, last - 1)
+end
+
+function file:lines()
+    return function() return self:read() end
+end
+
+function io.lines(path)
+    local handle = assert(io.open(path))
+    return function()
+        local line = handle:read()
+        if not line then handle:close() end
+        return line
+    end
+end
+
+function file:write(...)
+    local state = handles[self]
+    if state.closed or state.mode ~= 'w' then return nil, 'file is not writable' end
+    state.data = state.data .. table.concat({...})
+    state.dirty = true
+    return true
+end
+
+function file:flush()
+    local state = handles[self]
+    if state.closed then return nil, 'closed file' end
+    if state.dirty then
+        local ok, err = api.write_text_file(state.path, state.data, textEncoding)
+        if not ok then return nil, err end
+        state.dirty = false
+    end
+    return true
+end
+
+function file:close()
+    local ok, err = self:flush()
+    if not ok then return nil, err end
+    local state = handles[self]
+    state.closed, state.data = true, nil
+    return true
+end
+io.close = file.close
+
 function print(...)
     local values = {}
     for i=1,select('#', ...) do values[i] = tostring(select(i, ...)) end

@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod libraries;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Encoding {
     Ansi,
@@ -154,7 +156,7 @@ fn read_file(ini: &Ini, name: &str, lua_extension: bool) -> Result<Vec<u8>> {
 impl Engine {
     pub fn new() -> Result<Self> {
         let lua = Lua::new_with(
-            StdLib::MATH | StdLib::STRING | StdLib::TABLE,
+            StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::OS,
             LuaOptions::default(),
         )?;
         lua.set_memory_limit(16 * 1024 * 1024)?;
@@ -181,7 +183,6 @@ impl Engine {
             "dofile",
             "loadfile",
             "load",
-            "loadstring",
             "collectgarbage",
             "newproxy",
             "getfenv",
@@ -194,13 +195,15 @@ impl Engine {
             globals.raw_set(key, mlua::Nil)?;
         }
         let api = lua.create_table()?;
+        let encodings = Rc::new(RefCell::new(Vec::new()));
+        libraries::install(&lua, Rc::clone(&encodings))?;
         Ok(Self {
             lua,
             api,
             legacy: false,
             encoding: Encoding::Utf8,
             budgets,
-            encodings: Rc::new(RefCell::new(Vec::new())),
+            encodings,
         })
     }
 

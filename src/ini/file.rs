@@ -168,6 +168,15 @@ impl Ini {
             };
             for (key, value) in section.entries {
                 if !key.starts_with("@include") {
+                    let value = if section.name == "variables"
+                        && value.contains('#')
+                        && !value.contains("#*")
+                        && !value.to_ascii_lowercase().contains("currentsection")
+                    {
+                        self.expand_variables(&value, &section.name)?
+                    } else {
+                        value
+                    };
                     self.sections[slot].1.insert(key, value);
                 } else if !value.is_empty() {
                     let include = dir.join(self.expand(&value, &section.name)?);

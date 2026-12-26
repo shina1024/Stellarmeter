@@ -631,10 +631,11 @@ end
 }
 
 #[test]
-fn scripts_decode_unicode_and_use_local_includes_without_io_or_os() -> Result<()> {
+fn scripts_decode_unicode_and_use_local_includes_without_system_access() -> Result<()> {
     let raw = r#"local convert = dofile(SKIN:GetVariable('@') .. 'util.lua')
 function Update()
-  assert(not io and not os and not package and not debug and not require and not loadfile and not loadstring)
+  assert(not io.popen and not io.tmpfile and not package and not debug and not require and not loadfile)
+  assert(not os.execute and not os.exit and not os.remove and not os.rename and not os.getenv and not os.tmpname)
   assert(string.uclen('秒a') == 2)
   assert(string.ucsub('秒a時', 2, 3) == 'a時')
   assert(string.ucsub('秒a時', -2) == 'a時')
@@ -681,6 +682,33 @@ end"#;
     let reading = &skin.measures.values["enginename"];
     assert_eq!(reading.value, 12.5);
     assert_eq!(reading.text.as_deref(), Some("12.5 秒間"));
+    Ok(())
+}
+
+#[test]
+fn calendar_scripts_use_date_tables_and_compile_text_options_only() -> Result<()> {
+    let (_dir, mut skin) = files(
+        br#"
+function Update()
+  local options = assert(loadstring("return " .. SELF:GetOption('Date')))()
+  local stamp = os.time(options)
+  local day = os.date('*t', stamp)
+  assert(day.year == 2024 and day.month == 2 and day.day == 29 and day.hour == 12)
+  assert(os.difftime(stamp, stamp - 60) == 60)
+  assert(os.date('!%Y-%m-%d %H:%M:%S', 86400) == '1970-01-02 00:00:00')
+  local fn, err = loadstring(string.dump(function() return 7 end))
+  assert(fn == nil and type(err) == 'string')
+  assert(loadstring('return (') == nil)
+  return os.date('%Y-%m-%d', stamp)
+end"#,
+        "Date={year=2024, month=3, day=0}",
+    )?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(
+        skin.measures.values["enginename"].text.as_deref(),
+        Some("2024-02-29")
+    );
     Ok(())
 }
 
@@ -1958,6 +1986,10 @@ function Initialize()
   assert(text == 'a\nb' .. string.char(239, 191, 189))
   assert(SKIN:ReadTextFile(SKIN:MakePathAbsolute('@Resources/input.txt')) == text)
   assert(SKIN:ReadTextFile('@Resources/utf16read.txt') == 'u\nv')
+  local f = assert(io.open(SKIN:GetVariable('EventFile'), 'r'))
+  assert(f:read() == 'u' and f:read('*all') == 'v' and f:read() == nil)
+  assert(f:close() and io.type(f) == 'closed file')
+  assert(not io.open('@Resources/denied.txt', 'w'))
   local value, err = SKIN:ReadTextFile('missing.txt')
   assert(value == nil and err == 'Unable to read file: ' .. SKIN:MakePathAbsolute('missing.txt'))
   SKIN:SetVariable('MissingRead', tostring(value) .. '|' .. err)
@@ -1966,6 +1998,7 @@ function Initialize()
   ok, werr = SKIN:WriteTextFile('@Resources/unknown.txt', 'x', 'latin1')
   SKIN:SetVariable('UnknownWrite', tostring(ok) .. '|' .. werr)
   local outside = SKIN:GetVariable('Outside')
+  assert(not io.open(outside))
   value, err = SKIN:ReadTextFile(outside)
   SKIN:SetVariable('OutsideRead', tostring(value) .. '|' .. err)
   ok, werr = SKIN:WriteTextFile(outside .. '.new', 'x')
@@ -1973,6 +2006,10 @@ function Initialize()
 end
 function Update()
   if SKIN:GetVariable('WriteEnabled') ~= '1' then return 0 end
+  assert(not io.open(SKIN:GetVariable('Outside'), 'w'))
+  local f = assert(io.open('@Resources/output.inc', 'w'))
+  assert(f:write('Count=', 4, '\n'))
+  assert(f:close())
   local ok, err = SKIN:WriteTextFile('@Resources/utf8.txt', 'a\nb\r\nc')
   assert(ok == true and err == nil)
   ok, err = SKIN:WriteTextFile('@Resources/ansi.txt', 'x\ny', 'ANSI')
@@ -1984,8 +2021,13 @@ end
 "#;
     let mut source = vec![0xef, 0xbb, 0xbf];
     source.extend_from_slice(script.as_bytes());
-    let (dir, mut skin) = files(&source, "")?;
+    let (dir, _) = files(&source, "")?;
     let resources = dir.path().join("@Resources");
+    let path = dir.path().join("Demo.ini");
+    let ini = fs::read_to_string(&path)?
+        .replace("[Variables]", "[Variables]\nEventFile=#@#utf16read.txt");
+    fs::write(&path, ini)?;
+    let mut skin = Skin::load(&path)?;
     fs::write(resources.join("input.txt"), b"\xef\xbb\xbfa\r\nb\xff")?;
     let mut utf16 = vec![0xff, 0xfe];
     for unit in "u\r\nv".encode_utf16() {
@@ -2043,6 +2085,8 @@ end
         b"\xef\xbb\xbfa\r\nb\r\nc"
     );
     assert_eq!(fs::read(resources.join("ansi.txt"))?, b"x\r\ny");
+    assert_eq!(fs::read(resources.join("output.inc"))?, b"Count=4\r\n");
+    assert_eq!(fs::read(&outside)?, b"secret");
     let mut expected = vec![0xff, 0xfe];
     for unit in "a\r\n秒".encode_utf16() {
         expected.extend_from_slice(&unit.to_le_bytes());

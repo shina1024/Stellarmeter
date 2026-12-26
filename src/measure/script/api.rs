@@ -949,12 +949,14 @@ fn write_text_file(
 ) -> Result<(), String> {
     enum Encoding {
         Utf8,
+        Utf8Raw,
         Ansi,
         Utf16,
     }
     let encoding = match encoding {
         None => Encoding::Utf8,
         Some(name) if name.eq_ignore_ascii_case("UTF-8") => Encoding::Utf8,
+        Some("UTF-8-RAW") => Encoding::Utf8Raw,
         Some(name) if name.eq_ignore_ascii_case("ANSI") => Encoding::Ansi,
         Some(name) if name.eq_ignore_ascii_case("UTF-16") => Encoding::Utf16,
         Some(name) => return Err(format!("Unknown encoding: {name}")),
@@ -994,6 +996,7 @@ fn write_text_file(
             bytes.extend_from_slice(normalized.as_bytes());
             bytes
         }
+        Encoding::Utf8Raw => normalized.into_bytes(),
         Encoding::Ansi => super::super::run::string_to_ansi(&normalized),
         Encoding::Utf16 => {
             let mut bytes = vec![0xff, 0xfe];
