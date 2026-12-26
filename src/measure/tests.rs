@@ -4,6 +4,24 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn an_unassigned_disk_slot_reports_removed_without_querying_the_current_drive() -> Result<()> {
+    let ini = Ini::parse(b"[Variables]\nDisk=\n[Type]\nMeasure=FreeDiskSpace\nDrive=#Disk#:\nType=1\n[Space]\nMeasure=FreeDiskSpace\nDrive=#Disk#:")?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    assert_eq!(measures.values["type"].text.as_deref(), Some("Removed"));
+    assert_eq!(measures.values["type"].value, 1.);
+    assert_eq!(measures.values["space"].value, 0.);
+    Ok(())
+}
+
+#[test]
 fn memory_holds_value_between_scheduled_samples() -> Result<()> {
     let opts = Options::from([
         ("measure".into(), "PhysicalMemory".into()),

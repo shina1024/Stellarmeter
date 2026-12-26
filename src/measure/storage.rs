@@ -10,6 +10,7 @@ use windows::{
 
 pub enum Storage {
     Disk(Disk),
+    Unassigned { kind: bool, label: bool },
     Count,
     Size,
 }
@@ -27,6 +28,12 @@ impl Storage {
     pub fn disk(options: &Options) -> Result<Self> {
         let raw = options.get("drive").map_or("C:", String::as_str);
         let drive = raw.trim_end_matches(['\\', '/']).trim_end_matches(':');
+        if drive.is_empty() {
+            return Ok(Self::Unassigned {
+                kind: !raw.is_empty() && crate::section::enabled(options, "type"),
+                label: crate::section::enabled(options, "label"),
+            });
+        }
         ensure!(
             drive.len() == 1 && drive.starts_with(|c: char| c.is_ascii_alphabetic()),
             "expected a drive letter, got {raw}"
@@ -61,6 +68,14 @@ impl Storage {
     ) -> Result<(f64, f64)> {
         match self {
             Self::Disk(disk) => disk.read(text),
+            Self::Unassigned { kind: true, .. } => {
+                *text = Some("Removed".into());
+                Ok((1., 7.))
+            }
+            Self::Unassigned { kind: false, label } => {
+                *text = label.then(String::new);
+                Ok((0., 0.))
+            }
             Self::Count | Self::Size => {
                 let info = if let Some(info) = bin {
                     info
@@ -94,7 +109,7 @@ impl Disk {
             let kind = GetDriveTypeW(&self.root);
             if self.kind {
                 let (name, code) = match kind {
-                    1 => ("Removed", 1.),
+                    0 | 1 => ("Removed", 1.),
                     2 => ("Removable", 3.),
                     3 => ("Fixed", 4.),
                     4 => ("Network", 5.),
