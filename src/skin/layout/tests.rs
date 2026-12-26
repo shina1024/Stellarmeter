@@ -22,6 +22,15 @@ fn measure(_: &Label, text: &str, _: Option<f32>) -> Result<(f32, f32)> {
 }
 
 #[test]
+fn empty_image_anchors_relative_meters_without_adding_pixels() -> Result<()> {
+    let skin = skin("[Anchor]\nMeter=Image\nX=8\nY=5\n[Box]\nMeter=Image\nX=2R\nY=3R\nW=6\nH=4")?;
+    assert_eq!(skin.layers[0].bounds(), [8, 5, 0, 0]);
+    assert_eq!(skin.layers[1].bounds(), [10, 8, 6, 4]);
+    assert_eq!((skin.width, skin.height), (16., 12.));
+    Ok(())
+}
+
+#[test]
 fn follows_measured_anchor_and_hidden_extent_without_drift() -> Result<()> {
     let mut skin = skin(
         "DynamicWindowSize=1\n[A]\nMeter=String\nX=48\nY=22\nText=ABCD\nStringAlign=CenterCenter\n[B]\nMeter=String\nX=2R\nY=3r\nText=12",

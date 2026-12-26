@@ -147,10 +147,17 @@ impl Meter {
             }
             other => bail!("unsupported meter {other}"),
         };
-        ensure!(
-            w.is_finite() && h.is_finite() && w > 0. && h > 0.,
-            "requires positive W and H"
-        );
+        if matches!(kind, Kind::Solid) {
+            ensure!(
+                w.is_finite() && h.is_finite() && w >= 0. && h >= 0.,
+                "invalid image dimensions"
+            );
+        } else {
+            ensure!(
+                w.is_finite() && h.is_finite() && w > 0. && h > 0.,
+                "requires positive W and H"
+            );
+        }
         let padding = edges(opts, "padding")?.map(|n| n as f32);
         w += padding[0] + padding[2];
         h += padding[1] + padding[3];
