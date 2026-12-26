@@ -71,7 +71,8 @@ fn mouse_capture_bangs_emit_commands_and_require_active_measure() -> Result<()> 
 [Rainmeter]
 Update=-1
 [Pointer]
-Measure=Mouse
+Measure=Plugin
+Plugin=Plugins\Mouse.dll
 RequireDragging=1
 RelativeToSkin=0
 CaptureOverlayColor=0,0,0,64

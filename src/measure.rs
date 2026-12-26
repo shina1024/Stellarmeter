@@ -186,7 +186,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "folderinfo" | "fileview" => Ok(name.to_owned()),
         "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
-        | "mediakey" => Ok(name.to_owned()),
+        | "mediakey" | "mouse" => Ok(name.to_owned()),
         "drag&drop" | "dragdrop" => Ok("dragdrop".to_owned()),
         _ => Ok("plugin".to_owned()),
     }
