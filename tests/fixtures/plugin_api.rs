@@ -21,6 +21,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     other: String::new(),
     settings: Vec::new(),
     probe: String::new(),
+    initial: String::new(),
     buffer: [0; 512],
 });
 static CUSTOM: Mutex<Vec<u16>> = Mutex::new(Vec::new());
@@ -40,6 +41,7 @@ struct State {
     other: String,
     settings: Vec<u8>,
     probe: String,
+    initial: String,
     buffer: [u16; 512],
 }
 
@@ -98,10 +100,23 @@ fn refresh(state: &mut State) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Initialize(data: *mut *mut c_void, rm: *mut c_void) {
+    let mut state = STATE.lock().unwrap();
     unsafe {
         *data = 0x1234usize as *mut c_void;
+        let get: extern "system" fn(*mut c_void, i32) -> *mut c_void =
+            std::mem::transmute(api(b"RmGet\0"));
+        let config = wide_string(get(rm, 3).cast());
+        let hwnd = get(rm, 4) as isize;
+        let scale = *get(rm, 5).cast::<f32>();
+        let dpi = *get(rm, 6).cast::<f32>();
+        let zoom = *get(rm, 7).cast::<f32>();
+        let alpha = get(rm, 9) as usize;
+        let through = get(rm, 10) as usize;
+        let draggable = get(rm, 11) as usize;
+        let z = get(rm, 12) as isize;
+        state.initial = format!("{config},{hwnd},{scale},{dpi},{zoom},{alpha},{through},{draggable},{z}");
     }
-    STATE.lock().unwrap().rm = rm as usize;
+    state.rm = rm as usize;
 }
 
 #[unsafe(no_mangle)]
@@ -138,6 +153,9 @@ pub extern "system" fn Reload(_data: *mut c_void, rm: *mut c_void, max: *mut f64
             wide("missing").as_ptr(),
             1,
         ));
+        if state.label == "attached" {
+            state.probe = state.initial.clone();
+        }
         state.amount = read_formula(rm, wide("Amount").as_ptr(), -1.);
         state.replaced = wide_string(replace(rm, wide("[#Suffix]").as_ptr()));
         state.name = wide_string(get(rm, 0).cast());
@@ -230,6 +248,11 @@ pub extern "system" fn HandleSkinSettingChange(
     let zoom = unsafe { *(get(rm, 7) as *const f32) };
     if (zoom - 1.5).abs() > 0.001 {
         probe.push_str("202,");
+    }
+    let scale = unsafe { *get(rm, 5).cast::<f32>() };
+    let dpi = unsafe { *get(rm, 6).cast::<f32>() };
+    if (scale - 1.875).abs() > 0.001 || (dpi - 1.25).abs() > 0.001 {
+        probe.push_str("207,");
     }
     if get(rm, 9) as usize != 123 {
         probe.push_str("203,");

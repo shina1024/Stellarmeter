@@ -480,16 +480,18 @@ impl Widget {
                     &self.skin.ini,
                 )
                 .and_then(|file| {
+                    self.presentation.dpi_scale = window.scale_factor();
+                    self.skin.ini.window_settings = Some(self.window_settings());
                     if self.finish_loading()? {
                         window.resize(self.window_size());
                     }
                     Ok(file)
                 }) {
                     Ok(file) => {
-                        let mut scale = window.scale_factor();
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, cx| {
-                            if scale != window.scale_factor() {
-                                scale = window.scale_factor();
+                            if this.presentation.dpi_scale != window.scale_factor() {
+                                this.presentation.dpi_scale = window.scale_factor();
+                                this.notify_setting_change(crate::measure::RMG_SETTING_SCALE);
                                 cx.defer(system::refresh_displays);
                             }
                             let selected = desktop::selection::is_selected(cx, &this.path);

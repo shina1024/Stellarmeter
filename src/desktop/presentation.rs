@@ -55,6 +55,7 @@ pub struct Presentation {
     pub on_hover: OnHover,
     pub default_zoom: u16,
     pub zoom: f32,
+    pub dpi_scale: f32,
     pub zoom_override: Option<u16>,
     pub selected: bool,
     pub(super) z: i8,
@@ -112,6 +113,7 @@ impl Presentation {
             on_hover: OnHover::None,
             default_zoom: 100,
             zoom: 1.0,
+            dpi_scale: 1.0,
             zoom_override: None,
             selected: false,
             z: if flags.desktop { -2 } else { 0 },
@@ -707,10 +709,11 @@ fn interpolate(from: u8, to: u8, elapsed: Duration, duration: Duration) -> u8 {
 mod tests;
 
 impl Widget {
-    fn window_settings(&self) -> WindowSettings {
+    pub(crate) fn window_settings(&self) -> WindowSettings {
         let state = &self.presentation;
         WindowSettings {
             zoom: state.zoom,
+            dpi_scale: state.dpi_scale,
             transparency: if state.visible {
                 state.opacity
             } else {
@@ -722,10 +725,12 @@ impl Widget {
         }
     }
 
-    fn notify_setting_change(&self, setting: u8) {
+    pub(crate) fn notify_setting_change(&mut self, setting: u8) {
+        let settings = self.window_settings();
+        self.skin.ini.window_settings = Some(settings);
         self.skin
             .measures
-            .notify_skin_setting_change(setting, self.window_settings());
+            .notify_skin_setting_change(setting, settings);
     }
 
     pub(crate) fn start_hover(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -169,6 +169,7 @@ pub struct Ini {
     pub anchors: HashMap<String, [i32; 2]>,
     pub meter_sizes: HashMap<String, [i32; 2]>,
     pub zoom: f32,
+    pub window_settings: Option<crate::measure::WindowSettings>,
 }
 
 impl Default for Ini {
@@ -183,6 +184,7 @@ impl Default for Ini {
             anchors: HashMap::new(),
             meter_sizes: HashMap::new(),
             zoom: 1.0,
+            window_settings: None,
         }
     }
 }

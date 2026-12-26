@@ -82,6 +82,7 @@ pub(crate) enum CustomFunctionResult {
 #[derive(Clone, Copy)]
 pub(crate) struct WindowSettings {
     pub zoom: f32,
+    pub dpi_scale: f32,
     pub transparency: u8,
     pub click_through: bool,
     pub draggable: bool,
@@ -126,7 +127,7 @@ fn add_test_plugin_dir(dirs: &mut Vec<PathBuf>) {
 
 struct PluginShared {
     measure_name: Box<[u16]>,
-    skin_path: Box<[u16]>,
+    skin_name: Box<[u16]>,
     settings_file: Box<[u16]>,
     skin_dir: PathBuf,
     section_name: String,
@@ -141,11 +142,7 @@ struct SharedData {
     ini: Ini,
     values: Readings,
     section_name: String,
-    zoom: f32,
-    transparency: u8,
-    click_through: bool,
-    draggable: bool,
-    z_pos: i32,
+    window: WindowSettings,
 }
 
 enum Instance {
@@ -464,7 +461,7 @@ impl Plugin {
             .unwrap_or(0);
         PluginShared {
             measure_name: wide_box(&self.section_name),
-            skin_path: wide_box(current),
+            skin_name: wide_box(ini.variable("currentconfig").unwrap_or_default()),
             settings_file: wide_box(
                 &crate::config::data_file()
                     .map(|path| path.to_string_lossy().into_owned())
@@ -478,11 +475,14 @@ impl Plugin {
                 ini: ini.clone(),
                 values: values.clone(),
                 section_name: self.section_name.clone(),
-                zoom: ini.zoom,
-                transparency: 255,
-                click_through,
-                draggable,
-                z_pos,
+                window: ini.window_settings.unwrap_or(WindowSettings {
+                    zoom: ini.zoom,
+                    dpi_scale: 1.,
+                    transparency: 255,
+                    click_through,
+                    draggable,
+                    z_pos,
+                }),
             }),
             custom: Mutex::new(None),
             context: AtomicUsize::new(0),
@@ -501,7 +501,7 @@ impl Plugin {
         data.ini = ini.clone();
         data.values = values.clone();
         data.section_name = self.section_name.clone();
-        data.zoom = ini.zoom;
+        data.window.zoom = ini.zoom;
     }
 
     fn rm(&self) -> *mut c_void {
@@ -575,11 +575,7 @@ impl PluginHandle {
                 .data
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            data.zoom = window.zoom;
-            data.transparency = window.transparency;
-            data.click_through = window.click_through;
-            data.draggable = window.draggable;
-            data.z_pos = window.z_pos;
+            data.window = window;
         }
         let Some(target) = self.setting_change else {
             return;
@@ -1222,17 +1218,17 @@ unsafe extern "system" fn cb_get(host: *mut c_void, kind: i32) -> *mut c_void {
         RMG_MEASURENAME => shared.measure_name.as_ptr().cast_mut().cast(),
         RMG_SKIN => shared.context.load(Ordering::Acquire) as *mut c_void,
         RMG_SETTINGSFILE => shared.settings_file.as_ptr().cast_mut().cast(),
-        RMG_SKINNAME => shared.skin_path.as_ptr().cast_mut().cast(),
+        RMG_SKINNAME => shared.skin_name.as_ptr().cast_mut().cast(),
         RMG_SKINWINDOWHANDLE => crate::desktop::window_for(&shared.skin_dir)
             .map_or(ptr::null_mut(), |hwnd| hwnd.0.cast()),
-        RMG_SKINSCALE => float_pointer(data.zoom),
-        RMG_SKINDPISCALE => float_pointer(1.0),
-        RMG_SKINZOOMSCALE => float_pointer(data.zoom),
+        RMG_SKINSCALE => float_pointer(data.window.zoom * data.window.dpi_scale),
+        RMG_SKINDPISCALE => float_pointer(data.window.dpi_scale),
+        RMG_SKINZOOMSCALE => float_pointer(data.window.zoom),
         RMG_APIVERSION => 3usize as *mut c_void,
-        RMG_SKINTRANSPARENCY => data.transparency as usize as *mut c_void,
-        RMG_SKINCLICKTHROUGH => usize::from(data.click_through) as *mut c_void,
-        RMG_SKINDRAGGABLE => usize::from(data.draggable) as *mut c_void,
-        RMG_SKINZPOS => data.z_pos as isize as *mut c_void,
+        RMG_SKINTRANSPARENCY => data.window.transparency as usize as *mut c_void,
+        RMG_SKINCLICKTHROUGH => usize::from(data.window.click_through) as *mut c_void,
+        RMG_SKINDRAGGABLE => usize::from(data.window.draggable) as *mut c_void,
+        RMG_SKINZPOS => data.window.z_pos as isize as *mut c_void,
         _ => ptr::null_mut(),
     }
 }
@@ -1328,6 +1324,15 @@ mod tests {
         )?;
         let path = directory.path().join(r"Skins\Test\Test.ini");
         let mut widget = crate::Widget::load(path.clone(), Default::default())?;
+        widget.skin.ini.set_zoom_factor(1.5);
+        widget.skin.ini.window_settings = Some(WindowSettings {
+            zoom: 1.5,
+            dpi_scale: 1.25,
+            transparency: 123,
+            click_through: true,
+            draggable: false,
+            z_pos: -1,
+        });
         let hwnd = windows::Win32::Foundation::HWND(0x1234usize as *mut c_void);
         crate::desktop::register_window(&path, hwnd, &widget.skin.ini);
         let result = widget.finish_loading();
@@ -1340,6 +1345,11 @@ mod tests {
         let text = values["api"].text.as_deref().unwrap();
         assert_eq!(text.split('|').nth(5), Some("4660"), "{text}");
         assert_eq!(text.split('|').nth(8), Some("1"), "{text}");
+        assert_eq!(
+            text.split('|').nth(11),
+            Some("Test,4660,1.875,1.25,1.5,123,1,0,-1"),
+            "{text}"
+        );
         assert_eq!(values["before"].value, 12.);
         assert_eq!(values["after"].text.as_deref(), Some("1:ready"));
         assert_eq!(widget.skin.layers[0].text, "1:ready");
@@ -1499,6 +1509,7 @@ mod tests {
         measures.update(&ini, clock(), None)?;
         let window = crate::measure::WindowSettings {
             zoom: 1.5,
+            dpi_scale: 1.25,
             transparency: 123,
             click_through: true,
             draggable: false,

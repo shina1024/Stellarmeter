@@ -122,6 +122,7 @@ impl Widget {
         let area = desktop::bounds(window)?;
         skin.ini.set_zoom_factor(zoom);
         self.presentation.position_vars(area, &mut skin.ini);
+        skin.ini.window_settings = Some(self.window_settings());
         skin.finish_loading()?;
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.background_files = true;
