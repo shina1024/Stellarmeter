@@ -53,11 +53,14 @@ pub struct Calc {
     formula: Formula,
     random: Random,
     update: bool,
+    last_value: f64,
+    failed: bool,
 }
 
 impl Calc {
     pub fn parse(opts: &Options) -> Result<Self> {
-        let mut formula = Formula::parse(opts.get("formula").map_or("0", String::as_str))?;
+        let raw = opts.get("formula").map(String::as_str).unwrap_or("").trim();
+        let mut formula = Formula::parse(if raw.is_empty() { "0" } else { raw })?;
         let mut random = Random::parse(opts)?;
         let update = opts.get("updaterandom").is_some_and(|v| v == "1");
         if !update {
@@ -67,10 +70,14 @@ impl Calc {
             formula,
             random,
             update,
+            last_value: 0.,
+            failed: false,
         })
     }
 
     pub fn inherit(&mut self, old: &mut Self) {
+        self.last_value = old.last_value;
+        self.failed = old.failed;
         let (next, previous) = (&mut self.random, &mut old.random);
         if self.update
             && old.update
@@ -82,7 +89,22 @@ impl Calc {
         }
     }
 
-    pub fn read(&mut self, values: &Readings, counter: u64) -> Result<f64> {
+    pub fn sample(&mut self, values: &Readings, counter: u64) -> f64 {
+        match self.read(values, counter) {
+            Ok(value) => {
+                self.failed = false;
+                self.last_value = value;
+            }
+            Err(error) if !self.failed => {
+                self.failed = true;
+                crate::debug::push_log("Error", "Calc", format!("{error:#}"));
+            }
+            Err(_) => {}
+        }
+        self.last_value
+    }
+
+    fn read(&mut self, values: &Readings, counter: u64) -> Result<f64> {
         self.formula.eval(&mut |name| {
             if let Some(reading) = values.get(name) {
                 Ok(reading.value)

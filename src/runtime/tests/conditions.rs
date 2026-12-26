@@ -23,6 +23,26 @@ fn disabled_conditions_can_wait_for_values_supplied_at_runtime() -> Result<()> {
 }
 
 #[test]
+fn calc_recovers_from_empty_or_zero_inputs_without_stalling_other_measures() -> Result<()> {
+    let mut skin = fixture(
+        "[Rainmeter]\n[Variables]\nInput=\n[Denominator]\nMeasure=Calc\nFormula=#Input#\nDynamicVariables=1\n[Ratio]\nMeasure=Calc\nFormula=12/Denominator\n[Live]\nMeasure=Calc\nFormula=Counter\n[Label]\nMeter=String\nMeasureName=Ratio\nMeasureName2=Live\nText=%1 / %2",
+    )?;
+    for (input, expected) in [
+        ("", "0 / 1"),
+        ("3", "4 / 2"),
+        ("0", "4 / 3"),
+        ("2", "6 / 4"),
+    ] {
+        skin.ini
+            .section_mut("variables")
+            .insert("input".into(), input.into());
+        skin.tick(morning())?;
+        assert_eq!(layer(&skin, "label").text, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn conditional_effects_precede_later_measures_and_meters() -> Result<()> {
     let mut skin = fixture(
         r#"

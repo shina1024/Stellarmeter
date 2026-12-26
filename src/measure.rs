@@ -407,7 +407,7 @@ impl Measure {
             Source::Ram { .. } | Source::Swap { .. } | Source::Memory { .. } => {
                 memory_reading(frame.sample.memory()?, &self.source)
             }
-            Source::Calc(calc) => (calc.read(values, frame.counter)?, 1.),
+            Source::Calc(calc) => (calc.sample(values, frame.counter), 1.),
             Source::Time(timer) => {
                 let (value, text, stamp) = timer.read(frame.now, frame.locale);
                 let mut reading = self.reading(value, 1., Some(text))?;
