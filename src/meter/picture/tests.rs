@@ -33,6 +33,52 @@ fn measure_names_override_static_files_and_compose_numbered_templates() -> Resul
 }
 
 #[test]
+fn missing_images_clear_auto_dimensions_and_recover_when_created() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pending.png");
+    let opts = Options::from([
+        ("imagename".into(), path.to_string_lossy().into_owned()),
+        ("dynamicvariables".into(), "1".into()),
+    ]);
+    let values = Readings::new();
+    let mut pic = Picture::parse(&opts, &values, &mut 20., &mut 0.)?;
+    assert_eq!(pic.update(&opts, &values)?, Some((20., 0.)));
+    assert!(pic.image.is_none());
+    assert_eq!(pic.update(&opts, &values)?, None);
+    RgbaImage::new(10, 8).save(&path)?;
+    assert_eq!(pic.update(&opts, &values)?, Some((20., 16.)));
+    assert!(pic.image.is_some());
+    std::fs::remove_file(&path)?;
+    assert_eq!(pic.update(&opts, &values)?, Some((20., 0.)));
+    assert!(pic.image.is_none());
+    std::fs::write(&path, b"corrupt PNG")?;
+    assert!(pic.update(&opts, &values).is_err());
+    Ok(())
+}
+
+#[test]
+fn missing_mask_displays_the_unmasked_image() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.png");
+    RgbaImage::new(11, 17).save(&path)?;
+    let opts = Options::from([
+        ("imagename".into(), path.to_string_lossy().into_owned()),
+        (
+            "maskimagename".into(),
+            dir.path()
+                .join("missing.png")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    let pic = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (11., 17.));
+    assert!(pic.image.is_some());
+    Ok(())
+}
+
+#[test]
 fn a_bound_picture_changes_at_update_and_reuses_unchanged_frames() -> Result<()> {
     let directory = tempfile::tempdir()?;
     RgbaImage::from_pixel(10, 16, Rgba([26, 43, 71, 255])).save(directory.path().join("0.png"))?;

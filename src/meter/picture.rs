@@ -2,7 +2,11 @@ use super::{bindings, edges, numeric::NumericFormat};
 use crate::{ini::Options, measure::Readings, raster};
 use anyhow::{Result, bail, ensure};
 use gpui::RenderImage;
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +56,23 @@ fn filename(opts: &Options, bindings: &[String], values: &Readings) -> Result<St
         Ok(name)
     } else {
         numeric.format(&values[first])
+    }
+}
+
+fn load_optional(path: &Path, opts: &Options) -> Result<Option<image::RgbaImage>> {
+    match raster::load(path, opts) {
+        Ok(image) => Ok(Some(image)),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            let message = format!("Image file not found: {}", path.display());
+            crate::debug::push_log("Warning", "Image", &message);
+            eprintln!("{message}");
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -145,13 +166,21 @@ impl Picture {
         }
         let mut pixels = match preview {
             Some(preview) => raster::process(preview.pixels.clone(), opts)?,
-            None => raster::load(&key.0, opts)?,
+            None => {
+                let Some(pixels) = load_optional(&key.0, opts)? else {
+                    self.loaded = Some(key);
+                    self.image = None;
+                    return Ok(Some(self.requested));
+                };
+                pixels
+            }
         };
         let mask = self
             .mask
             .as_ref()
-            .map(|(file, opts)| raster::load(file, opts))
-            .transpose()?;
+            .map(|(file, opts)| load_optional(file, opts))
+            .transpose()?
+            .flatten();
         let natural = mask.as_ref().unwrap_or(&pixels);
         let (width, height) = (natural.width() as f32, natural.height() as f32);
         let (mut w, mut h) = self.requested;

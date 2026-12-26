@@ -153,7 +153,12 @@ impl Meter {
             w = w.max(0.);
             h = h.max(0.);
         }
-        if dynamic_layout || matches!(kind, Kind::Solid | Kind::Shape(_) | Kind::Bar(_)) {
+        if dynamic_layout
+            || matches!(
+                kind,
+                Kind::Solid | Kind::Shape(_) | Kind::Bar(_) | Kind::Image(_)
+            )
+        {
             ensure!(
                 w.is_finite() && h.is_finite() && w >= 0. && h >= 0.,
                 "invalid meter dimensions"
