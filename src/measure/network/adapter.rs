@@ -13,6 +13,8 @@ enum Property {
     Type,
     State,
     Status,
+    NetStatus,
+    NetAdapterType,
     Receive,
     Transmit,
     Mac,
@@ -25,6 +27,20 @@ pub struct Adapter {
 }
 
 impl Adapter {
+    pub fn active_net(kind: &str, name: &str) -> Option<Self> {
+        let property = match kind {
+            "netinterfacename" => Property::Alias,
+            "netinterfaceid" => Property::Guid,
+            "netadaptertype" => Property::NetAdapterType,
+            "netstatus" => Property::NetStatus,
+            _ => return None,
+        };
+        Some(Self {
+            property,
+            interface: Select::Name(name.to_owned()),
+        })
+    }
+
     pub fn parse(key: &str, opts: &Options) -> Result<Self> {
         let property = match key {
             "adapter_alias" => Property::Alias,
@@ -56,11 +72,21 @@ impl Adapter {
 
     pub fn read(&self, snapshot: &mut Option<Traffic>, text: &mut Option<String>) -> Result<f64> {
         let traffic = Traffic::snapshot(snapshot)?;
-        let Some(row) = traffic
-            .interfaces
-            .iter()
-            .find(|r| self.interface.matches(r, traffic.best))
-        else {
+        let Some(row) = traffic.interfaces.iter().find(|r| {
+            !matches!(&self.interface, Select::Name(name) if name.is_empty())
+                && self.interface.matches(r, traffic.best)
+        }) else {
+            if matches!(
+                self.property,
+                Property::NetStatus | Property::NetAdapterType
+            ) {
+                *text = Some("Unknown".into());
+                return Ok(if matches!(self.property, Property::NetStatus) {
+                    4.
+                } else {
+                    1.
+                });
+            }
             if !matches!(self.property, Property::Receive | Property::Transmit) {
                 *text = Some(String::new());
             }
@@ -112,6 +138,28 @@ impl Adapter {
                 Ndis::MediaConnectStateDisconnected => status(-1, "Disconnected"),
                 _ => status(0, "Unknown"),
             },
+            Property::NetStatus => match row.OperStatus {
+                Ndis::IfOperStatusUp => status(1, "Up"),
+                Ndis::IfOperStatusDown => status(2, "Down"),
+                Ndis::IfOperStatusTesting => status(3, "Testing"),
+                Ndis::IfOperStatusDormant => status(5, "Dormant"),
+                Ndis::IfOperStatusNotPresent => status(6, "NotPresent"),
+                Ndis::IfOperStatusLowerLayerDown => status(7, "LowerLayerDown"),
+                _ => status(4, "Unknown"),
+            },
+            Property::NetAdapterType => {
+                let label = match row.Type {
+                    IF_TYPE_ETHERNET_CSMACD => "Ethernet",
+                    IF_TYPE_IEEE80211 => "Wireless80211",
+                    23 => "Ppp",
+                    24 => "Loopback",
+                    131 => "Tunnel",
+                    243 => "Wwanpp",
+                    244 => "Wwanpp2",
+                    _ => "Unknown",
+                };
+                (f64::from(row.Type), Some(label.into()))
+            }
             Property::Status => match row.OperStatus {
                 Ndis::IfOperStatusNotPresent => status(-3, "Not Present"),
                 Ndis::IfOperStatusLowerLayerDown => status(-2, "Lower Layer Down"),
@@ -174,6 +222,21 @@ mod tests {
             let mut text = None;
             assert_eq!(adapter.read(&mut snapshot, &mut text)?, value, "{key}");
             assert_eq!(text.as_deref(), label, "{key}");
+        }
+        for (kind, value, label) in [
+            ("netstatus", 7., "LowerLayerDown"),
+            ("netadaptertype", 71., "Wireless80211"),
+            ("netinterfacename", 0., "Wi-Fi"),
+            (
+                "netinterfaceid",
+                0.,
+                "{00000000-0000-0000-0000-000000000000}",
+            ),
+        ] {
+            let adapter = Adapter::active_net(kind, "test").unwrap();
+            let mut text = None;
+            assert_eq!(adapter.read(&mut snapshot, &mut text)?, value, "{kind}");
+            assert_eq!(text.as_deref(), Some(label), "{kind}");
         }
         Ok(())
     }

@@ -4,6 +4,28 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn active_net_missing_interfaces_report_unknown_and_do_not_select_the_default_route() -> Result<()>
+{
+    let ini = Ini::parse(b"[Empty]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetStatus\nName=\n[Missing]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetStatus\nName=StellarmeterAbsentAdapter\n[Name]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetInterfaceName\nName=StellarmeterAbsentAdapter")?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.validate_plugins()?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    for name in ["empty", "missing"] {
+        assert_eq!(measures.values[name].value, 4.);
+        assert_eq!(measures.values[name].text.as_deref(), Some("Unknown"));
+    }
+    assert_eq!(measures.values["name"].text.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
 fn active_net_reports_a_usable_threads_per_core_ratio_without_a_dll() -> Result<()> {
     let ini = Ini::parse(b"[Threads]\nMeasure=Plugin\nPlugin=Plugins\\ActiveNet.dll\nType=ThreadsPerCore\n[Physical]\nMeasure=Calc\nFormula=16/Threads")?;
     let mut measures = Measures::parse(&ini)?;

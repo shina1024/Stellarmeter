@@ -203,6 +203,19 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 }
 
 impl Source {
+    fn plugin_fallback(opts: &Options) -> Option<Self> {
+        if plugin_name(opts.get("plugin")?) != "activenet" {
+            return None;
+        }
+        let kind = opts.get("type")?.to_ascii_lowercase();
+        if kind == "threadspercore" {
+            return Some(Self::ThreadsPerCore);
+        }
+        let name = opts.get("name").map_or("", String::as_str);
+        let adapter = network::Adapter::active_net(&kind, name)?;
+        Some(Self::SysInfo(sysinfo::SysInfo::Adapter(adapter)))
+    }
+
     fn unavailable_plugin(section: &str, message: String) -> Self {
         crate::debug::push_log("Error", section, message.clone());
         eprintln!("[{section}] {message}");
@@ -243,17 +256,12 @@ impl Measure {
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
                 Some(plugin) => Source::Plugin(plugin),
-                None if plugin_name(&opts["plugin"]) == "activenet"
-                    && opts
-                        .get("type")
-                        .is_some_and(|kind| kind.eq_ignore_ascii_case("ThreadsPerCore")) =>
-                {
-                    Source::ThreadsPerCore
-                }
-                None => Source::unavailable_plugin(
-                    section_name,
-                    format!("unsupported plugin {}", opts["plugin"]),
-                ),
+                None => Source::plugin_fallback(opts).unwrap_or_else(|| {
+                    Source::unavailable_plugin(
+                        section_name,
+                        format!("unsupported plugin {}", opts["plugin"]),
+                    )
+                }),
             },
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
