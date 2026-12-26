@@ -76,6 +76,7 @@ enum Source {
     AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
+    ThreadsPerCore,
     MediaKey,
     WindowMessage(window::WindowMessage),
     Ping(ping::Ping),
@@ -242,6 +243,13 @@ impl Measure {
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
                 Some(plugin) => Source::Plugin(plugin),
+                None if plugin_name(&opts["plugin"]) == "activenet"
+                    && opts
+                        .get("type")
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("ThreadsPerCore")) =>
+                {
+                    Source::ThreadsPerCore
+                }
                 None => Source::unavailable_plugin(
                     section_name,
                     format!("unsupported plugin {}", opts["plugin"]),
@@ -333,6 +341,7 @@ impl Measure {
             }
             Source::Audio(audio) => audio.read(&mut text)?,
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
+            Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::AudioLevel(level) => {
                 let next = level.read(values)?;
                 let mut reading = self.reading(next.value, 1., next.text)?;

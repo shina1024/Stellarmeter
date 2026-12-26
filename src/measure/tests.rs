@@ -4,6 +4,25 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn active_net_reports_a_usable_threads_per_core_ratio_without_a_dll() -> Result<()> {
+    let ini = Ini::parse(b"[Threads]\nMeasure=Plugin\nPlugin=Plugins\\ActiveNet.dll\nType=ThreadsPerCore\n[Physical]\nMeasure=Calc\nFormula=16/Threads")?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.validate_plugins()?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    let ratio = measures.values["threads"].value;
+    assert!(ratio.is_finite() && ratio >= 1., "{ratio}");
+    assert_eq!(measures.values["physical"].value, 16. / ratio);
+    Ok(())
+}
+
+#[test]
 fn config_active_queries_loaded_variants_and_inline_functions() -> Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join(r"Skins\Suite\Panel");

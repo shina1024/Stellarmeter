@@ -6,6 +6,10 @@ use windows::{
     Win32::{
         Foundation::FILETIME,
         System::{
+            SystemInformation::{
+                GetLogicalProcessorInformationEx, RelationProcessorCore,
+                SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+            },
             Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetSystemTimes},
             WindowsProgramming::SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION,
         },
@@ -23,6 +27,49 @@ pub(super) fn count() -> Result<usize> {
     let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
     ensure!(count > 0, "no active processors");
     Ok(count as usize)
+}
+
+fn physical_cores(mut records: &[u8]) -> Result<usize> {
+    let mut cores = 0;
+    let offset = std::mem::offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Size);
+    while !records.is_empty() {
+        let size = records
+            .get(offset..offset + 4)
+            .context("truncated core header")?;
+        let size = u32::from_ne_bytes(size.try_into()?) as usize;
+        ensure!(
+            size >= offset + 4 && size <= records.len(),
+            "invalid core record size"
+        );
+        records = &records[size..];
+        cores += 1;
+    }
+    ensure!(cores > 0, "no active processor cores");
+    Ok(cores)
+}
+
+pub(crate) fn threads_per_core() -> Result<f64> {
+    let mut length = 0;
+    // SAFETY: the null-buffer size query writes only to length.
+    unsafe {
+        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut length);
+    }
+    ensure!(length > 0, "missing processor topology");
+    let mut data = vec![0u64; (length as usize).div_ceil(size_of::<u64>())];
+    // SAFETY: the aligned buffer holds at least length bytes. Only the returned bytes are read.
+    let records = unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            Some(data.as_mut_ptr().cast()),
+            &mut length,
+        )?;
+        ensure!(
+            length as usize <= size_of_val(data.as_slice()),
+            "invalid processor topology length"
+        );
+        std::slice::from_raw_parts(data.as_ptr().cast(), length as usize)
+    };
+    Ok(count()? as f64 / physical_cores(records)? as f64)
 }
 
 fn all_cores() -> Result<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>> {
@@ -119,6 +166,18 @@ impl Cpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processor_topology_uses_each_record_size_and_rejects_truncated_data() -> Result<()> {
+        let mut data = [0u8; 40];
+        data[4..8].copy_from_slice(&16u32.to_ne_bytes());
+        data[20..24].copy_from_slice(&24u32.to_ne_bytes());
+        assert_eq!(physical_cores(&data)?, 2);
+        assert!(physical_cores(&data[..39]).is_err());
+        assert!(physical_cores(&data[..17]).is_err());
+        assert!(physical_cores(&[0; 8]).is_err());
+        Ok(())
+    }
 
     #[test]
     fn same_snapshot_with_independent_sampling_intervals() -> Result<()> {

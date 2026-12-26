@@ -3,7 +3,7 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 mod cpu;
 mod power;
 mod process;
-pub use cpu::Cpu;
+pub(crate) use cpu::{Cpu, threads_per_core};
 
 #[derive(Default)]
 pub struct Sample {
