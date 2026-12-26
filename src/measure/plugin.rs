@@ -1318,6 +1318,35 @@ mod tests {
     }
 
     #[test]
+    fn widget_plugin_initialization_observes_the_registered_window_once() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (directory, _) = load(
+            "[Before]\nMeasure=Calc\nFormula=12\n\
+             [Api]\nMeasure=Plugin\nPlugin=plugin_api.dll\nLabel=attached\n\
+             [After]\nMeasure=String\nString=[Api:CustomEcho(ready)]\n\
+             [Label]\nMeter=String\nW=200\nH=60\nText=[Api:CustomEcho(ready)]",
+        )?;
+        let path = directory.path().join(r"Skins\Test\Test.ini");
+        let mut widget = crate::Widget::load(path.clone(), Default::default())?;
+        let hwnd = windows::Win32::Foundation::HWND(0x1234usize as *mut c_void);
+        crate::desktop::register_window(&path, hwnd, &widget.skin.ini);
+        let result = widget.finish_loading();
+        crate::desktop::unregister_window(hwnd);
+        assert!(result?);
+        assert_eq!(widget.window_dimensions(), (200., 60.));
+        assert!(!widget.finish_loading()?);
+        widget.skin.tick(clock())?;
+        let values = &widget.skin.measures.values;
+        let text = values["api"].text.as_deref().unwrap();
+        assert_eq!(text.split('|').nth(5), Some("4660"), "{text}");
+        assert_eq!(text.split('|').nth(8), Some("1"), "{text}");
+        assert_eq!(values["before"].value, 12.);
+        assert_eq!(values["after"].text.as_deref(), Some("1:ready"));
+        assert_eq!(widget.skin.layers[0].text, "1:ready");
+        Ok(())
+    }
+
+    #[test]
     fn external_plugin_api_lifecycle_commands_and_dynamic_reload() -> Result<()> {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let (_directory, mut ini) = load(

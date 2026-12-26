@@ -398,7 +398,8 @@ impl Widget {
 
     fn load_in(path: PathBuf, flags: Flags, library: Option<&Path>) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let mut skin = Skin::load_in(&path, library).with_context(|| path.display().to_string())?;
+        let mut skin =
+            Skin::prepare_window(&path, library).with_context(|| path.display().to_string())?;
         skin.measures.background_files = true;
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
         let mut presentation = desktop::Presentation::new(flags);
@@ -433,6 +434,16 @@ impl Widget {
         })
     }
 
+    pub(crate) fn finish_loading(&mut self) -> Result<bool> {
+        let size = self.window_size();
+        self.skin.finish_loading()?;
+        if size != self.window_size() {
+            self.background = background::load(&self.skin)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn open_at(
         mut self,
         origin: Point<Pixels>,
@@ -444,10 +455,6 @@ impl Widget {
         if !cx.global_mut::<Opening>().0.insert(path.clone()) {
             return;
         }
-        self.skin.measures.allow_scripts(self.flags.allow_script);
-        self.skin.measures.allow_writes = self.flags.allow_write;
-        self.skin.measures.allow_web = self.flags.allow_web;
-        self.skin.measures.allow_launch = self.flags.allow_launch;
         self.skin.ini.set_zoom_factor(self.presentation.zoom);
         crate::fonts::load(&self.skin, cx);
         let bounds = Bounds::new(origin, self.window_size());
@@ -471,7 +478,13 @@ impl Widget {
                     &mut self.presentation,
                     position,
                     &self.skin.ini,
-                ) {
+                )
+                .and_then(|file| {
+                    if self.finish_loading()? {
+                        window.resize(self.window_size());
+                    }
+                    Ok(file)
+                }) {
                     Ok(file) => {
                         let mut scale = window.scale_factor();
                         cx.observe_window_bounds(window, move |this: &mut Widget, window, cx| {
@@ -516,9 +529,17 @@ impl Widget {
                     }
                     Err(error) => {
                         eprintln!("Window configuration failed: {error:#}");
+                        if let Ok(hwnd) = desktop::handle(window) {
+                            desktop::unregister_window(hwnd);
+                        }
                         cx.defer_in(window, |_, window, _| window.remove_window());
+                        return self;
                     }
                 }
+                self.skin.measures.allow_scripts(self.flags.allow_script);
+                self.skin.measures.allow_writes = self.flags.allow_write;
+                self.skin.measures.allow_web = self.flags.allow_web;
+                self.skin.measures.allow_launch = self.flags.allow_launch;
                 let widget = cx.weak_entity();
                 window.on_window_should_close(cx, move |window, cx| {
                     if let Some(entity) = widget.upgrade() {

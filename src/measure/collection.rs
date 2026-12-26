@@ -74,8 +74,32 @@ impl Measure {
 
 impl Measures {
     pub fn parse(ini: &Ini) -> Result<Self> {
-        let mut entries = Vec::new();
-        let mut plugins = HashMap::new();
+        let mut measures = Self::prepare(ini);
+        measures.read_entries(ini, false)?;
+        Ok(measures)
+    }
+
+    pub(crate) fn prepare(ini: &Ini) -> Self {
+        let values = ini
+            .sections
+            .iter()
+            .filter(|(_, opts)| opts.contains_key("measure"))
+            .map(|(name, _)| (name.clone(), Reading::default()))
+            .collect();
+        Self {
+            entries: Vec::new(),
+            plugins: HashMap::new(),
+            scripts: false,
+            background_files: false,
+            allow_writes: false,
+            allow_web: false,
+            allow_launch: false,
+            values,
+            counter: 0,
+        }
+    }
+
+    pub(crate) fn read_entries(&mut self, ini: &Ini, defer_native: bool) -> Result<bool> {
         let scripts: HashSet<_> = ini
             .sections
             .iter()
@@ -85,41 +109,29 @@ impl Measures {
             })
             .map(|(name, _)| name.to_ascii_lowercase())
             .collect();
-        let values = ini
+        for (name, _) in ini
             .sections
             .iter()
             .filter(|(_, opts)| opts.contains_key("measure"))
-            .map(|(name, _)| (name.clone(), Reading::default()))
-            .collect();
-        for (name, opts) in &ini.sections {
-            if !opts.contains_key("measure") {
-                continue;
-            }
+            .skip(self.entries.len())
+        {
             let section = {
-                let resolver = PluginResolver::new(&plugins, &scripts);
-                Section::new_with_custom(ini, name, &values, Some(&resolver))
+                let resolver = PluginResolver::new(&self.plugins, &scripts);
+                Section::new_with_custom(ini, name, &self.values, Some(&resolver))
             }
             .with_context(|| format!("[{name}]"))?;
             let mut measure =
                 Measure::parse_in(&section.options, name).with_context(|| format!("[{name}]"))?;
-            if let Some(handle) = measure.initialize_plugin(name, ini, &values) {
-                plugins.insert(name.to_ascii_lowercase(), handle);
+            if defer_native && matches!(measure.source, Source::Plugin(_)) {
+                return Ok(false);
             }
-            entries.push((section, measure));
+            if let Some(handle) = measure.initialize_plugin(name, ini, &self.values) {
+                self.plugins.insert(name.to_ascii_lowercase(), handle);
+            }
+            self.entries.push((section, measure));
         }
-        let mut measures = Self {
-            entries,
-            plugins,
-            scripts: false,
-            background_files: false,
-            allow_writes: false,
-            allow_web: false,
-            allow_launch: false,
-            values,
-            counter: 0,
-        };
-        measures.resolve_nowplaying_parents();
-        Ok(measures)
+        self.resolve_nowplaying_parents();
+        Ok(true)
     }
 
     pub fn validate_static_formulas(&self) -> Result<()> {

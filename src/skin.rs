@@ -77,7 +77,17 @@ impl Skin {
         let root = path.parent().context("missing skin directory")?;
         Self::from_ini(ini, root)
     }
-    pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
+    pub(crate) fn prepare_window(path: &Path, library: Option<&Path>) -> Result<Self> {
+        let ini = Ini::load(path, library)?;
+        let root = path.parent().context("missing skin directory")?;
+        Self::build(ini, root, true)
+    }
+
+    pub(crate) fn from_ini(ini: Ini, root: &Path) -> Result<Self> {
+        Self::build(ini, root, false)
+    }
+
+    fn build(mut ini: Ini, root: &Path, defer_native: bool) -> Result<Self> {
         ini.section_mut("rainmeter");
         let config = context::resolve_config(&ini)?;
         let mouse_actions = MouseActions::new(&config);
@@ -126,27 +136,14 @@ impl Skin {
                 ini.anchors.insert(name.clone(), [0; 2]);
             }
         }
-        let measures = Measures::parse(&ini)?;
-        let mut layers = Vec::new();
-        for (name, section) in &ini.sections {
-            if !section.contains_key("meter") {
-                continue;
-            }
-            let section = {
-                let resolver = measures.resolver(&ini);
-                Section::new_with_custom(&ini, name, &measures.values, Some(&resolver))
-                    .with_context(|| format!("[{name}]"))?
-            };
-            let layer = Layer::new(section, layers.last(), &measures.values)
-                .with_context(|| format!("[{name}]"))?;
-            ini.meters.insert(name.clone(), layer.bounds());
-            ini.anchors.insert(name.clone(), layer.anchor());
-            ini.meter_sizes
-                .insert(name.clone(), [layer.meter.w as i32, layer.meter.h as i32]);
-            layers.push(layer);
-        }
-        ensure!(!layers.is_empty(), "empty skin");
-        ini.set_visible(true);
+        ensure!(!ini.meters.is_empty(), "empty skin");
+        let (measures, ready) = if defer_native {
+            let mut measures = Measures::prepare(&ini);
+            let ready = measures.read_entries(&ini, true)?;
+            (measures, ready)
+        } else {
+            (Measures::parse(&ini)?, true)
+        };
         let mut skin = Self {
             frame,
             initialized: false,
@@ -163,7 +160,7 @@ impl Skin {
             fill,
             width,
             height,
-            layers,
+            layers: Vec::new(),
             ini,
             config,
             mouse_actions,
@@ -175,12 +172,47 @@ impl Skin {
             selected_color,
             bevel,
         };
-        if !skin.accurate_text() && skin.layers.iter().any(|l| l.meter.edit.is_some()) {
-            eprintln!("Meter=TextEdit requires AccurateText=1 or SyntaxVersion=2 for input");
+        if ready {
+            skin.load_layers()?;
         }
-        skin.link_meters()?;
         skin.fit()?;
         Ok(skin)
+    }
+
+    pub(crate) fn finish_loading(&mut self) -> Result<()> {
+        if self.layers.is_empty() {
+            self.measures.read_entries(&self.ini, false)?;
+            self.load_layers()?;
+            self.fit()?;
+        }
+        Ok(())
+    }
+
+    fn load_layers(&mut self) -> Result<()> {
+        let ini = &mut self.ini;
+        let measures = &self.measures;
+        for (name, section) in &ini.sections {
+            if !section.contains_key("meter") {
+                continue;
+            }
+            let section = {
+                let resolver = measures.resolver(ini);
+                Section::new_with_custom(ini, name, &measures.values, Some(&resolver))
+                    .with_context(|| format!("[{name}]"))?
+            };
+            let layer = Layer::new(section, self.layers.last(), &measures.values)
+                .with_context(|| format!("[{name}]"))?;
+            ini.meters.insert(name.clone(), layer.bounds());
+            ini.anchors.insert(name.clone(), layer.anchor());
+            ini.meter_sizes
+                .insert(name.clone(), [layer.meter.w as i32, layer.meter.h as i32]);
+            self.layers.push(layer);
+        }
+        ini.set_visible(true);
+        if !self.accurate_text() && self.layers.iter().any(|l| l.meter.edit.is_some()) {
+            eprintln!("Meter=TextEdit requires AccurateText=1 or SyntaxVersion=2 for input");
+        }
+        self.link_meters()
     }
 
     pub fn context_entries(&self) -> Result<Vec<ContextEntry>> {
