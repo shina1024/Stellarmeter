@@ -425,6 +425,7 @@ impl Widget {
             zoom: Default::default(),
             locale: system_locale(),
             timer: None,
+            hotkeys: None,
             timers: Default::default(),
             editor: None,
             fields: Default::default(),

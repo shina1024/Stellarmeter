@@ -57,6 +57,7 @@ struct Widget {
     composites: view::Composites,
     zoom: view::Zoom,
     timer: Option<Task<()>>,
+    hotkeys: Option<Task<()>>,
     timers: timer::Timers,
     flags: cli::Flags,
     presentation: desktop::Presentation,
@@ -104,6 +105,32 @@ impl Widget {
         }
     }
     fn start_timer(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.hotkeys = self.skin.measures.has_hotkeys().then(|| {
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    if this
+                        .update_in(cx, |widget, window, cx| {
+                            for (name, action) in widget
+                                .skin
+                                .measures
+                                .hotkey_actions(std::time::Instant::now())
+                            {
+                                if widget.closing {
+                                    break;
+                                }
+                                widget.run_action(&name, &action, window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
         self.timer = self.skin.update.map(|interval| {
             cx.spawn_in(window, async move |this, cx| {
                 loop {

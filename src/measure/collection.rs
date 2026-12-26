@@ -662,6 +662,7 @@ impl Measures {
                         next.inherit(previous)
                     }
                     (Source::Mouse(next), Source::Mouse(previous)) => next.inherit(previous),
+                    (Source::HotKey(next), Source::HotKey(previous)) => next.inherit(previous),
                     (Source::CursorColor(next), Source::CursorColor(previous)) => {
                         next.inherit(previous)
                     }
@@ -982,6 +983,10 @@ impl Measures {
         else {
             return Ok(None);
         };
+        if let Source::HotKey(hotkey) = &mut measure.source {
+            hotkey.command(action);
+            return Ok(Some(Vec::new()));
+        }
         if let Source::CursorColor(color) = &mut measure.source {
             if action.trim().eq_ignore_ascii_case("GetColor") {
                 color.sample(ini, self.allow_writes, true);
@@ -1006,6 +1011,29 @@ impl Measures {
                 .map(script::Command::Raw)
                 .collect(),
         ))
+    }
+
+    pub fn has_hotkeys(&self) -> bool {
+        self.entries.iter().any(|(section, measure)| {
+            matches!(measure.source, Source::HotKey(_))
+                && (section.options.contains_key("keydownaction")
+                    || section.options.contains_key("keyupaction"))
+        })
+    }
+
+    pub fn hotkey_actions(&mut self, now: Instant) -> Vec<(String, String)> {
+        self.entries
+            .iter_mut()
+            .filter_map(|(section, measure)| {
+                let Source::HotKey(hotkey) = &mut measure.source else {
+                    return None;
+                };
+                let enabled = !section.enabled("disabled") && !section.enabled("paused");
+                let key = hotkey.poll(enabled, now)?;
+                let action = section.options.get(key).filter(|s| !s.is_empty())?;
+                Some((section.name.clone(), action.clone()))
+            })
+            .collect()
     }
 
     pub fn has_mouse_measure(&self) -> bool {

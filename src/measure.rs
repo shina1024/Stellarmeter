@@ -10,6 +10,7 @@ mod cursor_color;
 mod dragdrop;
 mod events;
 mod frosted_glass;
+mod hotkey;
 pub(crate) use frosted_glass::Blur;
 pub(crate) mod files;
 mod looping;
@@ -83,6 +84,7 @@ enum Source {
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
     CursorColor(cursor_color::CursorColor),
+    HotKey(hotkey::HotKey),
     ThreadsPerCore,
     SysColor(syscolor::SysColor),
     FrostedGlass(Blur),
@@ -218,6 +220,7 @@ impl Source {
     fn plugin_fallback(opts: &Options) -> Option<Self> {
         match plugin_name(opts.get("plugin")?).as_str() {
             "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
+            "hotkey" => return hotkey::HotKey::parse(opts).map(Self::HotKey),
             "frostedglass" => return Some(Self::FrostedGlass(Blur::parse(opts))),
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
             "chameleon" => {
@@ -375,6 +378,7 @@ impl Measure {
             Source::Audio(audio) => audio.read(&mut text)?,
             Source::Battery(info) => (info.read(&mut frame.sample, values, &mut text), 1.),
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
+            Source::HotKey(key) => (key.value(), 1.),
             Source::CursorColor(color) => {
                 let (value, text) = color.reading();
                 let preview = color.preview.clone();

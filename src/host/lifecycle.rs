@@ -258,6 +258,7 @@ impl Widget {
         }
         self.closing = true;
         self.timer = None;
+        self.hotkeys = None;
         self.timers.clear();
         self.close_editor_silent(window, cx);
         self.jobs.clear();
