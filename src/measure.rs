@@ -6,6 +6,7 @@ mod chameleon;
 mod config_active;
 pub use audio::AudioAction;
 mod coretemp;
+mod cursor_color;
 mod dragdrop;
 mod events;
 mod frosted_glass;
@@ -81,6 +82,7 @@ enum Source {
     AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
+    CursorColor(cursor_color::CursorColor),
     ThreadsPerCore,
     SysColor(syscolor::SysColor),
     FrostedGlass(Blur),
@@ -132,6 +134,7 @@ pub struct Reading {
     pub(crate) files: Option<std::sync::Arc<files::Snapshot>>,
     pub(crate) audio_level: Option<std::sync::Arc<audio_level::Snapshot>>,
     pub(crate) palette: Option<std::sync::Arc<chameleon::Palette>>,
+    pub(crate) cursor_preview: Option<std::sync::Arc<cursor_color::Preview>>,
 }
 
 pub type Readings = HashMap<String, Reading>;
@@ -214,6 +217,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 impl Source {
     fn plugin_fallback(opts: &Options) -> Option<Self> {
         match plugin_name(opts.get("plugin")?).as_str() {
+            "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
             "frostedglass" => return Some(Self::FrostedGlass(Blur::parse(opts))),
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
             "chameleon" => {
@@ -371,6 +375,13 @@ impl Measure {
             Source::Audio(audio) => audio.read(&mut text)?,
             Source::Battery(info) => (info.read(&mut frame.sample, values, &mut text), 1.),
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
+            Source::CursorColor(color) => {
+                let (value, text) = color.reading();
+                let preview = color.preview.clone();
+                let mut reading = self.reading(value, 255., Some(text))?;
+                reading.cursor_preview = preview;
+                return Ok(reading);
+            }
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
@@ -518,6 +529,7 @@ impl Measure {
             files: None,
             audio_level: None,
             palette: None,
+            cursor_preview: None,
             timestamp: None,
             min: self.min,
             max,

@@ -662,6 +662,9 @@ impl Measures {
                         next.inherit(previous)
                     }
                     (Source::Mouse(next), Source::Mouse(previous)) => next.inherit(previous),
+                    (Source::CursorColor(next), Source::CursorColor(previous)) => {
+                        next.inherit(previous)
+                    }
                     (Source::DragDrop(next), Source::DragDrop(previous)) => next.inherit(previous),
                     _ => {}
                 }
@@ -772,6 +775,10 @@ impl Measures {
                 }
             }
             let pending_change = match &mut measure.source {
+                Source::CursorColor(color) => {
+                    color.sample(ini, self.allow_writes, false);
+                    false
+                }
                 Source::DragDrop(dragdrop) => dragdrop.take_pending_change(),
                 _ => false,
             };
@@ -975,6 +982,12 @@ impl Measures {
         else {
             return Ok(None);
         };
+        if let Source::CursorColor(color) = &mut measure.source {
+            if action.trim().eq_ignore_ascii_case("GetColor") {
+                color.sample(ini, self.allow_writes, true);
+            }
+            return Ok(Some(Vec::new()));
+        }
         if let Source::FrostedGlass(blur) = &mut measure.source {
             blur.command(action);
             return Ok(Some(Vec::new()));

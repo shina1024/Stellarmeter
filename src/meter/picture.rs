@@ -124,13 +124,29 @@ impl Picture {
                 None
             }
         };
-        let timestamp = modified(&path);
+        let preview = path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("ZoomBitmap.bmp"))
+            .then(|| {
+                values
+                    .values()
+                    .filter_map(|reading| reading.cursor_preview.as_ref())
+                    .filter(|preview| preview.path.parent() == path.parent())
+                    .max_by_key(|preview| preview.modified)
+            })
+            .flatten();
+        let timestamp = preview
+            .map(|preview| preview.modified)
+            .or_else(|| modified(&path));
         let mask_timestamp = self.mask.as_ref().and_then(|(p, _)| modified(p));
         let key = (path, timestamp, mask_timestamp);
         if self.loaded.as_ref() == Some(&key) {
             return Ok(None);
         }
-        let mut pixels = raster::load(&key.0, opts)?;
+        let mut pixels = match preview {
+            Some(preview) => raster::process(preview.pixels.clone(), opts)?,
+            None => raster::load(&key.0, opts)?,
+        };
         let mask = self
             .mask
             .as_ref()

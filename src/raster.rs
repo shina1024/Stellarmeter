@@ -45,6 +45,10 @@ pub fn decode(path: &Path, orient: bool) -> Result<RgbaImage> {
 pub fn load(path: &Path, opts: &Options) -> Result<RgbaImage> {
     let orient = opts.get("useexiforientation").is_some_and(|s| s == "1");
     let pixels = decode(path, orient).with_context(|| path.display().to_string())?;
+    process(pixels, opts)
+}
+
+pub(crate) fn process(pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
     let mut pixels = geometry::crop(pixels, opts)?;
     color::adjust(&mut pixels, opts)?;
     geometry::transform(pixels, opts)
