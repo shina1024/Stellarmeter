@@ -929,11 +929,7 @@ fn resolved_path(view: View<'_>, raw: &str) -> Option<(PathBuf, String)> {
     Some((path, display))
 }
 
-fn read_text_file(
-    view: View<'_>,
-    raw: &str,
-    fallback: engine::Encoding,
-) -> Result<(String, Option<&'static str>), String> {
+fn read_file(view: View<'_>, raw: &str) -> Result<Vec<u8>, String> {
     let (path, display) = resolved_path(view, raw).ok_or_else(|| raw.to_owned())?;
     let root = view
         .ini
@@ -944,17 +940,10 @@ fn read_text_file(
     if !target.starts_with(&root) || !target.is_file() {
         return Err(display);
     }
-    let bytes = fs::read(target).map_err(|_| display.clone())?;
-    Ok(decode_text_file(&bytes, fallback))
+    fs::read(target).map_err(|_| display)
 }
 
-fn write_text_file(
-    view: View<'_>,
-    raw: &str,
-    text: &str,
-    encoding: Option<&str>,
-    append: bool,
-) -> Result<(), String> {
+fn encode_text_file(text: &str, encoding: Option<&str>, append: bool) -> Result<Vec<u8>, String> {
     enum Encoding {
         Utf8,
         Utf8Raw,
@@ -969,6 +958,26 @@ fn write_text_file(
         Some(name) if name.eq_ignore_ascii_case("UTF-16") => Encoding::Utf16,
         Some(name) => return Err(format!("Unknown encoding: {name}")),
     };
+    let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    Ok(match encoding {
+        Encoding::Utf8 if !append => {
+            let mut bytes = vec![0xef, 0xbb, 0xbf];
+            bytes.extend_from_slice(normalized.as_bytes());
+            bytes
+        }
+        Encoding::Utf8 | Encoding::Utf8Raw => normalized.into_bytes(),
+        Encoding::Ansi => super::super::run::string_to_ansi(&normalized),
+        Encoding::Utf16 => {
+            let mut bytes = if append { Vec::new() } else { vec![0xff, 0xfe] };
+            for unit in normalized.encode_utf16() {
+                bytes.extend_from_slice(&unit.to_le_bytes());
+            }
+            bytes
+        }
+    })
+}
+
+fn write_file(view: View<'_>, raw: &str, bytes: &[u8], append: bool) -> Result<(), String> {
     let (path, display) =
         resolved_path(view, raw).ok_or_else(|| format!("Unable to write file: {raw}"))?;
     let fail = || format!("Unable to write file: {display}");
@@ -997,29 +1006,12 @@ fn write_text_file(
         }
         parent.join(path.file_name().ok_or_else(fail)?)
     };
-    let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
-    let bytes = match encoding {
-        Encoding::Utf8 if !append => {
-            let mut bytes = vec![0xef, 0xbb, 0xbf];
-            bytes.extend_from_slice(normalized.as_bytes());
-            bytes
-        }
-        Encoding::Utf8 | Encoding::Utf8Raw => normalized.into_bytes(),
-        Encoding::Ansi => super::super::run::string_to_ansi(&normalized),
-        Encoding::Utf16 => {
-            let mut bytes = if append { Vec::new() } else { vec![0xff, 0xfe] };
-            for unit in normalized.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
-            bytes
-        }
-    };
     if append {
         fs::OpenOptions::new()
             .append(true)
             .create(true)
             .open(target)
-            .and_then(|mut file| file.write_all(&bytes))
+            .and_then(|mut file| file.write_all(bytes))
             .map_err(|_| fail())
     } else {
         fs::write(target, bytes).map_err(|_| fail())
@@ -1257,8 +1249,11 @@ pub(super) fn with_bindings<T>(
                     } else {
                         engine::Encoding::Utf8
                     };
-                    let values = match read_text_file(view, &raw, fallback) {
-                        Ok((text, encoding)) => {
+                    let binary = matches!(args.get(2), Some(Value::Boolean(true)));
+                    let values = match read_file(view, &raw) {
+                        Ok(bytes) if binary => vec![Value::String(lua.create_string(&bytes)?)],
+                        Ok(bytes) => {
+                            let (text, encoding) = decode_text_file(&bytes, fallback);
                             let mut result = vec![Value::String(encode(lua, &text, encodings)?)];
                             if handle && let Some(encoding) = encoding {
                                 result.push(Value::String(lua.create_string(encoding)?));
@@ -1281,14 +1276,22 @@ pub(super) fn with_bindings<T>(
                 "write_text_file",
                 scope.create_function(|lua, args: Variadic<Value>| {
                     let path = lua_argument(lua, args.first(), encodings)?;
-                    let text = lua_argument(lua, args.get(1), encodings)?;
-                    let encoding = lua_optional_argument(lua, args.get(2), encodings)?;
                     let append = matches!(args.get(3), Some(Value::Boolean(true)));
-                    let (ok, message) =
-                        match write_text_file(view, &path, &text, encoding.as_deref(), append) {
-                            Ok(()) => (true, None),
-                            Err(message) => (false, Some(message)),
+                    let result = if matches!(args.get(4), Some(Value::Boolean(true))) {
+                        let Value::String(data) = &args[1] else {
+                            return Err(mlua::Error::runtime("expected binary string"));
                         };
+                        write_file(view, &path, &data.as_bytes(), append)
+                    } else {
+                        let text = lua_argument(lua, args.get(1), encodings)?;
+                        let encoding = lua_optional_argument(lua, args.get(2), encodings)?;
+                        encode_text_file(&text, encoding.as_deref(), append)
+                            .and_then(|bytes| write_file(view, &path, &bytes, append))
+                    };
+                    let (ok, message) = match result {
+                        Ok(()) => (true, None),
+                        Err(message) => (false, Some(message)),
+                    };
                     let mut values = vec![Value::Boolean(ok)];
                     if let Some(message) = message {
                         values.push(Value::String(encode(lua, &message, encodings)?));

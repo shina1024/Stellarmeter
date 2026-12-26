@@ -131,25 +131,27 @@ io = {}
 
 function io.open(path, mode)
     mode = mode or 'r'
+    local binary = mode:match('^[rwa]b%+?$') ~= nil or mode:match('^[rwa]%+b$') ~= nil
+    if binary then mode = mode:gsub('b', '') end
     if not mode:match('^[rwa]%+?$') then return nil, 'unsupported file mode' end
     local kind = mode:sub(1, 1)
     local append = kind == 'a'
     local data, encoding = '', nil
     if kind == 'r' then
-        data, encoding = api.read_text_file(path, true)
+        data, encoding = api.read_text_file(path, true, binary)
         if not data then return nil, encoding end
     end
     if mode ~= 'r' then
-        local ok, err = api.write_text_file(path, '', textEncoding, kind ~= 'w')
+        local ok, err = api.write_text_file(path, '', textEncoding, kind ~= 'w', binary)
         if not ok then return nil, err end
         if append then
-            data, encoding = api.read_text_file(path, true)
+            data, encoding = api.read_text_file(path, true, binary)
             if not data then return nil, encoding end
         end
     end
     local handle = setmetatable({}, { __index = file })
     handles[handle] = {
-        path = path, data = data, encoding = encoding or textEncoding,
+        path = path, data = data, encoding = encoding or textEncoding, binary = binary,
         readable = kind == 'r' or #mode == 2, writable = mode ~= 'r',
         append = append, flushed = #data, pos = mode == 'a' and #data + 1 or 1,
     }
@@ -244,7 +246,7 @@ function file:flush()
     if state.closed then return nil, 'closed file' end
     if state.dirty then
         local data = state.append and state.data:sub(state.flushed + 1) or state.data
-        local ok, err = api.write_text_file(state.path, data, state.encoding, state.append)
+        local ok, err = api.write_text_file(state.path, data, state.encoding, state.append, state.binary)
         if not ok then return nil, err end
         state.flushed = #state.data
         state.dirty = false

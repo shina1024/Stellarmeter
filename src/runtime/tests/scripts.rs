@@ -635,7 +635,9 @@ fn scripts_decode_unicode_and_use_local_includes_without_system_access() -> Resu
     let raw = r#"local convert = dofile(SKIN:GetVariable('@') .. 'util.lua')
 function Update()
   assert(not io.popen and not io.tmpfile and not package and not debug and not require and not loadfile)
-  assert(not os.execute and not os.exit and not os.remove and not os.rename and not os.getenv and not os.tmpname)
+  assert(not os.execute and not os.exit and not os.remove and not os.rename and not os.tmpname)
+  assert(os.getenv('SystemDrive') == SKIN:ReplaceVariables('[%SystemDrive]'))
+  assert(os.getenv('StellarmeterMissingEnv_9471') == nil)
   assert(string.uclen('秒a') == 2)
   assert(string.ucsub('秒a時', 2, 3) == 'a時')
   assert(string.ucsub('秒a時', -2) == 'a時')
@@ -2028,6 +2030,66 @@ Text=Ready
     assert_eq!(skin.ini.variable("nativetext"), Some("Native [x]"));
     assert_eq!(skin.ini.variable("formulabang"), Some("0.33333"));
     assert_eq!(skin.ini.variable("literalbang"), Some("(not-a-formula)"));
+    Ok(())
+}
+
+#[test]
+fn lua_binary_handles_preserve_settings_bytes_and_respect_file_access() -> Result<()> {
+    let (dir, mut skin) = files(
+        br#"
+local input = '@Resources/binary.inc'
+local output = '@Resources/copy.inc'
+function Initialize()
+  local f = assert(io.open(input, 'rb'))
+  assert(f:seek('end') == 9 and f:seek('set') == 0)
+  local bytes = f:read('*a')
+  assert(bytes == string.char(255, 254, 0, 10, 13, 10, 26, 128, 65))
+  assert(f:close())
+  assert(not io.open(output, 'wb') and not io.open(input, 'rb+'))
+  assert(not io.open(SKIN:GetVariable('Outside'), 'rb'))
+  SKIN:SetVariable('BinaryRead', 'ok')
+end
+function Update()
+  if SKIN:GetVariable('WriteEnabled') ~= '1' then return 0 end
+  assert(not io.open(SKIN:GetVariable('Outside'), 'wb'))
+  local f = assert(io.open(input, 'r+b'))
+  assert(f:seek('set', 2) == 2)
+  assert(f:write('Z') and f:seek('set') == 0)
+  local out = assert(io.open(output, 'wb'))
+  assert(out:write(f:read('*a')) and out:close() and f:close())
+  local a = assert(io.open(output, 'ab'))
+  assert(a:write('\n') and a:close())
+  return 42
+end
+"#,
+        "",
+    )?;
+    let resources = dir.path().join("@Resources");
+    let foreign = tempfile::tempdir()?;
+    let outside = foreign.path().join("external.bin");
+    fs::write(&outside, b"unchanged")?;
+    fs::write(
+        resources.join("binary.inc"),
+        [255, 254, 0, 10, 13, 10, 26, 128, 65],
+    )?;
+    skin.ini
+        .section_mut("variables")
+        .insert("outside".into(), outside.to_string_lossy().into_owned());
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("binaryread"), Some("ok"));
+    assert!(!resources.join("copy.inc").exists());
+    skin.measures.allow_writes = true;
+    skin.ini
+        .section_mut("variables")
+        .insert("writeenabled".into(), "1".into());
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 42.);
+    assert_eq!(
+        fs::read(resources.join("copy.inc"))?,
+        [255, 254, 90, 10, 13, 10, 26, 128, 65, 10]
+    );
+    assert_eq!(fs::read(outside)?, b"unchanged");
     Ok(())
 }
 

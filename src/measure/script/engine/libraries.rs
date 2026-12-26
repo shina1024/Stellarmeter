@@ -49,6 +49,17 @@ pub(super) fn install(lua: &Lua, encodings: Encodings) -> mlua::Result<()> {
     for key in ["time", "clock", "difftime"] {
         os.raw_set(key, native.raw_get::<Function>(key)?)?;
     }
+    let environment = Rc::clone(&encodings);
+    os.raw_set(
+        "getenv",
+        lua.create_function(move |lua, key: LuaString| {
+            let encoding = current(&environment);
+            let key = decode(&key.as_bytes(), encoding)?;
+            crate::ini::environment_value(&key)
+                .map(|value| encode(lua, &value, encoding))
+                .transpose()
+        })?,
+    )?;
     let locale = Rc::new(Cell::new(Locale::POSIX));
     let selected = Rc::clone(&locale);
     os.raw_set(
