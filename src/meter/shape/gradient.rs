@@ -1,5 +1,5 @@
 use super::{Fill, color_value, components, named, split, value};
-use crate::meter::gradient::{linear, paint, stops};
+use crate::meter::gradient::{linear, paint, shape_stops};
 use crate::{ini::Options, vector::Brush};
 use anyhow::{Context, Result, bail, ensure};
 use lyon::math::{Box2D, Transform};
@@ -51,7 +51,7 @@ impl Space {
         let mut parts = super::parts(named(opts, args)?);
         let geometry = parts.next().context("missing gradient geometry")?;
         let gamma = kind.ends_with('1');
-        let stops = stops(parts, gamma)?;
+        let stops = shape_stops(parts, gamma)?;
         let mut shader = if radial_brush {
             radial(self.bounds, geometry, stops)?
         } else {

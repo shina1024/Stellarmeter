@@ -41,23 +41,36 @@ fn interpolate(stops: &[Stop], at: f32, gamma: bool) -> Result<Color> {
     Color::from_rgba(r, g, b, a).context("invalid gradient color")
 }
 
-pub(super) fn stops<'a>(
+fn stops<'a>(
     parts: impl Iterator<Item = &'a str>,
     gamma: bool,
+    shape: bool,
 ) -> Result<Vec<GradientStop>> {
+    let mut valid = false;
     let mut stops = parts
         .filter(|s| !s.is_empty())
         .map(|part| {
-            let (color, at) = part
-                .split_once(';')
-                .context("expected gradient color and position")?;
+            let Some((color, at)) = part.split_once(';').filter(|(_, at)| !at.contains(';')) else {
+                ensure!(shape, "expected gradient color and position");
+                return Ok(Stop {
+                    at: 0.,
+                    color: [0; 4],
+                });
+            };
+            valid = true;
             Ok(Stop {
                 at: number(at.trim())? as f32,
                 color: color_value(color.trim())?.to_be_bytes(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(!stops.is_empty(), "missing gradient stops");
+    ensure!(valid, "missing gradient stops");
+    if shape && stops.len() == 1 {
+        stops.push(Stop {
+            at: if stops[0].at < 0.5 { 1. } else { 0. },
+            color: [0; 4],
+        });
+    }
     ensure!(
         stops.iter().all(|s| s.at.abs() <= 1_000_000.),
         "gradient position out of range"
@@ -74,6 +87,13 @@ pub(super) fn stops<'a>(
         out.push(GradientStop::new(1., interpolate(&stops, 1., gamma)?));
     }
     Ok(out)
+}
+
+pub(super) fn shape_stops<'a>(
+    parts: impl Iterator<Item = &'a str>,
+    gamma: bool,
+) -> Result<Vec<GradientStop>> {
+    stops(parts, gamma, true)
 }
 
 pub(super) fn linear(
@@ -127,7 +147,7 @@ impl Ramp {
         );
         Ok(Self {
             angle,
-            colors: stops(parts.into_iter(), gamma)?,
+            colors: stops(parts.into_iter(), gamma, false)?,
             gamma,
         })
     }

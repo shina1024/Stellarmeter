@@ -252,6 +252,25 @@ fn gradients_interpolate_all_stops_and_preserve_alpha() -> Result<()> {
 }
 
 #[test]
+fn incomplete_gradient_stops_do_not_discard_the_rest_of_the_ramp() -> Result<()> {
+    let image = draw("Shape=Rectangle 0,0,101,61 | StrokeWidth 0 | Fill RadialGradient Fade\nFade=0,0 | 0,0 | 50,30 | 102030FF ; 0 | 102030FF ; 0.5 | 10203000 ; 1")?.rasterize()?.0;
+    assert_eq!(image[(60, 30)].0, [16, 32, 48, 255]);
+    assert!(image[(98, 30)][3] < 30);
+    Ok(())
+}
+
+#[test]
+fn single_shape_gradient_stop_fades_to_the_opposite_end() -> Result<()> {
+    for (position, left, right) in [(0, true, false), (1, false, true)] {
+        let image = draw(&format!("Shape=Rectangle 0,0,101,15 | StrokeWidth 0 | Fill LinearGradient Fade\nFade=180 | FF0000 ; {position}"))?.rasterize()?.0;
+        assert_eq!(image[(0, 7)][3] > 250, left);
+        assert_eq!(image[(100, 7)][3] > 250, right);
+        assert!(image[(50, 7)][3].abs_diff(128) < 3);
+    }
+    Ok(())
+}
+
+#[test]
 fn radial_gradients_use_shape_center_offset_and_elliptical_radii() -> Result<()> {
     let image = draw(
         "Shape=Rectangle 10,10,91,61 | StrokeWidth 0 | Fill RadialGradient G\nG=5,0,*,*,40,20 | FFFFFF ; 0 | 000000 ; 1",
