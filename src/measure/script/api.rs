@@ -4,7 +4,7 @@ use crate::{
     formula::{Formula, format_result, number},
     ini::{Ini, Options},
     measure::Readings,
-    meter::{Align, Vertical, alignment, edges},
+    meter::{Align, Vertical, alignment, padding},
     section::{Target, expand_custom_in, expand_in, group_matches},
 };
 use anyhow::{Context, Result};
@@ -103,13 +103,13 @@ fn meter_offset(opts: &Options, key: &str, size: i32) -> Result<i32> {
 
 fn set_meter_size(ini: &mut Ini, name: &str, key: &str, value: i32) -> Result<String> {
     let opts = ini.resolve(name)?;
-    let padding = edges(&opts, "padding")?;
+    let padding = padding(&opts)?;
     let padding = if key == "w" {
         padding[0] + padding[2]
     } else {
         padding[1] + padding[3]
     };
-    let stored = value.saturating_sub(padding as i32).to_string();
+    let stored = value.saturating_sub(padding).to_string();
     let key_lower = name.to_ascii_lowercase();
     let anchor = ini.anchors.get(&key_lower).copied().unwrap_or([0, 0]);
     let old = ini.meters.get(&key_lower).copied().unwrap_or([0, 0, 0, 0]);
@@ -292,8 +292,7 @@ fn meter_coordinate(raw: &str, previous: i32, extent: i32, origin: i32) -> Resul
     } else {
         (raw, origin)
     };
-    let offset = if offset.is_empty() { "0" } else { offset };
-    Ok(crate::formula::number(offset)? as i32 + base)
+    Ok(crate::meter::coordinate_offset(offset)?.saturating_add(base))
 }
 
 fn update_measures(
@@ -374,11 +373,8 @@ fn update_meters(
             .get(&name)
             .copied()
             .unwrap_or([old_bounds[2], old_bounds[3]]);
-        let padding = edges(&options, "padding")?;
-        let padding = [
-            padding[0].saturating_add(padding[2]) as i32,
-            padding[1].saturating_add(padding[3]) as i32,
-        ];
+        let [left, top, right, bottom] = padding(&options)?;
+        let padding = [left + right, top + bottom];
         let mut size = old_size;
         let kind = options.get("meter").map(String::as_str).unwrap_or_default();
         if !kind.eq_ignore_ascii_case("string")

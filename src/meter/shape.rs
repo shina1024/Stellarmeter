@@ -207,8 +207,7 @@ pub fn parse(
     };
     for index in 0.. {
         let name = key(index);
-        let Some(raw) = opts.get(&name) else {
-            ensure!(index > 0, "missing Shape");
+        let Some(raw) = opts.get(&name).filter(|s| !s.is_empty()) else {
             break;
         };
         if raw
@@ -233,10 +232,10 @@ pub fn parse(
         }
     }
     if !opts.contains_key("w") {
-        *w = drawing.width.max(1.);
+        *w = drawing.width;
     }
     if !opts.contains_key("h") {
-        *h = drawing.height.max(1.);
+        *h = drawing.height;
     }
     drawing.cache_hitboxes(matrix)?;
     drawing.cache_texture()?;

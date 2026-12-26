@@ -37,10 +37,9 @@ fn rectangle(fields: &[f32]) -> Result<(Path, bool)> {
     let &[x, y, width, height, ref rest @ ..] = fields else {
         bail!("expected rectangle X,Y,W,H")
     };
-    ensure!(
-        rest.len() <= 2 && width >= 0. && height >= 0.,
-        "invalid rectangle size"
-    );
+    ensure!(rest.len() <= 2, "invalid rectangle size");
+    let (x, y) = (x + width.min(0.), y + height.min(0.));
+    let (width, height) = (width.abs(), height.abs());
     let radius = rest.first().copied().unwrap_or(0.);
     let rx = radius.clamp(0., width / 2.);
     let ry = rest

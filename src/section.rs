@@ -16,6 +16,12 @@ pub struct Section {
     pub references_geometry: bool,
 }
 
+pub(crate) fn enabled(options: &Options, key: &str) -> bool {
+    options
+        .get(key)
+        .is_some_and(|s| crate::formula::number(s).is_ok_and(|n| n.trunc() != 0.))
+}
+
 impl Section {
     #[cfg(test)]
     pub fn new(ini: &Ini, name: &str, values: &Readings) -> Result<Self> {
@@ -70,7 +76,7 @@ impl Section {
     }
 
     pub fn enabled(&self, key: &str) -> bool {
-        self.options.get(key).is_some_and(|s| s == "1")
+        enabled(&self.options, key)
     }
 
     pub fn matches(&self, target: &Target) -> bool {
@@ -254,7 +260,39 @@ fn resolved(
         "url"
     };
     let nowplaying = kind.as_deref() == Some("nowplaying");
+    let shape = options
+        .get("meter")
+        .is_some_and(|v| v.eq_ignore_ascii_case("shape"));
+    let dimensions = ["w", "h", "padding"];
+    let size = if shape {
+        for key in dimensions {
+            if let Some(value) = options.get_mut(key).filter(|v| v.contains('[')) {
+                *value = reference::expand_option_with(
+                    name,
+                    value,
+                    values,
+                    ini,
+                    &mut geometry,
+                    custom,
+                    None,
+                );
+            }
+        }
+        let [left, top, right, bottom] = crate::meter::padding(&options)?;
+        let dimension = |key: &str, inset: i32| -> Result<i32> {
+            let n = options
+                .get(key)
+                .map_or(Ok(0.), |s| crate::formula::number(s))?;
+            Ok((n as i32).saturating_add(inset))
+        };
+        Some([dimension("w", left + right)?, dimension("h", top + bottom)?])
+    } else {
+        None
+    };
     for (key, value) in &mut options {
+        if shape && dimensions.contains(&key.as_str()) {
+            continue;
+        }
         if (key == parent_key || (nowplaying && key == "playername"))
             && value.starts_with('[')
             && !value.starts_with("[&")
@@ -268,7 +306,15 @@ fn resolved(
                 .ends_with("action")
             && value.contains('[')
         {
-            *value = reference::expand_option_with(name, value, values, ini, &mut geometry, custom);
+            *value = reference::expand_option_with(
+                name,
+                value,
+                values,
+                ini,
+                &mut geometry,
+                custom,
+                size,
+            );
         }
     }
     Ok((options, geometry))

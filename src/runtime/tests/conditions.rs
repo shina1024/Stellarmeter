@@ -7,6 +7,22 @@ fn fixture(source: &str) -> Result<Skin> {
 }
 
 #[test]
+fn disabled_conditions_can_wait_for_values_supplied_at_runtime() -> Result<()> {
+    let mut skin = fixture(
+        "[Rainmeter]\n[Variables]\nTarget=\n[Probe]\nMeasure=Calc\nDisabled=(1=1)\nDynamicVariables=1\nFormula=7\nIfCondition=(Probe = #Target#)\nIfTrueAction=[!SetVariable Hit yes]\n[Label]\nMeter=String",
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["probe"].value, 0.);
+    skin.execute(
+        "[!SetVariable Target 7][!EnableMeasure Probe][!UpdateMeasure Probe]",
+        "label",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("hit"), Some("yes"));
+    Ok(())
+}
+
+#[test]
 fn conditional_effects_precede_later_measures_and_meters() -> Result<()> {
     let mut skin = fixture(
         r#"

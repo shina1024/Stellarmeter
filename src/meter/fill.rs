@@ -44,6 +44,14 @@ pub fn components(value: &str) -> impl Iterator<Item = &str> {
 }
 
 pub fn edges(opts: &Options, key: &str) -> Result<[u32; 4]> {
+    Ok(rect(opts, key, 0.)?.map(|n| n as u32))
+}
+
+pub fn padding(opts: &Options) -> Result<[i32; 4]> {
+    rect(opts, "padding", -16384.)
+}
+
+fn rect(opts: &Options, key: &str, min: f64) -> Result<[i32; 4]> {
     let Some(value) = opts.get(key) else {
         return Ok([0; 4]);
     };
@@ -55,8 +63,8 @@ pub fn edges(opts: &Options, key: &str) -> Result<[u32; 4]> {
                 .next()
                 .with_context(|| format!("expected four values in {key}"))?,
         )?;
-        ensure!((0.0..=16384.).contains(&n), "invalid {key}");
-        *side = n as u32;
+        ensure!((min..=16384.).contains(&n), "invalid {key}");
+        *side = n as i32;
     }
     ensure!(parts.next().is_none(), "expected four values in {key}");
     Ok(result)

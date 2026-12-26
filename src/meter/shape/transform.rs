@@ -46,7 +46,7 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
                 Transform::new(1., y.to_radians().tan(), x.to_radians().tan(), 1., 0., 0.),
                 rest,
             ),
-            ("offset", [x, y]) => {
+            ("offset", [x, y, ..]) => {
                 matrix = matrix.then_translate(vector(*x, *y));
                 continue;
             }

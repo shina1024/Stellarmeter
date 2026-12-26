@@ -19,7 +19,7 @@ mod fill;
 mod gradient;
 mod graph;
 pub mod inline;
-pub use fill::{Fill, color, color_value, components, edges};
+pub use fill::{Fill, color, color_value, components, edges, padding};
 mod label;
 mod matrix;
 pub mod textedit;
@@ -68,6 +68,19 @@ pub enum Kind {
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
+pub(crate) fn coordinate_offset(raw: &str) -> Result<i32> {
+    let raw = raw.trim();
+    if raw.starts_with('(') {
+        return Ok(number(raw)? as i32);
+    }
+    let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
+    let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+    if count == 0 {
+        return Ok(0);
+    }
+    Ok(raw[..raw.len() - digits.len() + count].parse()?)
+}
+
 fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<f32> {
     let (offset, origin) = if let Some(n) = value.strip_suffix('r') {
         (n, previous)
@@ -76,7 +89,7 @@ fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<
     } else {
         (value, absolute)
     };
-    let result = number(if offset.is_empty() { "0" } else { offset })? as f32 + origin;
+    let result = coordinate_offset(offset)? as f32 + origin;
     ensure!(result.is_finite(), "invalid coordinate {value}");
     Ok(result)
 }
@@ -147,10 +160,16 @@ impl Meter {
             }
             other => bail!("unsupported meter {other}"),
         };
-        if matches!(kind, Kind::Solid) {
+        let dynamic_layout = crate::section::enabled(opts, "dynamicvariables")
+            && matches!(kind, Kind::Solid | Kind::Shape(_) | Kind::String(_));
+        if dynamic_layout {
+            w = w.max(0.);
+            h = h.max(0.);
+        }
+        if dynamic_layout || matches!(kind, Kind::Solid | Kind::Shape(_)) {
             ensure!(
                 w.is_finite() && h.is_finite() && w >= 0. && h >= 0.,
-                "invalid image dimensions"
+                "invalid meter dimensions"
             );
         } else {
             ensure!(
@@ -158,7 +177,7 @@ impl Meter {
                 "requires positive W and H"
             );
         }
-        let padding = edges(opts, "padding")?.map(|n| n as f32);
+        let padding = padding(opts)?.map(|n| n as f32);
         w += padding[0] + padding[2];
         h += padding[1] + padding[3];
         let mut meter = Self {
@@ -291,7 +310,7 @@ fn preview_label(
     if !label.auto_width && !label.auto_height {
         return Ok(None);
     }
-    let [left, top, right, bottom] = edges(opts, "padding")?.map(|value| value as f32);
+    let [left, top, right, bottom] = padding(opts)?.map(|value| value as f32);
     let inset = 2. * label.inset(accurate);
     let width = if label.auto_width {
         label.max_width

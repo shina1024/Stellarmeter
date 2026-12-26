@@ -67,7 +67,16 @@ impl Events {
                     break;
                 };
                 let test = if prefix == "ifcondition" {
-                    Test::Formula(Formula::parse(expression).with_context(|| key.clone())?)
+                    match Formula::parse(expression) {
+                        Ok(formula) => Test::Formula(formula),
+                        Err(_)
+                            if crate::section::enabled(options, "disabled")
+                                && crate::section::enabled(options, "dynamicvariables") =>
+                        {
+                            continue;
+                        }
+                        Err(error) => return Err(error).context(key),
+                    }
                 } else {
                     Test::Match(Pattern::new(expression).with_context(|| key.clone())?)
                 };

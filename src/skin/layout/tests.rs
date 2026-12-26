@@ -31,6 +31,47 @@ fn empty_image_anchors_relative_meters_without_adding_pixels() -> Result<()> {
 }
 
 #[test]
+fn shape_reads_its_current_size_on_initial_load_and_resize() -> Result<()> {
+    let mut skin = skin(
+        "[Panel]\nMeter=Shape\nW=20\nH=14\nDynamicVariables=1\nShape=Rectangle 0,0,[&[#CURRENTSECTION]:W],([Panel:H]-4) | StrokeWidth 0 | Offset 2,3,0,0",
+    )?;
+    let size = |skin: &Skin| {
+        let Kind::Shape(drawing) = &skin.layers[0].meter.kind else {
+            panic!("expected Shape")
+        };
+        (drawing.width, drawing.height)
+    };
+    assert_eq!(size(&skin), (22., 13.));
+    skin.execute(
+        "[!SetOption Panel H 30][!UpdateMeter Panel]",
+        "panel",
+        clock(),
+    )?;
+    assert_eq!(size(&skin), (22., 29.));
+    Ok(())
+}
+
+#[test]
+fn negative_padding_shifts_content_and_reduces_relative_extent() -> Result<()> {
+    let mut skin = skin(
+        "[Title]\nMeter=String\nText=hello\nPadding=-2,-3,0,-1\n[After]\nMeter=Image\nX=R\nY=R",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.layers[0].meter.content_size(), (50., 15.));
+    assert_eq!(skin.layers[1].bounds(), [48, 11, 0, 0]);
+    Ok(())
+}
+
+#[test]
+fn dynamic_text_can_wait_for_a_later_meter_to_supply_width() -> Result<()> {
+    let skin = skin(
+        "[Label]\nMeter=String\nW=([Frame:W]-6)\nH=18\nX=[Frame:X]+1\nDynamicVariables=1\n[Frame]\nMeter=Image\nX=10\nW=80\nH=16",
+    )?;
+    assert_eq!(skin.layers[0].bounds(), [10, 0, 74, 18]);
+    Ok(())
+}
+
+#[test]
 fn follows_measured_anchor_and_hidden_extent_without_drift() -> Result<()> {
     let mut skin = skin(
         "DynamicWindowSize=1\n[A]\nMeter=String\nX=48\nY=22\nText=ABCD\nStringAlign=CenterCenter\n[B]\nMeter=String\nX=2R\nY=3r\nText=12",
@@ -168,7 +209,7 @@ fn padding_affects_total_bounds_and_keeps_inner_wrap_width() -> Result<()> {
 fn malformed_margin_and_padding_options_report_errors() {
     for raw in [
         "BackgroundMode=3\nBackgroundMargins=0,0,0\n[A]\nMeter=String",
-        "[A]\nMeter=String\nPadding=0,-1,2,3",
+        "[A]\nMeter=String\nPadding=0,-20000,2,3",
         "[A]\nMeter=Image\nW=30\nH=20\nSolidColor=123456\nPadding=1,2,3,4,5",
     ] {
         assert!(skin(raw).is_err());

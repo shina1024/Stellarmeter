@@ -28,11 +28,11 @@ pub trait CustomResolver {
 }
 
 pub fn expand(input: &str, values: &Readings, ini: &Ini) -> String {
-    expand_option_with("", input, values, ini, &mut false, None)
+    expand_input_with("", input, values, ini, None, None)
 }
 
 pub fn expand_in(caller: &str, input: &str, values: &Readings, ini: &Ini) -> String {
-    expand_option_with(caller, input, values, ini, &mut false, None)
+    expand_input_with(caller, input, values, ini, None, None)
 }
 
 pub fn expand_custom_in(
@@ -42,7 +42,7 @@ pub fn expand_custom_in(
     ini: &Ini,
     custom: &dyn CustomResolver,
 ) -> String {
-    expand_option_with(caller, input, values, ini, &mut false, Some(custom))
+    expand_input_with(caller, input, values, ini, None, Some(custom))
 }
 
 pub(super) fn expand_option_with(
@@ -52,6 +52,7 @@ pub(super) fn expand_option_with(
     ini: &Ini,
     geometry: &mut bool,
     custom: Option<&dyn CustomResolver>,
+    size: Option<[i32; 2]>,
 ) -> String {
     expand_with(
         &Expansion {
@@ -60,6 +61,7 @@ pub(super) fn expand_option_with(
             ini,
             field: None,
             custom,
+            size,
         },
         input,
         geometry,
@@ -82,6 +84,7 @@ pub fn expand_input_with(
             ini,
             field,
             custom,
+            size: None,
         },
         input,
         &mut false,
@@ -95,6 +98,7 @@ struct Expansion<'a> {
     ini: &'a Ini,
     field: Option<&'a [String]>,
     custom: Option<&'a dyn CustomResolver>,
+    size: Option<[i32; 2]>,
 }
 
 fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth: usize) -> String {
@@ -124,16 +128,7 @@ fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth:
                 };
                 index.map(|i| values.get(i).cloned().unwrap_or_default())
             });
-            if let Some(v) = capture.or_else(|| {
-                resolve(
-                    context.caller,
-                    name,
-                    context.values,
-                    context.ini,
-                    geometry,
-                    context.custom,
-                )
-            }) {
+            if let Some(v) = capture.or_else(|| resolve(context, name, geometry)) {
                 let v = if depth < 10 && (name.starts_with('#') || name.starts_with('&')) {
                     expand_with(context, &v, geometry, depth + 1)
                 } else {
@@ -152,14 +147,15 @@ fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth:
     out
 }
 
-fn resolve(
-    caller: &str,
-    name: &str,
-    values: &Readings,
-    ini: &Ini,
-    geometry: &mut bool,
-    custom: Option<&dyn CustomResolver>,
-) -> Option<String> {
+fn resolve(context: &Expansion<'_>, name: &str, geometry: &mut bool) -> Option<String> {
+    let Expansion {
+        caller,
+        values,
+        ini,
+        custom,
+        size,
+        ..
+    } = *context;
     if let Some(literal) = name.strip_prefix('*').and_then(|n| n.strip_suffix('*')) {
         return Some(format!("[{literal}]"));
     }
@@ -193,6 +189,9 @@ fn resolve(
         .map_or((name, None), |(k, p)| (k, Some(p)));
     let key = key.to_ascii_lowercase();
     if let Some([x, y, w, h]) = ini.meters.get(&key).copied() {
+        let [w, h] = size
+            .filter(|_| key.eq_ignore_ascii_case(caller))
+            .unwrap_or([w, h]);
         let value = match params?.to_ascii_lowercase().as_str() {
             "x" => x,
             "y" => y,
