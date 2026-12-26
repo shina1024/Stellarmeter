@@ -462,7 +462,7 @@ impl Widget {
             ..Default::default()
         };
         let opening = cx.open_window(options, move |window, cx| {
-            window.set_window_title("Stellarmeter");
+            window.set_window_title(&self.path.to_string_lossy());
             cx.new(|cx| {
                 self.focus = Some(cx.focus_handle());
                 match desktop::setup(
