@@ -12,7 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LIMIT: usize = 256;
+const MAX_BATCHES: usize = 256;
+const MAX_ACTIONS: usize = 4096;
 
 #[derive(Clone)]
 struct Source {
@@ -27,11 +28,33 @@ pub(super) struct Dispatcher {
     queue: VecDeque<(Source, HostAction)>,
     refreshed: HashSet<PathBuf>,
     count: usize,
+    batches: usize,
     rescan: bool,
     quitting: bool,
 }
 
 impl Global for Dispatcher {}
+
+impl Dispatcher {
+    fn enqueue(&mut self, source: Source, actions: Vec<HostAction>) -> bool {
+        if self.quitting || actions.is_empty() {
+            return false;
+        }
+        if self.batches >= MAX_BATCHES || actions.len() > MAX_ACTIONS - self.count {
+            eprintln!(
+                "Stopping a loop of skin commands after {} actions in {} batches",
+                self.count, self.batches
+            );
+            return false;
+        }
+        let idle = self.count == 0;
+        self.count += actions.len();
+        self.batches += 1;
+        self.queue
+            .extend(actions.into_iter().map(|action| (source.clone(), action)));
+        idle
+    }
+}
 
 pub(super) fn idle(cx: &App) -> bool {
     cx.global::<Dispatcher>().count == 0
@@ -56,20 +79,7 @@ impl Widget {
                 .ok()
                 .map(|handle| handle.0 as isize),
         };
-        let bus = cx.global_mut::<Dispatcher>();
-        if bus.quitting {
-            return;
-        }
-        let idle = bus.count == 0;
-        for action in actions {
-            if bus.count >= LIMIT {
-                eprintln!("Stopping a loop of skin commands after {LIMIT} actions");
-                break;
-            }
-            bus.count += 1;
-            bus.queue.push_back((source.clone(), action));
-        }
-        if idle {
+        if cx.global_mut::<Dispatcher>().enqueue(source, actions) {
             resume(cx);
         }
     }
@@ -347,4 +357,43 @@ fn close(handles: Vec<WindowHandle<Widget>>, cx: &mut App) -> Result<()> {
         handle.update(cx, Widget::close)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> Source {
+        Source {
+            library: PathBuf::new(),
+            flags: Flags::default(),
+            bounds: Bounds::default(),
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn generated_meter_commands_keep_the_final_update_in_order() {
+        let mut bus = Dispatcher::default();
+        let mut actions = vec![HostAction::Noop; 63 * 6];
+        actions.push(HostAction::RefreshApp);
+        assert!(bus.enqueue(source(), actions));
+        assert_eq!(bus.queue.len(), 379);
+        assert!(matches!(
+            bus.queue.back(),
+            Some((_, HostAction::RefreshApp))
+        ));
+        assert!(!bus.enqueue(source(), vec![HostAction::Noop; MAX_ACTIONS]));
+        assert_eq!(bus.queue.len(), 379);
+    }
+
+    #[test]
+    fn one_at_a_time_command_loop_still_stops_after_256_posts() {
+        let mut bus = Dispatcher::default();
+        for _ in 0..=MAX_BATCHES {
+            bus.enqueue(source(), vec![HostAction::Noop]);
+            bus.queue.pop_front();
+        }
+        assert_eq!(bus.count, 256);
+    }
 }

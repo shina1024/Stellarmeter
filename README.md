@@ -292,7 +292,7 @@ cargo run -- --check examples/Agenda.ini
 
 同じプロセスにある別のスキンを、フォルダー名で指定できます。たとえば `[!SetVariable Accent FFCB78 "Studio\Clock"][!Update "Studio\Clock"]` は時計だけの変数を変更して更新します。末尾の設定名に `*` を渡すと全スキンが対象になります。`!SetVariableGroup`、`!UpdateGroup`、`!RefreshGroup` などは [Rainmeter] の Group を対象にします。
 
-`[!ActivateConfig "Studio\Clock" "Full.ini"]` は同じフォルダーの別の INI に切り替えます。ファイル名を省くと次の INI に進みます。起動先は元のスキンの `#SKINSPATH#` 以下に限定し、親ディレクトリへの移動、リンク、@Resources、@Vault は使用できません。起動先にも元の起動オプションが適用されます。一連のスキン間命令は循環を防ぐため 256 件を上限としています。
+`[!ActivateConfig "Studio\Clock" "Full.ini"]` は同じフォルダーの別の INI に切り替えます。ファイル名を省くと次の INI に進みます。起動先は元のスキンの `#SKINSPATH#` 以下に限定し、親ディレクトリへの移動、リンク、@Resources、@Vault は使用できません。起動先にも元の起動オプションが適用されます。スキン間で命令が循環するのを防ぐため、キューが空になるまでに受け付ける命令は送信 256 回、合計 4096 件までです。上限を超える送信はまとめて破棄されます。
 
 InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の `ExecuteBatch All`、単一番号、番号範囲に対応します。`$UserInput$` を含む Command ごとに入力欄が開き、同じ Command 内の複数の bang には同じ値が渡ります。入力のない Command はそのまま実行します。Esc で残りのバッチを中止し、OnDismissAction を実行します。
 
