@@ -87,7 +87,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。Win+D の Show desktop 中も表示を維持し、解除後は最背面に戻します。壁紙そのものへの埋め込みは行わず、Rainmeter と同じ Z オーダー方式で表示します。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
-- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` と `!LoadLayout` の `Wallpaper.bmp` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut、Lua の `SKIN:WriteTextFile` を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
+- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` と `!LoadLayout` の `Wallpaper.bmp` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut、Lua の `SKIN:WriteTextFile` と `io.open` による書き込みを許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
@@ -319,7 +319,7 @@ cargo run -- --check 'C:\RainmeterSuite\Skins'
 - `SKIN` から変数、Measure、Meter の取得、オプション変更、数式評価、変数展開、Bang の実行ができます。`SELF` と取得したオブジェクトからは名前・オプション、Measure の値、Meter の位置やサイズなどを取得できます。Lua からの命令も通常のスキンと同じ外部起動・通信の設定に従います。
 - `os.time`、`os.date`、`os.clock`、`os.difftime`、日時用の `os.setlocale` が使えます。`loadstring` は 1 MiB 以下のテキストを同じ Lua 環境でコンパイルします。バイトコードは受け付けません。
 - `pcall`、`xpcall` で Lua のエラーを処理できます。実行時間・命令数、読み込むファイル数、アクション数の上限を超えた場合は、保護呼び出しの中でも処理を中断します。
-- `io.open` はテキストの読み取り（`r`）と上書き（`w`）に対応します。`read`、`lines`、`write`、`flush`、`close` が使えます。書き込み先は開いた時点で空になり、内容は `flush` または `close` で保存されます。ファイルの範囲と書き込み権限は `SKIN:ReadTextFile`、`SKIN:WriteTextFile` と同じです。
+- `io.open` はテキストの読み取り（`r`）、上書き（`w`）、追記（`a`）と、読み書き兼用の `r+`・`w+`・`a+` に対応します。`read` は行・全体・数値・バイト数を組み合わせて読み取れます。`seek` は改行を LF に変換した Lua 文字列のバイト位置を使います。`lines`、`write`、`flush`、`close` も使えます。`w`・`w+` ではファイルを開いた時点で内容が消去され、書き込んだ内容は `flush` または `close` で保存されます。ファイルの範囲と書き込み権限は `SKIN:ReadTextFile`、`SKIN:WriteTextFile` と同じです。
 - LuaJIT 固有の機能、`io.popen`、`os.execute`、`package`、`debug` には対応していません。`ScriptFile` は `.lua` ファイルを指定します。`ScriptFile` と `dofile` は `#ROOTCONFIGPATH#` 配下の 1 MiB 以下のファイルに限ります。`SKIN:ReadTextFile(path)` と `SKIN:WriteTextFile(path, text, encoding)` は `#ROOTCONFIGPATH#` 配下のテキストファイルだけを扱い、書き込みには `--allow-write` が必要です。`encoding` は `UTF-8`（既定、BOM 付き）、`ANSI`、`UTF-16` に対応します。各 Lua 環境のメモリ上限は 16 MiB です。長時間の処理は命令数と経過時間を定期的に確認して中断します。
 - BOM なしのスクリプトを `SyntaxVersion=1` で使う場合は、旧式の `PROPERTIES` テーブルとスクリプトの `GetStringValue()` も処理します。
 

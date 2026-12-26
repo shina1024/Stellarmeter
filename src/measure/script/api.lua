@@ -131,20 +131,28 @@ io = {}
 
 function io.open(path, mode)
     mode = mode or 'r'
-    local data, err
-    if mode == 'r' then
-        data, err = api.read_text_file(path)
-        if not data then return nil, err end
-    elseif mode == 'w' then
-        local ok
-        ok, err = api.write_text_file(path, '', textEncoding)
+    if not mode:match('^[rwa]%+?$') then return nil, 'unsupported file mode' end
+    local kind = mode:sub(1, 1)
+    local append = kind == 'a'
+    local data, encoding = '', nil
+    if kind == 'r' then
+        data, encoding = api.read_text_file(path, true)
+        if not data then return nil, encoding end
+    end
+    if mode ~= 'r' then
+        local ok, err = api.write_text_file(path, '', textEncoding, kind ~= 'w')
         if not ok then return nil, err end
-        data = ''
-    else
-        return nil, 'unsupported file mode'
+        if append then
+            data, encoding = api.read_text_file(path, true)
+            if not data then return nil, encoding end
+        end
     end
     local handle = setmetatable({}, { __index = file })
-    handles[handle] = { path = path, mode = mode, data = data, pos = 1 }
+    handles[handle] = {
+        path = path, data = data, encoding = encoding or textEncoding,
+        readable = kind == 'r' or #mode == 2, writable = mode ~= 'r',
+        append = append, flushed = #data, pos = mode == 'a' and #data + 1 or 1,
+    }
     return handle
 end
 
@@ -153,23 +161,56 @@ function io.type(handle)
     if state then return state.closed and 'closed file' or 'file' end
 end
 
-function file:read(format)
-    local state = handles[self]
-    if state.closed or state.mode ~= 'r' then return nil, 'file is not readable' end
+local function read_field(state, format)
     local pos, data = state.pos, state.data
     if format == '*a' or format == '*all' then
         state.pos = #data + 1
         return data:sub(pos)
     end
     if pos > #data then return nil end
+    if format == '*n' then
+        pos = data:match('^%s*()', pos)
+        state.pos = pos
+        local number = data:match('^[+-]?%d+%.?%d*', pos) or data:match('^[+-]?%.%d+', pos)
+        if not number then return nil end
+        local exponent = data:match('^[eE][+-]?%d+', pos + #number) or ''
+        state.pos = pos + #number + #exponent
+        return tonumber(number .. exponent)
+    end
     if type(format) == 'number' and format >= 0 then
         state.pos = math.min(#data + 1, pos + math.floor(format))
         return data:sub(pos, state.pos - 1)
     end
     if format and format ~= '*l' then return nil, 'unsupported read format' end
     local last = data:find('\n', pos, true) or (#data + 1)
-    state.pos = last + 1
+    state.pos = math.min(last + 1, #data + 1)
     return data:sub(pos, last - 1)
+end
+
+function file:read(...)
+    local state = handles[self]
+    if state.closed or not state.readable then return nil, 'file is not readable' end
+    local count = select('#', ...)
+    if count <= 1 then return read_field(state, ...) end
+    local fields = {}
+    for i = 1, count do
+        fields[i] = read_field(state, select(i, ...))
+        if fields[i] == nil then return unpack(fields, 1, i) end
+    end
+    return unpack(fields, 1, count)
+end
+
+function file:seek(whence, offset)
+    local state = handles[self]
+    if state.closed then return nil, 'closed file' end
+    local base = ({set = 0, cur = state.pos - 1, ['end'] = #state.data})[whence or 'cur']
+    if not base then return nil, 'invalid seek origin' end
+    local position = base + (offset or 0)
+    if position < 0 or position > 16777216 or position ~= math.floor(position) then
+        return nil, 'invalid seek position'
+    end
+    state.pos = position + 1
+    return position
 end
 
 function file:lines()
@@ -187,8 +228,13 @@ end
 
 function file:write(...)
     local state = handles[self]
-    if state.closed or state.mode ~= 'w' then return nil, 'file is not writable' end
-    state.data = state.data .. table.concat({...})
+    if state.closed or not state.writable then return nil, 'file is not writable' end
+    local text = table.concat({...})
+    if #text == 0 then return true end
+    local pos = state.append and #state.data + 1 or state.pos
+    local gap = math.max(0, pos - 1 - #state.data)
+    state.data = state.data:sub(1, pos - 1) .. string.rep('\0', gap) .. text .. state.data:sub(pos + #text)
+    state.pos = pos + #text
     state.dirty = true
     return true
 end
@@ -197,8 +243,10 @@ function file:flush()
     local state = handles[self]
     if state.closed then return nil, 'closed file' end
     if state.dirty then
-        local ok, err = api.write_text_file(state.path, state.data, textEncoding)
+        local data = state.append and state.data:sub(state.flushed + 1) or state.data
+        local ok, err = api.write_text_file(state.path, data, state.encoding, state.append)
         if not ok then return nil, err end
+        state.flushed = #state.data
         state.dirty = false
     end
     return true

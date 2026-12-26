@@ -14,6 +14,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -902,18 +903,20 @@ fn read_float(raw: &str, fallback: f64, values: &Readings) -> f64 {
     fallback
 }
 
-fn decode_text_file(bytes: &[u8]) -> String {
-    let text = if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
+fn decode_text_file(bytes: &[u8], fallback: engine::Encoding) -> (String, Option<&'static str>) {
+    let (text, encoding) = if let Some(data) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let (pairs, _) = data.as_chunks::<2>();
         let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-        String::from_utf16_lossy(&units)
+        (String::from_utf16_lossy(&units), Some("UTF-16"))
     } else if let Some(data) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        String::from_utf8_lossy(data).into_owned()
+        (String::from_utf8_lossy(data).into_owned(), Some("UTF-8"))
+    } else if fallback == engine::Encoding::Ansi {
+        (super::super::run::ansi_to_string(bytes), None)
     } else {
-        String::from_utf8_lossy(bytes).into_owned()
+        (String::from_utf8_lossy(bytes).into_owned(), None)
     };
     let text = text.split('\u{1a}').next().unwrap_or("");
-    text.replace("\r\n", "\n")
+    (text.replace("\r\n", "\n"), encoding)
 }
 
 fn resolved_path(view: View<'_>, raw: &str) -> Option<(PathBuf, String)> {
@@ -926,7 +929,11 @@ fn resolved_path(view: View<'_>, raw: &str) -> Option<(PathBuf, String)> {
     Some((path, display))
 }
 
-fn read_text_file(view: View<'_>, raw: &str) -> Result<String, String> {
+fn read_text_file(
+    view: View<'_>,
+    raw: &str,
+    fallback: engine::Encoding,
+) -> Result<(String, Option<&'static str>), String> {
     let (path, display) = resolved_path(view, raw).ok_or_else(|| raw.to_owned())?;
     let root = view
         .ini
@@ -938,7 +945,7 @@ fn read_text_file(view: View<'_>, raw: &str) -> Result<String, String> {
         return Err(display);
     }
     let bytes = fs::read(target).map_err(|_| display.clone())?;
-    Ok(decode_text_file(&bytes))
+    Ok(decode_text_file(&bytes, fallback))
 }
 
 fn write_text_file(
@@ -946,6 +953,7 @@ fn write_text_file(
     raw: &str,
     text: &str,
     encoding: Option<&str>,
+    append: bool,
 ) -> Result<(), String> {
     enum Encoding {
         Utf8,
@@ -991,22 +999,31 @@ fn write_text_file(
     };
     let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
     let bytes = match encoding {
-        Encoding::Utf8 => {
+        Encoding::Utf8 if !append => {
             let mut bytes = vec![0xef, 0xbb, 0xbf];
             bytes.extend_from_slice(normalized.as_bytes());
             bytes
         }
-        Encoding::Utf8Raw => normalized.into_bytes(),
+        Encoding::Utf8 | Encoding::Utf8Raw => normalized.into_bytes(),
         Encoding::Ansi => super::super::run::string_to_ansi(&normalized),
         Encoding::Utf16 => {
-            let mut bytes = vec![0xff, 0xfe];
+            let mut bytes = if append { Vec::new() } else { vec![0xff, 0xfe] };
             for unit in normalized.encode_utf16() {
                 bytes.extend_from_slice(&unit.to_le_bytes());
             }
             bytes
         }
     };
-    fs::write(target, bytes).map_err(|_| fail())
+    if append {
+        fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(target)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|_| fail())
+    } else {
+        fs::write(target, bytes).map_err(|_| fail())
+    }
 }
 
 fn lua_argument(
@@ -1234,8 +1251,20 @@ pub(super) fn with_bindings<T>(
                 "read_text_file",
                 scope.create_function(|lua, args: Variadic<Value>| {
                     let raw = lua_argument(lua, args.first(), encodings)?;
-                    let values = match read_text_file(view, &raw) {
-                        Ok(text) => vec![Value::String(encode(lua, &text, encodings)?)],
+                    let handle = matches!(args.get(1), Some(Value::Boolean(true)));
+                    let fallback = if handle {
+                        engine::current(encodings)
+                    } else {
+                        engine::Encoding::Utf8
+                    };
+                    let values = match read_text_file(view, &raw, fallback) {
+                        Ok((text, encoding)) => {
+                            let mut result = vec![Value::String(encode(lua, &text, encodings)?)];
+                            if handle && let Some(encoding) = encoding {
+                                result.push(Value::String(lua.create_string(encoding)?));
+                            }
+                            result
+                        }
                         Err(path) => vec![
                             Value::Nil,
                             Value::String(encode(
@@ -1254,8 +1283,9 @@ pub(super) fn with_bindings<T>(
                     let path = lua_argument(lua, args.first(), encodings)?;
                     let text = lua_argument(lua, args.get(1), encodings)?;
                     let encoding = lua_optional_argument(lua, args.get(2), encodings)?;
+                    let append = matches!(args.get(3), Some(Value::Boolean(true)));
                     let (ok, message) =
-                        match write_text_file(view, &path, &text, encoding.as_deref()) {
+                        match write_text_file(view, &path, &text, encoding.as_deref(), append) {
                             Ok(()) => (true, None),
                             Err(message) => (false, Some(message)),
                         };

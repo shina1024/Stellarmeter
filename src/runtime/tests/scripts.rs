@@ -2032,6 +2032,88 @@ Text=Ready
 }
 
 #[test]
+fn lua_files_read_multiple_fields_seek_update_and_append_within_the_skin() -> Result<()> {
+    let (dir, mut skin) = files(
+        br#"
+local path = '@Resources/values.txt'
+function Initialize()
+  local f = assert(io.open(path))
+  assert(f:read(0) == '')
+  local number, separator, word, missing = f:read('*n', 1, '*l', '*n')
+  assert(number == -125 and separator == ',' and word == 'first' and missing == nil)
+  assert(f:read(4) == 'next')
+  assert(f:seek('cur', -2) and f:read('*a') == 'xt')
+  assert(f:seek('end', -4) and f:read() == 'next')
+  assert(f:read(0) == nil and f:read('*a') == '')
+  assert(f:seek('set', -1) == nil and f:seek('set') == 0 and f:close())
+  assert(not io.open(path, 'r+') and not io.open(path, 'a'))
+  assert(not io.open('@Resources/denied.txt', 'a+'))
+  SKIN:SetVariable('ReadSuccess', '1')
+end
+function Update()
+  if SKIN:GetVariable('WriteEnabled') ~= '1' then return 0 end
+  local f = assert(io.open(path, 'r+'))
+  assert(f:seek('end', -4) and f:write('last') and f:close())
+  local a = assert(io.open(path, 'a+'))
+  assert(a:seek('set') == 0 and a:read('*n') == -125)
+  assert(a:write('\n', 7) and a:flush() and a:write('!') and a:close())
+  local out = assert(io.open('@Resources/new.txt', 'w+'))
+  assert(out:write('abcd') and out:seek('set', 1) == 1 and out:write('X'))
+  assert(out:seek() == 2 and out:seek('set') == 0 and out:read('*a') == 'aXcd')
+  assert(out:close())
+  local unicode = assert(io.open('@Resources/utf16.inc', 'a'))
+  assert(unicode:write('y') and unicode:close())
+  return 42
+end
+"#,
+        "",
+    )?;
+    let resources = dir.path().join("@Resources");
+    let path = resources.join("values.txt");
+    fs::write(&path, "  -1.25e2,first\r\nnext")?;
+    fs::write(resources.join("utf16.inc"), b"\xff\xfex\0")?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("readsuccess"), Some("1"));
+    assert!(!resources.join("denied.txt").exists());
+    assert_eq!(fs::read_to_string(&path)?, "  -1.25e2,first\r\nnext");
+    skin.measures.allow_writes = true;
+    skin.ini
+        .section_mut("variables")
+        .insert("writeenabled".into(), "1".into());
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 42.);
+    assert_eq!(fs::read_to_string(path)?, "  -1.25e2,first\r\nlast\r\n7!");
+    assert_eq!(fs::read_to_string(resources.join("new.txt"))?, "aXcd");
+    assert_eq!(fs::read(resources.join("utf16.inc"))?, b"\xff\xfex\0y\0");
+    Ok(())
+}
+
+#[test]
+fn lua_ansi_handles_keep_local_code_page_bytes_during_an_update() -> Result<()> {
+    let (_, bytes) = acp_test_character()?;
+    let (dir, mut skin) = files(
+        br#"
+function Update()
+  local handle = assert(io.open('@Resources/local.txt', 'r+'))
+  local original = handle:read('*a')
+  assert(handle:write('x') and handle:close())
+  return #original
+end
+"#,
+        "",
+    )?;
+    let path = dir.path().join("@Resources/local.txt");
+    fs::write(&path, &bytes)?;
+    skin.measures.allow_scripts(true);
+    skin.measures.allow_writes = true;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, bytes.len() as f64);
+    assert_eq!(fs::read(path)?, [bytes, vec![b'x']].concat());
+    Ok(())
+}
+
+#[test]
 fn lua_text_file_helpers_match_rainmeter_encodings_permissions_and_boundaries() -> Result<()> {
     let script = r#"
 function Initialize()
