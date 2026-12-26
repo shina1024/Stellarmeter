@@ -37,6 +37,7 @@ mod speedfan;
 mod string;
 pub(crate) use string::prefix as numeric_prefix;
 mod substitute;
+mod syscolor;
 mod sysinfo;
 mod time;
 mod uptime;
@@ -77,6 +78,7 @@ enum Source {
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
     ThreadsPerCore,
+    SysColor(syscolor::SysColor),
     MediaKey,
     WindowMessage(window::WindowMessage),
     Ping(ping::Ping),
@@ -204,8 +206,10 @@ pub fn measure_type(opts: &Options) -> Result<String> {
 
 impl Source {
     fn plugin_fallback(opts: &Options) -> Option<Self> {
-        if plugin_name(opts.get("plugin")?) != "activenet" {
-            return None;
+        match plugin_name(opts.get("plugin")?).as_str() {
+            "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
+            "activenet" => {}
+            _ => return None,
         }
         let kind = opts.get("type")?.to_ascii_lowercase();
         if kind == "threadspercore" {
@@ -350,6 +354,7 @@ impl Measure {
             Source::Audio(audio) => audio.read(&mut text)?,
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
+            Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::AudioLevel(level) => {
                 let next = level.read(values)?;
                 let mut reading = self.reading(next.value, 1., next.text)?;

@@ -4,6 +4,36 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn syscolor_handles_raw_dwm_rgb_and_system_color_channels() -> Result<()> {
+    let ini = Ini::parse(b"[RGB]\nMeasure=Plugin\nPlugin=SysColor\nColorType=DWM_COLOR\nDisplayType=RGB\n[Color]\nMeasure=Plugin\nPlugin=SysColor.dll\nColorType=Highlight\nHex=1\n[Part]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Green\n[Alpha]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Alpha")?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.validate_plugins()?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    let color = |key: &str| measures.values[key].text.as_deref().unwrap();
+    let rgb = color("rgb")
+        .split(',')
+        .map(str::parse::<u8>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(rgb.len(), 3);
+    assert_eq!(color("color").len(), 6);
+    assert_eq!(
+        u8::from_str_radix(&color("color")[2..4], 16)?,
+        color("part").parse::<u8>()?
+    );
+    assert_eq!(measures.values["color"].value, 1.);
+    assert_eq!(measures.values["alpha"].value, -1.);
+    assert_eq!(color("alpha"), "");
+    Ok(())
+}
+
+#[test]
 fn active_net_missing_interfaces_report_unknown_and_do_not_select_the_default_route() -> Result<()>
 {
     let ini = Ini::parse(b"[Empty]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetStatus\nName=\n[Missing]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetStatus\nName=StellarmeterAbsentAdapter\n[Name]\nMeasure=Plugin\nPlugin=ActiveNet\nType=NetInterfaceName\nName=StellarmeterAbsentAdapter")?;
