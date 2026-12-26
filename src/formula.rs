@@ -127,7 +127,7 @@ impl Formula {
 
 pub fn number(value: &str) -> Result<f64> {
     let value = value.trim();
-    if value.starts_with('(') && value.ends_with(')') {
+    if value.starts_with('(') {
         return Formula::parse(value)?.eval(&mut |name| bail!("unknown numeric reference {name}"));
     }
     let n = value.parse::<f64>()?;

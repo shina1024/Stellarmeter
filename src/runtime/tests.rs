@@ -429,14 +429,15 @@ fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
 fn default_update_divider_applies_to_measures_and_meters_until_overridden() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"[Rainmeter]
-DefaultUpdateDivider=2
+Update=(1=1) ? 32 : 64
+DefaultUpdateDivider=(1=0) ? 4 : 2
 [Slow]
 Measure=Calc
 Formula=Counter
 [Fast]
 Measure=Calc
 Formula=Counter
-UpdateDivider=1
+UpdateDivider=(2-1)
 [SlowLabel]
 Meter=String
 MeasureName=Slow
@@ -449,6 +450,7 @@ Text=%1
 "#,
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    assert_eq!(skin.update, Some(std::time::Duration::from_millis(32)));
     for (slow, fast) in [(1., 1.), (1., 2.), (3., 3.)] {
         skin.tick(morning())?;
         assert_eq!(skin.measures.values["slow"].value, slow);

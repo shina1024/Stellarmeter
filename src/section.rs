@@ -170,8 +170,7 @@ impl Schedule {
     pub fn parse_with_default(opts: &Options, default_divider: i32) -> Result<Self> {
         let divider = opts
             .get("updatedivider")
-            .map_or(Ok(default_divider), |v| v.parse())?;
-        ensure!(divider != 0, "UpdateDivider must be nonzero");
+            .map_or(Ok(default_divider), |v| update_divider(v))?;
         Ok(Self {
             divider,
             remaining: Some(0),
@@ -215,6 +214,16 @@ impl Schedule {
     }
 }
 
+fn update_divider(raw: &str) -> Result<i32> {
+    let n = crate::formula::number(raw)?.trunc();
+    ensure!(
+        (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n),
+        "invalid UpdateDivider"
+    );
+    let divider = n as i32;
+    Ok(if divider == 0 { 1 } else { divider })
+}
+
 fn default_update_divider(ini: &Ini) -> Result<i32> {
     let Some(raw) = ini
         .section("rainmeter")
@@ -223,12 +232,7 @@ fn default_update_divider(ini: &Ini) -> Result<i32> {
     else {
         return Ok(1);
     };
-    let divider: i32 = ini
-        .expand(raw, "rainmeter")?
-        .parse()
-        .context("DefaultUpdateDivider")?;
-    ensure!(divider != 0, "DefaultUpdateDivider must be nonzero");
-    Ok(divider)
+    update_divider(&ini.expand(raw, "rainmeter")?).context("DefaultUpdateDivider")
 }
 
 fn resolved(
