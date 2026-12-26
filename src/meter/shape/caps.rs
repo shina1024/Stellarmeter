@@ -1,6 +1,6 @@
 use super::dashes::Dashed;
 use crate::vector::{Brush, Drawing};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use lyon::{
     math::{Point, Vector},
     path::{Path, PathEvent, path::Builder},
@@ -26,14 +26,17 @@ impl Cap {
     }
 }
 
-pub(super) fn parse(raw: &str) -> Result<Cap> {
-    Ok(match raw.to_ascii_lowercase().as_str() {
+pub(super) fn parse(raw: &str) -> Cap {
+    match raw.to_ascii_lowercase().as_str() {
         "flat" => Cap::Flat,
         "round" => Cap::Round,
         "square" => Cap::Square,
         "triangle" => Cap::Triangle,
-        _ => bail!("unsupported cap {raw}"),
-    })
+        _ => {
+            crate::debug::push_log("Error", "Shape", format!("Invalid cap style: {raw}"));
+            Cap::Flat
+        }
+    }
 }
 
 fn nonzero(vector: Vector) -> Option<Vector> {

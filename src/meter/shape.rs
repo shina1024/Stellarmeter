@@ -8,7 +8,7 @@ mod transform;
 
 use super::fill::{Fill, color_value, components};
 use crate::{formula::number, ini::Options, vector::Drawing};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use lyon::path::Path;
 use lyon::tessellation::{FillRule, LineJoin, StrokeOptions};
 use std::collections::HashMap;
@@ -58,7 +58,14 @@ fn modifiers<'a>(opts: &'a Options, parts: impl Iterator<Item = &'a str>) -> Res
                 };
                 for item in self::parts(raw).filter(|s| !s.is_empty()) {
                     let (key, args) = split(item)?;
-                    ensure!(key != "extend", "nested Extend is not supported");
+                    if key == "extend" {
+                        crate::debug::push_log(
+                            "Notice",
+                            "Shape",
+                            "Extend cannot be used recursively",
+                        );
+                        continue;
+                    }
                     result.insert(key, args);
                 }
             }
@@ -84,16 +91,20 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
         dash: caps::Cap::Flat,
     };
     if let Some(width) = attrs.get("strokewidth") {
-        settings.options.line_width = value(width)?;
+        let width = value(width)?;
+        if width < 0. {
+            crate::debug::push_log("Warning", "Shape", "StrokeWidth must not be negative");
+        }
+        settings.options.line_width = width.max(0.);
     }
     if let Some(start) = attrs.get("strokestartcap") {
-        settings.start = caps::parse(start)?;
+        settings.start = caps::parse(start);
     }
     if let Some(end) = attrs.get("strokeendcap") {
-        settings.end = caps::parse(end)?;
+        settings.end = caps::parse(end);
     }
     if let Some(dash) = attrs.get("strokedashcap") {
-        settings.dash = caps::parse(dash)?;
+        settings.dash = caps::parse(dash);
     }
     if let Some(join) = attrs.get("strokelinejoin") {
         let mut parts = components(join);
@@ -106,10 +117,22 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
             "miter" | "miterorbevel" => LineJoin::Miter,
             "bevel" => LineJoin::Bevel,
             "round" => LineJoin::Round,
-            other => bail!("unsupported stroke join {other}"),
+            other => {
+                crate::debug::push_log(
+                    "Warning",
+                    "Shape",
+                    format!("Invalid line join style: {other}"),
+                );
+                LineJoin::Miter
+            }
         };
         if let Some(limit) = parts.next() {
-            settings.options.miter_limit = value(limit)?.max(1.);
+            let limit = value(limit)?;
+            if limit >= 0. {
+                settings.options.miter_limit = limit.max(1.);
+            } else {
+                crate::debug::push_log("Warning", "Shape", "Miter limit must be positive");
+            }
         }
     }
     Ok(settings)
@@ -173,7 +196,7 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         let offset = attrs
             .get("strokedashoffset")
             .map_or(Ok(0.), |raw| value(raw))?;
-        let dashed = dashes::cut(&path, numbers(list)?, options.line_width, offset)?;
+        let dashed = dashes::cut(&path, numbers(list)?, options.line_width, offset.max(0.))?;
         let joins = segments::dashed_joins(&path, &joins, &dashed.path);
         options = options.with_line_cap(stroke.dash.line());
         drawing.stroke_with_joins(&dashed.path, outline, &options, &joins, false)?;

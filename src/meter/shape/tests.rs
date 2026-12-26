@@ -112,13 +112,32 @@ fn paths_and_curves_close_and_fill_only_when_requested() -> Result<()> {
 }
 
 #[test]
+fn recoverable_modifiers_preserve_the_valid_parts_of_each_shape() -> Result<()> {
+    let drawing = draw(
+        "Shape=Rectangle 0,0,10,6 | Extend A | Offset 3,1 | TransformOrder Offset,Unknown,Offset | Scale 2\nA=Fill Color 0088FF | Extend B | StrokeWidth -1\nB=Fill Color FF0000",
+    )?;
+    assert_eq!(drawing.meshes.len(), 1);
+    assert_eq!(drawing.meshes[0].brush.color().start, 0x0088ffff);
+    assert_eq!((drawing.width, drawing.height), (13., 7.));
+    let line = draw(
+        "Shape=Line 0,4,40,4 | StrokeWidth 2 | StrokeDashes 3,2 | StrokeDashOffset -1 | StrokeDashCap Invalid | StrokeLineJoin Unknown,-2",
+    )?;
+    let edge = line.meshes[0]
+        .geometry
+        .vertices
+        .iter()
+        .map(|p| p.x)
+        .fold(0_f32, f32::max);
+    assert!((edge - 36.).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
 fn invalid_shapes_are_reported_with_the_option_name() {
     for bad in [
         "Curve 1,2,3,4",
         "Ellipse 0,0,-10",
         "Path Missing",
-        "Line 0,1,2,3 | StrokeWidth -1",
-        "Rectangle 0,0,5,6 | Extend A\nA=Extend B",
         "Combine Shape | Union Shape3",
     ] {
         let error = draw(&format!("Shape=Line 1,1,3,3\nShape2={bad}"))

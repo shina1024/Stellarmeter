@@ -1,5 +1,5 @@
 use super::{Modifiers, components, gradient::Space, numbers};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use lyon::{
     algorithms::aabb::bounding_box,
     math::{Angle, Transform, vector},
@@ -20,12 +20,16 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
     }
     let mut order = Vec::new();
     if let Some(list) = attrs.get("transformorder") {
-        for key in components(list) {
+        for key in components(list).filter(|key| !key.is_empty()) {
             let key = key.to_ascii_lowercase();
-            ensure!(
-                names.contains(&key.as_str()) && !order.contains(&key),
-                "invalid transform order"
-            );
+            if !names.contains(&key.as_str()) || order.contains(&key) {
+                crate::debug::push_log(
+                    "Warning",
+                    "Shape",
+                    format!("Invalid or duplicate transform: {key}"),
+                );
+                continue;
+            }
             order.push(key);
         }
     }
@@ -50,7 +54,10 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
                 matrix = matrix.then_translate(vector(*x, *y));
                 continue;
             }
-            _ => bail!("invalid {key} arguments"),
+            _ => {
+                crate::debug::push_log("Warning", "Shape", format!("{key} has too few parameters"));
+                continue;
+            }
         };
         let center = match anchor {
             [x, y, ..] => bounds.min + vector(*x, *y),
