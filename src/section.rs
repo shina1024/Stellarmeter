@@ -34,7 +34,7 @@ impl Section {
         values: &Readings,
         custom: Option<&dyn CustomResolver>,
     ) -> Result<Self> {
-        let (options, references_geometry) = resolved(ini, name, values, custom)?;
+        let (options, references_geometry) = resolved(ini, name, values, custom, None)?;
         let default_divider = default_update_divider(ini)?;
         let pending_matrix = options
             .get("transformationmatrix")
@@ -59,7 +59,12 @@ impl Section {
         if !self.dirty && !self.enabled("dynamicvariables") {
             return Ok(None);
         }
-        let (options, references_geometry) = resolved(ini, &self.name, values, custom)?;
+        let plugin = self
+            .options
+            .get("measure")
+            .filter(|kind| kind.eq_ignore_ascii_case("plugin"))
+            .and_then(|_| self.options.get("plugin").map(String::as_str));
+        let (options, references_geometry) = resolved(ini, &self.name, values, custom, plugin)?;
         self.references_geometry = references_geometry;
         if self.options == options {
             self.dirty = false;
@@ -244,9 +249,13 @@ fn resolved(
     name: &str,
     values: &Readings,
     custom: Option<&dyn CustomResolver>,
+    loaded_plugin: Option<&str>,
 ) -> Result<(Options, bool)> {
     let mut geometry = false;
     let mut options = ini.resolve(name)?;
+    if let Some(plugin) = loaded_plugin {
+        options.insert("plugin".into(), plugin.to_owned());
+    }
     let kind = crate::measure::measure_type(&options).ok();
     let parent_key = if options.contains_key("folder") || options.contains_key("path") {
         match kind.as_deref() {
@@ -292,7 +301,10 @@ fn resolved(
         None
     };
     for (key, value) in &mut options {
-        if (shape && dimensions.contains(&key.as_str())) || (chameleon && key == "path") {
+        if (shape && dimensions.contains(&key.as_str()))
+            || (chameleon && key == "path")
+            || (loaded_plugin.is_some() && key == "plugin")
+        {
             continue;
         }
         if (key == parent_key || (nowplaying && key == "playername"))
@@ -328,7 +340,7 @@ pub(crate) fn resolve_with_custom(
     values: &Readings,
     custom: Option<&dyn CustomResolver>,
 ) -> Result<Options> {
-    Ok(resolved(ini, name, values, custom)?.0)
+    Ok(resolved(ini, name, values, custom, None)?.0)
 }
 
 #[cfg(test)]

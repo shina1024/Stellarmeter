@@ -1379,7 +1379,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_plugin_load_is_local_and_can_recover_on_reload() -> Result<()> {
+    fn failed_plugin_load_is_local_and_can_recover_on_skin_reload() -> Result<()> {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let (directory, mut ini) = load(
             "[Old]\nMeasure=Plugin\nPlugin=BadBinary\nDynamicVariables=1\nLabel=old-import\n\
@@ -1391,10 +1391,10 @@ mod tests {
             directory.path().join("plugin_old.dll"),
         )?;
         set_test_plugin_dir(directory.path().to_owned());
-        let mut measures = Measures::parse(&ini)?;
         for plugin in ["BadBinary", "plugin_old", "BadBinary"] {
             ini.section_mut("old")
                 .insert("plugin".into(), plugin.into());
+            let mut measures = Measures::parse(&ini)?;
             measures.update(&ini, clock(), None)?;
             assert_eq!(measures.values["healthy"].value, 42.);
             if plugin == "BadBinary" {
@@ -1406,6 +1406,29 @@ mod tests {
                 assert_eq!(measures.values["old"].text.as_deref(), Some("old-ok"));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn dynamic_plugin_name_is_fixed_until_skin_reload() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (_directory, mut ini) = load(
+            "[Variables]\nSelected=plugin_old.dll\n\
+             [Old]\nMeasure=Plugin\nPlugin=#Selected#\nDynamicVariables=1\nLabel=old-import",
+        )?;
+        let mut measures = Measures::parse(&ini)?;
+        measures.update(&ini, clock(), None)?;
+        ini.section_mut("variables")
+            .insert("selected".into(), "StellarmeterAbsent".into());
+        ini.section_mut("old")
+            .insert("maxvalue".into(), "72".into());
+        measures.update(&ini, clock(), None)?;
+        measures.validate_plugins()?;
+        let reading = &measures.values["old"];
+        assert_eq!(reading.value, 2.);
+        assert_eq!(reading.max, 72.);
+        assert_eq!(reading.text.as_deref(), Some("old-ok"));
+        assert!(Measures::parse(&ini)?.validate_plugins().is_err());
         Ok(())
     }
 

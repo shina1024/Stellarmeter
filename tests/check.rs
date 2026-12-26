@@ -72,7 +72,7 @@ fn reports_each_unavailable_plugin_once_in_skin_order() {
 }
 
 #[test]
-fn reports_a_plugin_enabled_by_a_startup_action() {
+fn startup_setoption_does_not_replace_the_loaded_plugin() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Startup.ini");
     std::fs::write(&path,
@@ -81,12 +81,8 @@ fn reports_a_plugin_enabled_by_a_startup_action() {
          [Text]\nMeter=String\nText=ok"
     ).unwrap();
     let output = run(&["--check", path.to_str().unwrap()]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        text.contains("unsupported plugin StellarmeterAbsent"),
-        "{text}"
-    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("StellarmeterAbsent"));
 }
 
 #[test]

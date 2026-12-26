@@ -300,6 +300,8 @@ InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password
 
 外部の Rainmeter プラグイン DLL は、環境変数 `STELLARMETER_PLUGIN_DIR` で指定したローカルの絶対パス、`<実行ファイル>\Plugins`、`<実行ファイル>\Defaults\Plugins`、`%LOCALAPPDATA%\Stellarmeter\Plugins`、`%APPDATA%\Rainmeter\Plugins` の順に探して読み込みます。`Plugin=Plugins\Name.dll` のようにパスが付いていても、ファイル名だけを使ってこれらのフォルダーから探します。従来の `Initialize`・`Finalize`・`Update`・`Update2`・`GetString`・`ExecuteBang` と、現在の `Reload` を使う API に対応し、`RmReadString`、`RmReadStringFromSection`、`RmReadFormula`、`RmReadFormulaFromSection`、`RmReplaceVariables`、`RmPathToAbsolute`、`RmExecute`、`RmGet`、`RmLog`、`RmLogF`、`LSLog`、`ReadConfigString` を提供します。`RmLogF` は printf 形式の書式引数を展開してログへ記録します。プラグインがエクスポートする独自関数は `[Measure:Function(arg1, arg2)]` のセクション変数として呼び出せ、`Initialize`・`Reload`・`Update`・`GetString`・`ExecuteBang`・`Finalize`・`HandleSkinSettingChange`・`Update2`・`GetPluginAuthor`・`GetPluginVersion` は予約名として拒否します。`DynamicVariables=1` でオプションが変わると `Reload` を呼び、`!CommandMeasure` は `ExecuteBang` に渡します。プラグインから `RmExecute` で実行した Bang は通常のスキン命令として処理されます。廃止された `PluginBridge` は `GetConfig`・`GetWindow`・`GetVariable`・`SetVariable` に対応し、未知のコマンドは `noop` を返します。
 
+`Measure=Plugin` のプラグイン名はスキンの読み込み時に決まります。`DynamicVariables=1` や `!SetOption` で他のオプションを更新しても、プラグイン自体は切り替わりません。
+
 DLL が見つからない場合や Windows が読み込めない場合、通常表示では該当する Measure のエラーを記録して他の更新を続けます。`--check` では問題のある DLL をスキンごとに重複を除いて報告します。展開したスキンの DLL を試す場合は、信頼できる DLL だけを含むフォルダーを指定してください。プレビューや検査でもネイティブコードが実行されます。
 
 ```powershell
