@@ -40,6 +40,7 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>> {
 
 fn inspect(path: &Path, clock: Clock) -> Result<(usize, usize)> {
     let mut skin = Skin::load(path)?;
+    skin.measures.validate_plugins()?;
     skin.measures.validate_scripts(&skin.ini)?;
     skin.tick(clock)?;
     background::load(&skin)?;

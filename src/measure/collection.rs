@@ -74,7 +74,9 @@ impl Measures {
             let mut measure =
                 Measure::parse_in(&section.options, name).with_context(|| format!("[{name}]"))?;
             if let Source::Plugin(plugin) = &mut measure.source {
-                let _ = plugin.initialize(ini, &values);
+                plugin
+                    .initialize(ini, &values)
+                    .with_context(|| format!("[{name}]"))?;
                 if let Some(handle) = plugin.handle() {
                     plugins.insert(name.to_ascii_lowercase(), handle);
                 }
@@ -94,6 +96,15 @@ impl Measures {
         };
         measures.resolve_nowplaying_parents();
         Ok(measures)
+    }
+
+    pub fn validate_plugins(&self) -> Result<()> {
+        for (section, measure) in &self.entries {
+            if let Source::MissingPlugin(message) = &measure.source {
+                bail!("[{}] {message}", section.name);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn resolver<'a>(&'a self, ini: &'a Ini) -> MeasureResolver<'a> {
@@ -898,6 +909,9 @@ impl Measures {
         else {
             return Ok(None);
         };
+        if matches!(measure.source, Source::MissingPlugin(_)) {
+            return Ok(Some(Vec::new()));
+        }
         let Source::Plugin(plugin) = &mut measure.source else {
             return Ok(None);
         };

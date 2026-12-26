@@ -99,6 +99,7 @@ enum Source {
     PerfMon(perfmon::PerfMon),
     NowPlaying(nowplaying::NowPlaying),
     Plugin(plugin::Plugin),
+    MissingPlugin(String),
     Web(Box<Web>),
     Storage(Storage),
     Calc(calc::Calc),
@@ -222,7 +223,15 @@ impl Measure {
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
-            "plugin" => Source::Plugin(plugin::Plugin::parse(opts, section_name)?),
+            "plugin" => match plugin::Plugin::parse(opts, section_name)? {
+                Some(plugin) => Source::Plugin(plugin),
+                None => {
+                    let message = format!("unsupported plugin {}", opts["plugin"]);
+                    crate::debug::push_log("Error", section_name, message.clone());
+                    eprintln!("[{section_name}] {message}");
+                    Source::MissingPlugin(message)
+                }
+            },
             "loop" => Source::Loop(looping::Loop::parse(opts)?),
             "process" => Source::Process(
                 opts.get("processname")
@@ -294,7 +303,10 @@ impl Measure {
     fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
-            Source::ActionTimer | Source::MediaKey | Source::Mouse(_) => (0., 1.),
+            Source::ActionTimer
+            | Source::MediaKey
+            | Source::Mouse(_)
+            | Source::MissingPlugin(_) => (0., 1.),
             Source::DragDrop(dragdrop) => {
                 text = Some(dragdrop.value().to_owned());
                 (0., 1.)

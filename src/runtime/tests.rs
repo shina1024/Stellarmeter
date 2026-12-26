@@ -301,6 +301,17 @@ Text=Label
 }
 
 #[test]
+fn unavailable_plugin_does_not_stop_other_measures_or_their_updates() -> Result<()> {
+    let ini = crate::ini::Ini::parse(b"[Rainmeter]\n[Missing]\nMeasure=Plugin\nPlugin=StellarmeterAbsentTestPlugin.dll\n[Live]\nMeasure=Calc\nFormula=Counter\n[Label]\nMeter=String\nMeasureName=Live")?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "label").text, "1");
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "label").text, "2");
+    Ok(())
+}
+
+#[test]
 fn process_measure_matches_the_running_application_and_legacy_plugin_name() -> Result<()> {
     let exe = std::env::current_exe()?;
     let name = exe.file_name().unwrap().to_string_lossy().to_uppercase();

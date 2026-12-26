@@ -182,10 +182,12 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    pub fn parse(opts: &Options, section_name: &str) -> Result<Self> {
+    pub fn parse(opts: &Options, section_name: &str) -> Result<Option<Self>> {
         let raw = opts.get("plugin").context("missing Plugin")?;
-        let dll_path = resolve_plugin(raw)?;
-        Ok(Self {
+        let Some(dll_path) = resolve_plugin(raw)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
             dll_path,
             options: opts.clone(),
             section_name: section_name.to_owned(),
@@ -193,7 +195,7 @@ impl Plugin {
             shared: None,
             context: None,
             max_value: 0.,
-        })
+        }))
     }
 
     pub fn initialize(&mut self, ini: &Ini, values: &Readings) -> Result<()> {
@@ -648,7 +650,7 @@ impl PluginHandle {
     }
 }
 
-fn resolve_plugin(raw: &str) -> Result<PathBuf> {
+fn resolve_plugin(raw: &str) -> Result<Option<PathBuf>> {
     let raw = raw.trim();
     let file = raw
         .rsplit(['\\', '/'])
@@ -667,6 +669,12 @@ fn resolve_plugin(raw: &str) -> Result<PathBuf> {
         "invalid plugin name {file}"
     );
     let mut dirs = Vec::new();
+    if let Some(dir) = std::env::var_os("STELLARMETER_PLUGIN_DIR").map(PathBuf::from)
+        && dir.is_absolute()
+        && crate::config::local_path(&dir)
+    {
+        dirs.push(dir);
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -684,10 +692,10 @@ fn resolve_plugin(raw: &str) -> Result<PathBuf> {
     for dir in dirs {
         let path = dir.join(&file);
         if path.is_file() {
-            return Ok(path);
+            return Ok(Some(path));
         }
     }
-    bail!("unsupported plugin {raw}")
+    Ok(None)
 }
 
 fn ensure_shim_loaded() -> Result<HMODULE> {

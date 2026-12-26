@@ -8,6 +8,37 @@ fn run(arguments: &[&str]) -> Output {
 }
 
 #[test]
+fn explicit_plugin_directory_loads_a_skin_without_a_rainmeter_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Plugin.ini");
+    let dll = "StellarmeterFixtureOld";
+    std::fs::copy(
+        std::path::Path::new(env!("OUT_DIR")).join("plugin_old.dll"),
+        dir.path().join(format!("{dll}.dll")),
+    )
+    .unwrap();
+    std::fs::write(&path, format!(
+        "[Old]\nMeasure=Plugin\nPlugin=Plugins\\{dll}.dll\nLabel=old-import\n[Text]\nMeter=String\nMeasureName=Old"
+    )).unwrap();
+    let check = |with_dir: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_Stellarmeter"));
+        command.env_remove("STELLARMETER_PLUGIN_DIR");
+        if with_dir {
+            command.env("STELLARMETER_PLUGIN_DIR", dir.path());
+        }
+        command.arg("--check").arg(&path).output().unwrap()
+    };
+    let missing = check(false);
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stdout).contains(dll),
+        "{missing:?}"
+    );
+    let found = check(true);
+    assert!(found.status.success(), "{found:?}");
+}
+
+#[test]
 fn checks_examples_in_directory_order() {
     let output = run(&["--check", "examples"]);
     assert!(output.status.success(), "{output:?}");

@@ -223,7 +223,7 @@ SysInfoType=TIMEZONE_BIAS",
     #[test]
     fn unknown_plugin_is_never_loaded() -> Result<()> {
         let ini = Ini::parse(b"[M]\nMeasure=Plugin\nPlugin=Missing.dll")?;
-        let error = Measures::parse(&ini).err().unwrap();
+        let error = Measures::parse(&ini)?.validate_plugins().unwrap_err();
         assert!(format!("{error:#}").contains("unsupported plugin Missing.dll"));
         Ok(())
     }

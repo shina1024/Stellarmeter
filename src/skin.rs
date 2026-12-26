@@ -78,6 +78,7 @@ impl Skin {
         Self::from_ini(ini, root)
     }
     pub(crate) fn from_ini(mut ini: Ini, root: &Path) -> Result<Self> {
+        ini.section_mut("rainmeter");
         let config = context::resolve_config(&ini)?;
         let mouse_actions = MouseActions::new(&config);
         let drag_groups = parse_drag_groups(config.get("draggroup").map(String::as_str));
