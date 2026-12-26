@@ -4,6 +4,75 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn chameleon_reads_cover_art_from_another_measure_and_shares_the_palette() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Cover.ini");
+    std::fs::write(
+        &path,
+        r#"
+[Cover]
+Measure=String
+String=missing.png
+DynamicVariables=1
+[Sample]
+Measure=Plugin
+Plugin=Chameleon
+Type=File
+Path=[Cover]
+FallbackBG1=102030
+[Background]
+Measure=Plugin
+Plugin=Chameleon
+Parent=Sample
+Color=Background1
+Format=Dec
+[Mean]
+Measure=Plugin
+Plugin=Chameleon.dll
+Parent=Sample
+Color=Average
+[Brightness]
+Measure=Plugin
+Plugin=Chameleon
+Parent=Sample
+Color=Luminance
+[Contrast]
+Measure=Plugin
+Plugin=Chameleon
+Parent=Sample
+Color=Foreground1
+"#,
+    )?;
+    let mut ini = Ini::load(&path, None)?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.validate_plugins()?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(
+        measures.values["background"].text.as_deref(),
+        Some("16,32,48")
+    );
+    let mut cover = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+    for x in 1..3 {
+        for y in 1..3 {
+            cover.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    cover.save(dir.path().join("new.png"))?;
+    ini.section_mut("cover")
+        .insert("string".into(), "new.png".into());
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["background"].text.as_deref(), Some("0,0,0"));
+    assert_eq!(measures.values["contrast"].text.as_deref(), Some("FFFFFF"));
+    assert_eq!(measures.values["mean"].text.as_deref(), Some("3F3F3F"));
+    assert!((measures.values["brightness"].value - 0.25).abs() < 0.0001);
+    Ok(())
+}
+
+#[test]
 fn syscolor_handles_raw_dwm_rgb_and_system_color_channels() -> Result<()> {
     let ini = Ini::parse(b"[RGB]\nMeasure=Plugin\nPlugin=SysColor\nColorType=DWM_COLOR\nDisplayType=RGB\n[Color]\nMeasure=Plugin\nPlugin=SysColor.dll\nColorType=Highlight\nHex=1\n[Part]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Green\n[Alpha]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Alpha")?;
     let mut measures = Measures::parse(&ini)?;

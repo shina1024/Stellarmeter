@@ -296,7 +296,7 @@ fn canonical_key(key: &str) -> String {
     }
 }
 
-fn save_wallpaper(directory: &Path) -> Result<()> {
+pub(crate) fn current_wallpaper() -> Result<Option<PathBuf>> {
     let mut buffer = vec![0u16; 32768];
     // SAFETY: buffer is writable and its UTF-16 length fits the API's UINT parameter.
     unsafe {
@@ -312,7 +312,7 @@ fn save_wallpaper(directory: &Path) -> Result<()> {
         .position(|value| *value == 0)
         .unwrap_or(buffer.len());
     if len == 0 {
-        return Ok(());
+        return Ok(None);
     }
     let source = PathBuf::from(String::from_utf16_lossy(&buffer[..len]));
     let metadata = source.symlink_metadata()?;
@@ -326,6 +326,13 @@ fn save_wallpaper(directory: &Path) -> Result<()> {
         metadata.len() <= 64 * 1024 * 1024,
         "wallpaper exceeds 64 MiB"
     );
+    Ok(Some(source))
+}
+
+fn save_wallpaper(directory: &Path) -> Result<()> {
+    let Some(source) = current_wallpaper()? else {
+        return Ok(());
+    };
     let bytes = fs::read(&source)?;
     let target = directory.join("Wallpaper.bmp");
     if let Ok(metadata) = target.symlink_metadata() {

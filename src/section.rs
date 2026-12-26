@@ -258,6 +258,10 @@ fn resolved(
         "url"
     };
     let nowplaying = kind.as_deref() == Some("nowplaying");
+    let chameleon = kind.as_deref() == Some("plugin")
+        && options
+            .get("plugin")
+            .is_some_and(|p| crate::measure::plugin_name(p) == "chameleon");
     let shape = options
         .get("meter")
         .is_some_and(|v| v.eq_ignore_ascii_case("shape"));
@@ -288,7 +292,7 @@ fn resolved(
         None
     };
     for (key, value) in &mut options {
-        if shape && dimensions.contains(&key.as_str()) {
+        if (shape && dimensions.contains(&key.as_str())) || (chameleon && key == "path") {
             continue;
         }
         if (key == parent_key || (nowplaying && key == "playername"))

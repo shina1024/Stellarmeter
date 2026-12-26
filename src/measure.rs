@@ -2,6 +2,7 @@ mod advanced_cpu;
 mod audio;
 mod audio_level;
 mod average;
+mod chameleon;
 mod config_active;
 pub use audio::AudioAction;
 mod coretemp;
@@ -79,6 +80,7 @@ enum Source {
     ConfigActive(config_active::ConfigActive),
     ThreadsPerCore,
     SysColor(syscolor::SysColor),
+    Chameleon(Box<chameleon::Chameleon>),
     MediaKey,
     WindowMessage(window::WindowMessage),
     Ping(ping::Ping),
@@ -125,6 +127,7 @@ pub struct Reading {
     pub substitutions: Substitutions,
     pub(crate) files: Option<std::sync::Arc<files::Snapshot>>,
     pub(crate) audio_level: Option<std::sync::Arc<audio_level::Snapshot>>,
+    pub(crate) palette: Option<std::sync::Arc<chameleon::Palette>>,
 }
 
 pub type Readings = HashMap<String, Reading>;
@@ -160,7 +163,7 @@ struct Measure {
     substitutions: Substitutions,
 }
 
-fn plugin_name(path: &str) -> String {
+pub(crate) fn plugin_name(path: &str) -> String {
     let file = path
         .trim()
         .rsplit(['\\', '/'])
@@ -208,6 +211,11 @@ impl Source {
     fn plugin_fallback(opts: &Options) -> Option<Self> {
         match plugin_name(opts.get("plugin")?).as_str() {
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
+            "chameleon" => {
+                return chameleon::Chameleon::parse(opts)
+                    .map(Box::new)
+                    .map(Self::Chameleon);
+            }
             "activenet" => {}
             _ => return None,
         }
@@ -355,6 +363,12 @@ impl Measure {
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::SysColor(color) => (color.read(&mut text), 1.),
+            Source::Chameleon(color) => {
+                let (value, palette) = color.read(frame.ini, values, &mut text);
+                let mut reading = self.reading(value, 1., text)?;
+                reading.palette = palette;
+                return Ok(reading);
+            }
             Source::AudioLevel(level) => {
                 let next = level.read(values)?;
                 let mut reading = self.reading(next.value, 1., next.text)?;
@@ -493,6 +507,7 @@ impl Measure {
         Ok(Reading {
             files: None,
             audio_level: None,
+            palette: None,
             timestamp: None,
             min: self.min,
             max,
