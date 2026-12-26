@@ -226,11 +226,22 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         local_arity(command)
     };
     if let Some(arity) = arity
-        && args.len() == arity + 1
+        && args.len() > arity
     {
+        let standard = !command.contains(':')
+            && !matches!(
+                command,
+                "setwindowposition" | "deactivateconfig" | "sendkey"
+            );
+        if !standard && args.len() != arity + 1 {
+            return Bang::local(command, args, current);
+        }
         let bang = Bang::local(command, &args[..arity], current)?;
         if !args[arity].is_empty() {
             return Ok(deliver(config(args[arity]), bang));
+        }
+        if standard {
+            return Ok(deliver(Target::All, bang));
         }
         return Ok(bang);
     }
@@ -372,6 +383,33 @@ mod tests {
             HostAction::TrayMenu
         ));
         assert!(matches!(action("!RainmeterLsBoxHook")?, HostAction::Noop));
+        Ok(())
+    }
+
+    #[test]
+    fn standard_bangs_take_the_first_extra_argument_as_the_skin() -> Result<()> {
+        for raw in [
+            r#"!Refresh "Suite\Clock" "Blue.ini""#,
+            r#"!Hide "Suite\Clock" extra"#,
+        ] {
+            let HostAction::Send(Target::Name(name), _) = action(raw)? else {
+                bail!("expected a targeted command");
+            };
+            assert_eq!(name, r"Suite\Clock");
+        }
+        let HostAction::Send(Target::Name(name), bang) =
+            action(r#"!SetVariable Key Value "Suite\Other" ignored"#)?
+        else {
+            bail!("expected a targeted assignment");
+        };
+        assert_eq!(name, r"Suite\Other");
+        assert!(
+            matches!(*bang, Bang::Variable(ref key, ref value) if key.eq_ignore_ascii_case("key") && value == "Value")
+        );
+        assert!(matches!(
+            action(r#"!Refresh """#)?,
+            HostAction::Send(Target::All, _)
+        ));
         Ok(())
     }
 

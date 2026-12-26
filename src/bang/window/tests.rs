@@ -133,7 +133,12 @@ fn legacy_blur_bangs_accept_regions_and_optional_configs() -> Result<()> {
         assert_eq!(name, r"Suite\Clock");
         assert!(matches!(*action, Bang::Window(WindowAction::AddBlur)));
     }
-    for command in ["!AddBlur", "!RemoveBlur", "!ShowBlur target extra"] {
+    assert!(matches!(
+        parse("!ShowBlur target extra")?,
+        Bang::Host(HostAction::Send(Target::Name(name), action))
+            if name == "target" && matches!(*action, Bang::Window(WindowAction::Blur(Switch::On)))
+    ));
+    for command in ["!AddBlur", "!RemoveBlur"] {
         assert!(parse(command).is_err(), "{command}");
     }
     Ok(())
@@ -157,6 +162,7 @@ fn zoom_bang_accepts_default_clamps_and_targets() -> Result<()> {
     }
     for command in [
         r#"!SetZoomFactor 1.25 "Suite\Clock""#,
+        r#"!SetZoomFactor 1.25 "Suite\Clock" ignored"#,
         r#"!Skin:SetZoomFactor "Suite\Clock" 1.25"#,
     ] {
         let Bang::Host(HostAction::Send(Target::Name(name), action)) = parse(command)? else {
@@ -177,9 +183,7 @@ fn zoom_bang_accepts_default_clamps_and_targets() -> Result<()> {
             Bang::Host(HostAction::Send(_, _))
         ));
     }
-    for command in ["!SetZoomFactor", "!SetZoomFactor 1.25 extra extra"] {
-        assert!(parse(command).is_err(), "{command}");
-    }
+    assert!(parse("!SetZoomFactor").is_err());
     Ok(())
 }
 
@@ -235,7 +239,6 @@ fn invalid_operands_do_not_set_window_state() {
         "!SnapEdges 2",
         "!AutoSelectScreen",
         "!Move 99999999999 2",
-        "!Hide target extra",
     ] {
         assert!(parse(command).is_err(), "{command}");
     }
