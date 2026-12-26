@@ -7,10 +7,22 @@ use windows::Win32::System::Power::{
 #[derive(Default)]
 pub struct PowerSample {
     battery: Option<SYSTEM_POWER_STATUS>,
+    device_name: Option<String>,
+    batteries: Option<Vec<super::Battery>>,
     mhz: Option<u32>,
 }
 
 impl PowerSample {
+    pub(crate) fn device_name(&mut self) -> &str {
+        self.device_name
+            .get_or_insert_with(|| super::battery::device_name().unwrap_or_default())
+    }
+
+    pub(crate) fn batteries(&mut self) -> &[super::Battery] {
+        self.batteries
+            .get_or_insert_with(|| super::battery::status().unwrap_or_default())
+    }
+
     pub fn battery(&mut self) -> Result<SYSTEM_POWER_STATUS> {
         if let Some(status) = self.battery {
             return Ok(status);

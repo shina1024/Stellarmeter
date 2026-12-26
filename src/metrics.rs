@@ -1,8 +1,10 @@
 use anyhow::Result;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+mod battery;
 mod cpu;
 mod power;
 mod process;
+pub(crate) use battery::Battery;
 pub(crate) use cpu::{Cpu, threads_per_core};
 
 #[derive(Default)]

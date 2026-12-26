@@ -125,6 +125,37 @@ fn active_net_missing_interfaces_report_unknown_and_do_not_select_the_default_ro
 }
 
 #[test]
+fn active_net_battery_measures_work_with_or_without_a_battery() -> Result<()> {
+    let ini = Ini::parse(b"[Device]\nMeasure=Plugin\nPlugin=ActiveNet\nType=BatDeviceName\nSubstitute=\"\":\"No battery\"\n\
+        [Instance]\nMeasure=Plugin\nPlugin=ActiveNet\nType=BatInstanceName\n\
+        [Voltage]\nMeasure=Plugin\nPlugin=ActiveNet\nType=BatVoltage\nName=[Instance]\n\
+        [Rate]\nMeasure=Plugin\nPlugin=ActiveNet\nType=BatChargeRate\nName=[Instance]\n\
+        [Capacity]\nMeasure=Plugin\nPlugin=ActiveNet\nType=BatRemainingCapacity\nName=[Instance]")?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.validate_plugins()?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+    let values = &measures.values;
+    assert!(
+        values["device"]
+            .text
+            .as_ref()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(values["instance"].text.is_some());
+    assert!(values["voltage"].value >= 0.);
+    assert!(values["rate"].value.is_finite());
+    assert!(values["capacity"].value >= 0.);
+    Ok(())
+}
+
+#[test]
 fn active_net_reports_a_usable_threads_per_core_ratio_without_a_dll() -> Result<()> {
     let ini = Ini::parse(b"[Threads]\nMeasure=Plugin\nPlugin=Plugins\\ActiveNet.dll\nType=ThreadsPerCore\n[Physical]\nMeasure=Calc\nFormula=16/Threads")?;
     let mut measures = Measures::parse(&ini)?;

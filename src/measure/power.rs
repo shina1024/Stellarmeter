@@ -6,6 +6,85 @@ use chrono::{
 };
 use windows::Win32::System::Power::SYSTEM_POWER_STATUS;
 
+pub(super) enum BatteryInfo {
+    DeviceName,
+    InstanceName,
+    Voltage(String),
+    ChargeRate(String),
+    RemainingCapacity(String),
+}
+
+impl BatteryInfo {
+    pub(super) fn parse(kind: &str, name: &str) -> Option<Self> {
+        Some(match kind {
+            "batdevicename" => Self::DeviceName,
+            "batinstancename" => Self::InstanceName,
+            "batvoltage" => Self::Voltage(name.to_owned()),
+            "batchargerate" => Self::ChargeRate(name.to_owned()),
+            "batremainingcapacity" => Self::RemainingCapacity(name.to_owned()),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn read(
+        &self,
+        sample: &mut Sample,
+        values: &super::Readings,
+        text: &mut Option<String>,
+    ) -> f64 {
+        if matches!(self, Self::DeviceName) {
+            *text = Some(sample.power.device_name().to_owned());
+            return 0.;
+        }
+        self.status(sample.power.batteries(), values, text)
+    }
+
+    fn status(
+        &self,
+        batteries: &[crate::metrics::Battery],
+        values: &super::Readings,
+        text: &mut Option<String>,
+    ) -> f64 {
+        let name = match self {
+            Self::DeviceName => return 0.,
+            Self::InstanceName => {
+                *text = Some(
+                    batteries
+                        .iter()
+                        .find(|battery| battery.millivolts > 0)
+                        .map(|battery| battery.instance.clone())
+                        .unwrap_or_default(),
+                );
+                return 0.;
+            }
+            Self::Voltage(name) | Self::ChargeRate(name) | Self::RemainingCapacity(name) => name,
+        };
+        let instance = name
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| values.get(&s.to_ascii_lowercase()))
+            .and_then(|v| v.text.as_deref())
+            .unwrap_or(name);
+        let Some(battery) = batteries.iter().find(|battery| {
+            if instance.is_empty() {
+                battery.millivolts > 0
+            } else {
+                battery.instance.eq_ignore_ascii_case(instance)
+            }
+        }) else {
+            return 0.;
+        };
+        match self {
+            Self::Voltage(_) => f64::from(battery.millivolts) / 1000.,
+            Self::ChargeRate(_) => {
+                (f64::from(battery.charge) - f64::from(battery.discharge)) / 1000.
+            }
+            Self::RemainingCapacity(_) => f64::from(battery.remaining) / 1000.,
+            _ => unreachable!(),
+        }
+    }
+}
+
 pub enum Power {
     ACLine,
     Status,
@@ -91,6 +170,57 @@ impl Power {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_net_matches_battery_instances_and_converts_milliunits() {
+        use crate::metrics::Battery;
+        let mut batteries = [
+            Battery {
+                instance: "inactive".into(),
+                ..Default::default()
+            },
+            Battery {
+                instance: r"ACPI\BAT0_0".into(),
+                millivolts: 11555,
+                charge: 12000,
+                remaining: 32678,
+                ..Default::default()
+            },
+            Battery {
+                instance: r"ACPI\BAT1_0".into(),
+                millivolts: 11700,
+                discharge: 3500,
+                ..Default::default()
+            },
+        ];
+        let mut values = super::super::Readings::new();
+        let mut text = None;
+        BatteryInfo::InstanceName.status(&batteries, &values, &mut text);
+        assert_eq!(text.as_deref(), Some(r"ACPI\BAT0_0"));
+        values.insert(
+            "instance".into(),
+            super::super::Reading {
+                text,
+                ..Default::default()
+            },
+        );
+        let read = |kind, name| {
+            BatteryInfo::parse(kind, name)
+                .unwrap()
+                .status(&batteries, &values, &mut None)
+        };
+        assert_eq!(read("batvoltage", "[Instance]"), 11.555);
+        assert_eq!(read("batremainingcapacity", r"acpi\bat0_0"), 32.678);
+        assert_eq!(read("batchargerate", ""), 12.);
+        assert_eq!(read("batchargerate", r"ACPI\BAT1_0"), -3.5);
+        assert_eq!(read("batvoltage", "absent"), 0.);
+        let mut text = None;
+        batteries[1].millivolts = 0;
+        BatteryInfo::InstanceName.status(&batteries, &values, &mut text);
+        assert_eq!(text.as_deref(), Some(r"ACPI\BAT1_0"));
+        BatteryInfo::InstanceName.status(&[], &values, &mut text);
+        assert_eq!(text.as_deref(), Some(""));
+    }
 
     #[test]
     fn flags_prioritize_absent_charging_and_critical_batteries() -> Result<()> {

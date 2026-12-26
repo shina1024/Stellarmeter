@@ -77,6 +77,7 @@ enum Source {
     ActionTimer,
     AdvancedCPU(advanced_cpu::AdvancedCPU),
     Audio(audio::Audio),
+    Battery(power::BatteryInfo),
     AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
@@ -228,6 +229,9 @@ impl Source {
             return Some(Self::ThreadsPerCore);
         }
         let name = opts.get("name").map_or("", String::as_str);
+        if let Some(info) = power::BatteryInfo::parse(&kind, name) {
+            return Some(Self::Battery(info));
+        }
         let adapter = network::Adapter::active_net(&kind, name)?;
         Some(Self::SysInfo(sysinfo::SysInfo::Adapter(adapter)))
     }
@@ -365,6 +369,7 @@ impl Measure {
                 (value, total)
             }
             Source::Audio(audio) => audio.read(&mut text)?,
+            Source::Battery(info) => (info.read(&mut frame.sample, values, &mut text), 1.),
             Source::ConfigActive(query) => query.read(frame.ini, &mut text),
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::SysColor(color) => (color.read(&mut text), 1.),
