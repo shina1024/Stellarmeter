@@ -932,6 +932,9 @@ fn bridge_get_config(data: &str, host: *mut c_void) -> String {
         return String::new();
     }
     let requested = Path::new(raw);
+    if let Some((_, folder)) = crate::desktop::registered_skin(requested) {
+        return format!("\"{}\"", folder.display());
+    }
     for shared in bridge_shareds(host) {
         let skin_path = bridge_skin_path(&shared);
         if same_path(&skin_path, requested) || same_path(&shared.skin_dir, requested) {
@@ -943,22 +946,14 @@ fn bridge_get_config(data: &str, host: *mut c_void) -> String {
     String::new()
 }
 
-fn bridge_get_window(data: &str, host: *mut c_void) -> String {
+fn bridge_get_window(data: &str) -> String {
     let tokens = bridge_tokens(data);
     let Some(config) = tokens.first() else {
         return "error".into();
     };
-    for shared in bridge_shareds(host) {
-        if !bridge_config(&shared).eq_ignore_ascii_case(config) {
-            continue;
-        }
-        if let Some(hwnd) = crate::desktop::window_for(&shared.skin_dir)
-            .or_else(|| crate::desktop::window_for(&bridge_skin_path(&shared)))
-        {
-            return (hwnd.0 as usize).to_string();
-        }
-    }
-    "error".into()
+    crate::desktop::window_for_config(config)
+        .map(|hwnd| (hwnd.0 as usize).to_string())
+        .unwrap_or_else(|| "error".into())
 }
 
 fn bridge_get_variable(data: &str, host: *mut c_void) -> String {
@@ -1032,7 +1027,7 @@ fn bridge_command(command: &str, data: &str, host: *mut c_void) -> String {
     }
     match command.trim().to_ascii_lowercase().as_str() {
         "getconfig" => bridge_get_config(data, host),
-        "getwindow" => bridge_get_window(data, host),
+        "getwindow" => bridge_get_window(data),
         "getvariable" => bridge_get_variable(data, host),
         "setvariable" => bridge_set_variable(data, host),
         _ => "noop".into(),
@@ -1531,6 +1526,28 @@ mod tests {
             clock(),
         )?;
         assert_eq!(skin.ini.variable("echoed"), Some("2:bang|1"));
+        Ok(())
+    }
+
+    #[test]
+    fn bridge_finds_open_skins_without_plugin_measures() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (directory, _) = load("[Label]\nMeter=String\nText=peer")?;
+        let dir = directory.path().join(r"Skins\Test");
+        let path = dir.join("Test.ini");
+        let hwnd = windows::Win32::Foundation::HWND(0x5678usize as *mut c_void);
+        crate::desktop::register_window(&path, hwnd, &Ini::load(&path, None)?);
+        let host = std::ptr::null_mut();
+        let handle = bridge_command("GetWindow", "test", host);
+        let folder = bridge_command("GetConfig", &path.display().to_string(), host);
+        crate::desktop::unregister_window(hwnd);
+        assert_eq!(handle, "22136");
+        assert_eq!(folder, format!("\"{}\"", dir.display()));
+        assert_eq!(bridge_command("GetWindow", "Test", host), "error");
+        assert_eq!(
+            bridge_command("GetConfig", &path.display().to_string(), host),
+            ""
+        );
         Ok(())
     }
 

@@ -31,6 +31,7 @@ impl ActiveConfig {
 
 struct RegisteredWindow {
     path: PathBuf,
+    folder: PathBuf,
     config: ActiveConfig,
 }
 
@@ -47,6 +48,7 @@ fn window_key(path: &Path) -> PathBuf {
 pub(crate) fn register_window(path: &Path, hwnd: HWND, ini: &Ini) {
     let entry = RegisteredWindow {
         path: window_key(path),
+        folder: path.parent().unwrap_or(path).to_owned(),
         config: ActiveConfig::current(ini),
     };
     windows().insert(hwnd.0 as isize, entry);
@@ -56,11 +58,22 @@ pub(crate) fn unregister_window(hwnd: HWND) {
     windows().remove(&(hwnd.0 as isize));
 }
 
-pub(crate) fn window_for(path: &Path) -> Option<HWND> {
+pub(crate) fn window_for_config(config: &str) -> Option<HWND> {
+    windows().iter().find_map(|(&hwnd, entry)| {
+        crate::config::same_name(&entry.config.name, config).then_some(HWND(hwnd as *mut _))
+    })
+}
+
+pub(crate) fn registered_skin(path: &Path) -> Option<(HWND, PathBuf)> {
     let key = window_key(path);
     windows().iter().find_map(|(&hwnd, entry)| {
-        (entry.path == key || entry.path.parent() == Some(&key)).then_some(HWND(hwnd as *mut _))
+        (entry.path == key || entry.path.parent() == Some(&key))
+            .then(|| (HWND(hwnd as *mut _), entry.folder.clone()))
     })
+}
+
+pub(crate) fn window_for(path: &Path) -> Option<HWND> {
+    registered_skin(path).map(|(hwnd, _)| hwnd)
 }
 
 struct Enumeration {

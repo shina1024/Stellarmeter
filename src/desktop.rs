@@ -1,7 +1,8 @@
 mod configs;
 mod tooltip;
 pub(crate) use configs::{
-    ActiveConfig, active_configs, register_window, unregister_window, window_for,
+    ActiveConfig, active_configs, register_window, registered_skin, unregister_window, window_for,
+    window_for_config,
 };
 pub use tooltip::Tooltips;
 pub(crate) mod keys;
