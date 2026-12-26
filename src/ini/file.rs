@@ -41,7 +41,9 @@ pub(crate) fn utf16_le(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xff, 0xfe])
         || (!bytes.starts_with(&[0xef, 0xbb, 0xbf])
             && bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .take(256)
                 .any(|unit| matches!(unit, [b'[' | b']' | b'=' | b'\n' | b'\r' | b'\t', 0])))
 }
