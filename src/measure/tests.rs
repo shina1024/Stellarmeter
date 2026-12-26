@@ -4,6 +4,66 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn config_active_queries_loaded_variants_and_inline_functions() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join(r"Skins\Suite\Panel");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("Blue.ini");
+    std::fs::write(
+        &path,
+        r#"
+[Status]
+Measure=Plugin
+Plugin=Plugins\ConfigActive.dll
+ConfigName=suite\PANEL
+[Absent]
+Measure=Plugin
+Plugin=ConfigActive
+ConfigName=Suite\Other
+[Count]
+Measure=Plugin
+Plugin=ConfigActive
+Type=Count
+[Config]
+Measure=Plugin
+Plugin=ConfigActive
+Type=Config
+Index=1
+[OutOfRange]
+Measure=Plugin
+Plugin=ConfigActive
+Type=Skin
+Index=2
+[Check]
+Measure=Calc
+Formula=[&Status:IsActive(Suite\Panel)]+[&Status:LoadedCount()]
+DynamicVariables=1
+[Text]
+Meter=String
+DynamicVariables=1
+Text=[&Status:ConfigVariantName(Suite\Panel)]|[&Status:IsActive(Suite\Other)]|[&Status:ConfigVariantName(Suite\Other)]|[&Status:IsHidden(Suite\Other)]
+"#,
+    )?;
+    let mut skin = crate::skin::Skin::load(&path)?;
+    skin.measures.validate_plugins()?;
+    skin.tick(Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    })?;
+    let values = &skin.measures.values;
+    assert_eq!(values["status"].value, 1.);
+    assert_eq!(values["status"].text.as_deref(), Some("Blue.ini"));
+    assert_eq!(values["absent"].value, -1.);
+    assert_eq!(values["absent"].text.as_deref(), Some(""));
+    assert_eq!(values["count"].value, 1.);
+    assert_eq!(values["config"].text.as_deref(), Some(r"Suite\Panel"));
+    assert_eq!(values["outofrange"].value, -1.);
+    assert_eq!(values["check"].value, 2.);
+    assert_eq!(skin.layers[0].text, "Blue.ini|-1||0");
+    Ok(())
+}
+
+#[test]
 fn an_unassigned_disk_slot_reports_removed_without_querying_the_current_drive() -> Result<()> {
     let ini = Ini::parse(b"[Variables]\nDisk=\n[Type]\nMeasure=FreeDiskSpace\nDrive=#Disk#:\nType=1\n[Space]\nMeasure=FreeDiskSpace\nDrive=#Disk#:")?;
     let mut measures = Measures::parse(&ini)?;

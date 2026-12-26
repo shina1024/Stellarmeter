@@ -1,4 +1,8 @@
+mod configs;
 mod tooltip;
+pub(crate) use configs::{
+    ActiveConfig, active_configs, register_window, unregister_window, window_for,
+};
 pub use tooltip::Tooltips;
 pub(crate) mod keys;
 pub(crate) mod menu;
@@ -18,11 +22,9 @@ pub use presentation::Presentation;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub(crate) use snap::CursorRegion;
 use std::{
-    collections::HashMap,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
 };
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -39,32 +41,6 @@ pub(crate) fn handle(window: &Window) -> Result<HWND> {
         bail!("Windows required")
     };
     Ok(HWND(raw.hwnd.get() as *mut _))
-}
-
-static WINDOWS: OnceLock<Mutex<HashMap<PathBuf, isize>>> = OnceLock::new();
-
-fn window_key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
-}
-
-pub(crate) fn register_window(path: &Path, hwnd: HWND) {
-    let mut windows = WINDOWS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    windows.insert(window_key(path), hwnd.0 as isize);
-    if let Some(parent) = path.parent() {
-        windows.insert(window_key(parent), hwnd.0 as isize);
-    }
-}
-
-pub(crate) fn window_for(path: &Path) -> Option<HWND> {
-    WINDOWS
-        .get()?
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&window_key(path))
-        .map(|hwnd| HWND(*hwnd as *mut _))
 }
 
 pub(crate) fn position_file(path: &Path) -> Result<PathBuf> {
@@ -147,10 +123,10 @@ pub fn setup(
     path: &Path,
     state: &mut Presentation,
     position: Option<(i32, i32)>,
-    displays: &crate::displays::Displays,
+    ini: &crate::ini::Ini,
 ) -> Result<PathBuf> {
     let hwnd = handle(window)?;
-    register_window(path, hwnd);
+    let displays = &ini.displays;
     let file = position_file(path)?;
     let position = position.or_else(|| {
         if state.skip_saved_position {
@@ -216,6 +192,7 @@ pub fn setup(
     state.initial_visibility(hwnd)?;
     let area = bounds(window)?;
     state.install_snap(hwnd, displays, displays.current_number(area))?;
+    register_window(path, hwnd, ini);
     Ok(file)
 }
 

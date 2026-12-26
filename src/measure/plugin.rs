@@ -1562,6 +1562,7 @@ mod tests {
         crate::desktop::register_window(
             &path,
             windows::Win32::Foundation::HWND(0x1234usize as *mut c_void),
+            &Ini::load(&path, None)?,
         );
         let mut skin = crate::skin::Skin::load(&path)?;
         skin.tick(clock())?;
@@ -1577,6 +1578,11 @@ mod tests {
             )
         );
         assert_eq!(skin.ini.variable("probe"), Some("updated"));
+        crate::desktop::unregister_window(windows::Win32::Foundation::HWND(
+            0x1234usize as *mut c_void,
+        ));
+        assert!(crate::desktop::window_for(&path).is_none());
+        assert!(crate::desktop::window_for(&skin_dir).is_none());
         Ok(())
     }
 }

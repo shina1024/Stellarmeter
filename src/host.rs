@@ -470,7 +470,7 @@ impl Widget {
                     &self.path,
                     &mut self.presentation,
                     position,
-                    &self.skin.ini.displays,
+                    &self.skin.ini,
                 ) {
                     Ok(file) => {
                         let mut scale = window.scale_factor();

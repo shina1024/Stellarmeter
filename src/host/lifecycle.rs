@@ -269,6 +269,9 @@ impl Widget {
             self.window_event(WindowEvent::Close, window, cx);
         }
         self.skin.measures.stop_runs();
+        if let Ok(hwnd) = crate::desktop::handle(window) {
+            crate::desktop::unregister_window(hwnd);
+        }
         crate::desktop::selection::unregister(cx, &self.path);
         crate::desktop::selection::refresh_windows(cx);
     }

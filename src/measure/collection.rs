@@ -8,7 +8,7 @@ mod scripts;
 mod web;
 use super::Source;
 use super::nowplaying::PlayerKind;
-use super::plugin::{CustomFunctionResult, PluginHandle};
+use super::plugin::{CustomFunctionResult, PluginHandle as NativePlugin};
 use super::{Frame, Measure, Reading, Readings, script};
 use crate::{
     ini::Ini,
@@ -31,6 +31,11 @@ pub struct MeasureUpdate {
     pub name: String,
     pub actions: Vec<String>,
 }
+pub(super) enum PluginHandle {
+    Native(NativePlugin),
+    ConfigActive(crate::desktop::ActiveConfig),
+}
+
 pub struct Measures {
     entries: Vec<(Section, Measure)>,
     plugins: HashMap<String, PluginHandle>,
@@ -50,14 +55,20 @@ impl Measure {
         ini: &Ini,
         values: &Readings,
     ) -> Option<PluginHandle> {
-        let Source::Plugin(plugin) = &mut self.source else {
-            return None;
+        let plugin = match &mut self.source {
+            Source::ConfigActive(_) => {
+                return Some(PluginHandle::ConfigActive(
+                    crate::desktop::ActiveConfig::current(ini),
+                ));
+            }
+            Source::Plugin(plugin) => plugin,
+            _ => return None,
         };
         if let Err(error) = plugin.initialize(ini, values) {
             self.source = Source::unavailable_plugin(section, format!("{error:#}"));
             return None;
         }
-        plugin.handle()
+        plugin.handle().map(PluginHandle::Native)
     }
 }
 
@@ -155,7 +166,9 @@ impl Measures {
 
     pub fn notify_skin_setting_change(&self, setting: u8, window: super::WindowSettings) {
         for plugin in self.plugins.values() {
-            plugin.handle_skin_setting_change(setting, window);
+            if let PluginHandle::Native(plugin) = plugin {
+                plugin.handle_skin_setting_change(setting, window);
+            }
         }
     }
 
@@ -229,7 +242,12 @@ fn custom_plugin_function(
     function: &str,
     args: &[String],
 ) -> Option<String> {
-    let handle = plugins.get(measure)?;
+    let handle = match plugins.get(measure)? {
+        PluginHandle::Native(handle) => handle,
+        PluginHandle::ConfigActive(current) => {
+            return super::config_active::custom_function(current, function, args);
+        }
+    };
     match handle.custom_function(function, args) {
         CustomFunctionResult::Value(value) => Some(value),
         CustomFunctionResult::Missing => {
@@ -737,10 +755,6 @@ impl Measures {
                 .read(&mut frame, &self.values)
                 .with_context(|| format!("[{}]", section.name))?;
             if let Source::Plugin(plugin) = &measure.source {
-                if let Some(handle) = plugin.handle() {
-                    self.plugins
-                        .insert(section_name.to_ascii_lowercase(), handle);
-                }
                 commands.extend(plugin.take_commands().into_iter().map(script::Command::Raw));
             }
             let current = self

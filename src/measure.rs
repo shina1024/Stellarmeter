@@ -2,6 +2,7 @@ mod advanced_cpu;
 mod audio;
 mod audio_level;
 mod average;
+mod config_active;
 pub use audio::AudioAction;
 mod coretemp;
 mod dragdrop;
@@ -74,6 +75,7 @@ enum Source {
     Audio(audio::Audio),
     AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
+    ConfigActive(config_active::ConfigActive),
     MediaKey,
     WindowMessage(window::WindowMessage),
     Ping(ping::Ping),
@@ -190,7 +192,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "audiolevel" | "audiolevelplugin" => Ok("audiolevel".to_owned()),
-        "folderinfo" | "fileview" => Ok(name.to_owned()),
+        "folderinfo" | "fileview" | "configactive" => Ok(name),
         "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
         | "mediakey" | "mouse" => Ok(name.to_owned()),
@@ -225,6 +227,7 @@ impl Measure {
                 Source::Cpu(Cpu::new(n as usize))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
+            "configactive" => Source::ConfigActive(config_active::ConfigActive::parse(opts)),
             kind @ ("quote" | "folderinfo" | "fileview") => {
                 Source::File(Box::new(files::FileMeasure::parse(kind, opts)?))
             }
@@ -329,6 +332,7 @@ impl Measure {
                 (value, total)
             }
             Source::Audio(audio) => audio.read(&mut text)?,
+            Source::ConfigActive(query) => query.read(frame.ini, &mut text),
             Source::AudioLevel(level) => {
                 let next = level.read(values)?;
                 let mut reading = self.reading(next.value, 1., next.text)?;
