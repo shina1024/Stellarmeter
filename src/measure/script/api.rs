@@ -76,17 +76,17 @@ fn encode(lua: &Lua, text: &str, encodings: &engine::Encodings) -> mlua::Result<
     engine::encode(lua, text, engine::current(encodings))
 }
 
-fn meter_offset(opts: &Options, key: &str, size: i32) -> Result<i32> {
+fn meter_offset(opts: &Options, key: &str, size: i32) -> i32 {
     let kind = opts.get("meter").map(String::as_str).unwrap_or_default();
     if !kind.eq_ignore_ascii_case("string") && !kind.eq_ignore_ascii_case("textedit") {
-        return Ok(0);
+        return 0;
     }
     let (align, vertical) = alignment(
         opts.get("stringalign")
             .map(String::as_str)
             .unwrap_or_default(),
-    )?;
-    Ok(match key {
+    );
+    match key {
         "w" => match align {
             Align::Left => 0,
             Align::Center => size / 2,
@@ -98,7 +98,7 @@ fn meter_offset(opts: &Options, key: &str, size: i32) -> Result<i32> {
             Vertical::Bottom => size,
         },
         _ => 0,
-    })
+    }
 }
 
 fn set_meter_size(ini: &mut Ini, name: &str, key: &str, value: i32) -> Result<String> {
@@ -119,7 +119,7 @@ fn set_meter_size(ini: &mut Ini, name: &str, key: &str, value: i32) -> Result<St
         .copied()
         .unwrap_or([old[2], old[3]]);
     let hidden = old[2] == 0 && old[3] == 0;
-    let offset = meter_offset(&opts, key, value)?;
+    let offset = meter_offset(&opts, key, value);
     let mut bounds = old;
     if key == "w" {
         size[0] = value;
@@ -292,7 +292,7 @@ fn meter_coordinate(raw: &str, previous: i32, extent: i32, origin: i32) -> Resul
     } else {
         (raw, origin)
     };
-    Ok(crate::meter::coordinate_offset(offset)?.saturating_add(base))
+    Ok(crate::formula::integer(offset)?.saturating_add(base))
 }
 
 fn update_measures(
@@ -425,8 +425,8 @@ fn update_meters(
         if let Some(raw) = options.get("y") {
             anchor[1] = meter_coordinate(raw, py, ph, origin[1])?;
         }
-        let offset = meter_offset(&options, "w", size[0])?;
-        let offset_y = meter_offset(&options, "h", size[1])?;
+        let offset = meter_offset(&options, "w", size[0]);
+        let offset_y = meter_offset(&options, "h", size[1]);
         let bounds = [
             anchor[0].saturating_sub(offset),
             anchor[1].saturating_sub(offset_y),

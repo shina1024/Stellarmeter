@@ -3,7 +3,7 @@ use crate::{
     ini::{Ini, Options},
     measure::Readings,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 pub use reference::{CustomResolver, expand, expand_custom_in, expand_in, expand_input_with};
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ pub struct Section {
 pub(crate) fn enabled(options: &Options, key: &str) -> bool {
     options
         .get(key)
-        .is_some_and(|s| crate::formula::number(s).is_ok_and(|n| n.trunc() != 0.))
+        .is_some_and(|s| crate::formula::integer(s).is_ok_and(|n| n != 0))
 }
 
 impl Section {
@@ -36,12 +36,15 @@ impl Section {
     ) -> Result<Self> {
         let (options, references_geometry) = resolved(ini, name, values, custom)?;
         let default_divider = default_update_divider(ini)?;
+        let pending_matrix = options
+            .get("transformationmatrix")
+            .is_some_and(|s| s == "0");
         Ok(Self {
             name: name.into(),
             schedule: Schedule::parse_with_default(&options, default_divider)?,
             options,
             default_divider,
-            dirty: false,
+            dirty: pending_matrix,
             references_geometry,
         })
     }
@@ -221,12 +224,7 @@ impl Schedule {
 }
 
 fn update_divider(raw: &str) -> Result<i32> {
-    let n = crate::formula::number(raw)?.trunc();
-    ensure!(
-        (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n),
-        "invalid UpdateDivider"
-    );
-    let divider = n as i32;
+    let divider = crate::formula::integer(raw)?;
     Ok(if divider == 0 { 1 } else { divider })
 }
 
@@ -282,8 +280,8 @@ fn resolved(
         let dimension = |key: &str, inset: i32| -> Result<i32> {
             let n = options
                 .get(key)
-                .map_or(Ok(0.), |s| crate::formula::number(s))?;
-            Ok((n as i32).saturating_add(inset))
+                .map_or(Ok(0), |s| crate::formula::integer(s))?;
+            Ok(n.saturating_add(inset))
         };
         Some([dimension("w", left + right)?, dimension("h", top + bottom)?])
     } else {

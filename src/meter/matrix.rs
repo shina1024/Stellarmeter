@@ -6,7 +6,7 @@ use tiny_skia::Transform;
 pub(super) fn parse(opts: &Options) -> Result<Transform> {
     let Some(raw) = opts
         .get("transformationmatrix")
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| !matches!(s.trim(), "" | "0"))
     else {
         return Ok(Transform::identity());
     };

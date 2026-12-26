@@ -1,6 +1,6 @@
 use super::{color, numeric::NumericFormat};
 use crate::{formula::number, ini::Options, measure::Readings};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 
 #[derive(Clone, Copy)]
 pub enum Vertical {
@@ -98,7 +98,7 @@ impl Label {
         let bindings = super::bindings(opts, values)?;
         let size = opts.get("fontsize").map_or(Ok(10.), |v| number(v))? as f32;
         ensure!(size > 0. && size <= 12288., "invalid font size");
-        let (align, vertical) = alignment(get("stringalign"))?;
+        let (align, vertical) = alignment(get("stringalign"));
         let limit = |name: &str, fixed: &str| -> Result<Option<f32>> {
             if get("clipstring") != "2" || opts.contains_key(fixed) {
                 return Ok(None);
@@ -147,7 +147,9 @@ impl Label {
                 .get("angle")
                 .map_or(Ok(0.), |v| number(v))?
                 .rem_euclid(std::f64::consts::TAU) as f32,
-            justify: get("stringalign").eq_ignore_ascii_case("justify"),
+            justify: get("stringalign")
+                .to_ascii_lowercase()
+                .starts_with("justify"),
             vertical,
             auto_width: !opts.contains_key("w"),
             auto_height: !opts.contains_key("h"),
@@ -166,23 +168,27 @@ impl Label {
     }
 }
 
-pub(crate) fn alignment(value: &str) -> Result<(Align, Vertical)> {
-    use {
-        Align::{Left, Right},
-        Vertical::{Bottom, Top},
+pub(crate) fn alignment(value: &str) -> (Align, Vertical) {
+    let value = value.to_ascii_lowercase();
+    let (align, rest) = if let Some(rest) = value.strip_prefix("center") {
+        (Align::Center, rest)
+    } else if let Some(rest) = value.strip_prefix("right") {
+        (Align::Right, rest)
+    } else {
+        (
+            Align::Left,
+            value
+                .strip_prefix("left")
+                .or_else(|| value.strip_prefix("justify"))
+                .unwrap_or_default(),
+        )
     };
-    Ok(match value.to_ascii_lowercase().as_str() {
-        "" | "left" | "lefttop" | "justify" => (Left, Top),
-        "center" | "centertop" => (Align::Center, Top),
-        "right" | "righttop" => (Right, Top),
-        "leftcenter" => (Left, Vertical::Center),
-        "centercenter" => (Align::Center, Vertical::Center),
-        "rightcenter" => (Right, Vertical::Center),
-        "leftbottom" => (Left, Bottom),
-        "centerbottom" => (Align::Center, Bottom),
-        "rightbottom" => (Right, Bottom),
-        _ => bail!("unsupported alignment {value}"),
-    })
+    let vertical = match rest.trim() {
+        "center" => Vertical::Center,
+        "bottom" => Vertical::Bottom,
+        _ => Vertical::Top,
+    };
+    (align, vertical)
 }
 
 #[cfg(test)]

@@ -95,7 +95,7 @@ fn ellipse(fields: &[f32]) -> Result<(Path, bool)> {
 }
 
 fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
-    let mut parts = raw.split('|');
+    let mut parts = super::parts(raw);
     let coords = numbers(parts.next().unwrap_or_default())?;
     let [x, y] = coords.as_slice() else {
         bail!("expected path start X,Y")

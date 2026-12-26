@@ -48,7 +48,7 @@ impl Space {
             "radialgradient" | "radialgradient1" => true,
             _ => bail!("unsupported shape brush {kind}"),
         };
-        let mut parts = named(opts, args)?.split('|').map(str::trim);
+        let mut parts = super::parts(named(opts, args)?);
         let geometry = parts.next().context("missing gradient geometry")?;
         let gamma = kind.ends_with('1');
         let stops = stops(parts, gamma)?;

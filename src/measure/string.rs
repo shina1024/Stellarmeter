@@ -59,7 +59,7 @@ fn localized(value: &str, decimal: &str, group: &str) -> f64 {
     prefix(&normalized)
 }
 
-pub(super) fn prefix(value: &str) -> f64 {
+pub(crate) fn prefix(value: &str) -> f64 {
     let value = value.trim_start();
     let mut chars = value.as_bytes().iter().copied().peekable();
     let signed = |token| matches!(token, Some(b'+' | b'-'));

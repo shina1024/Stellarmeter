@@ -134,7 +134,8 @@ impl Skin {
             }
             let section = {
                 let resolver = measures.resolver(&ini);
-                Section::new_with_custom(&ini, name, &measures.values, Some(&resolver))?
+                Section::new_with_custom(&ini, name, &measures.values, Some(&resolver))
+                    .with_context(|| format!("[{name}]"))?
             };
             let layer = Layer::new(section, layers.last(), &measures.values)
                 .with_context(|| format!("[{name}]"))?;

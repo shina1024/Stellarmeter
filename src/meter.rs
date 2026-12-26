@@ -13,7 +13,7 @@ pub use picture::{Fit, Picture};
 mod numeric;
 mod svg;
 pub mod tooltip;
-use crate::{formula::number, ini::Options, measure::Readings};
+use crate::{formula::integer, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
 mod fill;
 mod gradient;
@@ -68,19 +68,6 @@ pub enum Kind {
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
-pub(crate) fn coordinate_offset(raw: &str) -> Result<i32> {
-    let raw = raw.trim();
-    if raw.starts_with('(') {
-        return Ok(number(raw)? as i32);
-    }
-    let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
-    let count = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if count == 0 {
-        return Ok(0);
-    }
-    Ok(raw[..raw.len() - digits.len() + count].parse()?)
-}
-
 fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<f32> {
     let (offset, origin) = if let Some(n) = value.strip_suffix('r') {
         (n, previous)
@@ -89,7 +76,7 @@ fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<
     } else {
         (value, absolute)
     };
-    let result = coordinate_offset(offset)? as f32 + origin;
+    let result = integer(offset)? as f32 + origin;
     ensure!(result.is_finite(), "invalid coordinate {value}");
     Ok(result)
 }
@@ -101,8 +88,8 @@ impl Meter {
 
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
-        let mut w = number(get("w"))? as f32;
-        let mut h = number(get("h"))? as f32;
+        let mut w = integer(get("w"))? as f32;
+        let mut h = integer(get("h"))? as f32;
         let matrix = matrix::parse(opts)?;
         let mut edit = None;
         let kind = match get("meter").to_ascii_lowercase().as_str() {
@@ -166,7 +153,7 @@ impl Meter {
             w = w.max(0.);
             h = h.max(0.);
         }
-        if dynamic_layout || matches!(kind, Kind::Solid | Kind::Shape(_)) {
+        if dynamic_layout || matches!(kind, Kind::Solid | Kind::Shape(_) | Kind::Bar(_)) {
             ensure!(
                 w.is_finite() && h.is_finite() && w >= 0. && h >= 0.,
                 "invalid meter dimensions"
@@ -315,7 +302,7 @@ fn preview_label(
     let width = if label.auto_width {
         label.max_width
     } else {
-        Some(number(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32)
+        Some(integer(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32)
     };
     let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
     let (w, h) = measure(label, &text, wrap, accurate)?;

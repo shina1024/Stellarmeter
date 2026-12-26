@@ -106,7 +106,7 @@ impl Skin {
         layer
             .meter
             .place(&layer.section.options, previous, container)?;
-        if !layer.children.is_empty() {
+        if !layer.children.is_empty() && layer.meter.w > 0. && layer.meter.h > 0. {
             crate::raster::check_size(layer.meter.w.ceil() as u32, layer.meter.h.ceil() as u32)
                 .with_context(|| format!("Container [{}]", layer.section.name))?;
         }

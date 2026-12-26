@@ -82,7 +82,7 @@ pub(super) fn build<'a>(
     raw: &'a str,
     shapes: &mut [Option<Shape<'a>>],
 ) -> Result<Shape<'a>> {
-    let mut parts = raw.split('|');
+    let mut parts = super::parts(raw);
     let (_, name) = split(parts.next().context("empty Combine")?)?;
     let parent = source(shapes, name)?;
     let attrs = parent.attrs.clone();

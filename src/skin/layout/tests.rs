@@ -72,6 +72,22 @@ fn dynamic_text_can_wait_for_a_later_meter_to_supply_width() -> Result<()> {
 }
 
 #[test]
+fn a_script_sized_bar_uses_the_matrix_after_the_first_measure_update() -> Result<()> {
+    let mut skin = skin(
+        "[Matrix]\nMeasure=String\nString=1;0;0;1;12;14\n[Level]\nMeasure=Calc\nFormula=0.25\n[Bar]\nMeter=Bar\nMeasureName=Level\nTransformationMatrix=[Matrix]",
+    )?;
+    assert_eq!(skin.layers[0].meter.matrix.tx, 12.);
+    skin.execute(
+        "[!SetOption Bar W 8][!SetOption Bar H 20][!UpdateMeter Bar]",
+        "bar",
+        clock(),
+    )?;
+    assert_eq!(skin.layers[0].bounds(), [0, 0, 8, 20]);
+    assert_eq!(skin.layers[0].fraction, 0.25);
+    Ok(())
+}
+
+#[test]
 fn follows_measured_anchor_and_hidden_extent_without_drift() -> Result<()> {
     let mut skin = skin(
         "DynamicWindowSize=1\n[A]\nMeter=String\nX=48\nY=22\nText=ABCD\nStringAlign=CenterCenter\n[B]\nMeter=String\nX=2R\nY=3r\nText=12",
@@ -348,6 +364,17 @@ fn container_hit_bounds_are_clipped_without_moving_the_mouse_origin() -> Result<
     skin.execute("[!HideMeter Panel][!Redraw]", "child", clock())?;
     skin.reflow(measure)?;
     assert_eq!(skin.visible_bounds(1), None);
+    Ok(())
+}
+
+#[test]
+fn a_zero_size_container_keeps_its_children_available_for_measurement() -> Result<()> {
+    let mut skin = skin(
+        "[Source]\nMeter=Shape\nShape=Rectangle 0,0,0,0\n[Text]\nMeter=String\nContainer=Source\nText=abc",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["text"][2], 30);
+    assert!(skin.visible_bounds(1).is_none());
     Ok(())
 }
 

@@ -15,6 +15,10 @@ use std::collections::HashMap;
 
 type Modifiers<'a> = HashMap<String, &'a str>;
 
+fn parts(raw: &str) -> impl Iterator<Item = &str> {
+    super::fill::split_outside_formulas(raw, '|')
+}
+
 fn split(raw: &str) -> Result<(String, &str)> {
     let (name, args) = raw
         .trim()
@@ -24,7 +28,11 @@ fn split(raw: &str) -> Result<(String, &str)> {
 }
 
 fn value(raw: &str) -> Result<f32> {
-    let n = number(raw)? as f32;
+    let n = if raw.starts_with('(') {
+        number(raw)?
+    } else {
+        crate::measure::numeric_prefix(raw)
+    } as f32;
     ensure!(n.abs() <= 1_000_000., "shape argument out of range");
     Ok(n)
 }
@@ -45,7 +53,10 @@ fn modifiers<'a>(opts: &'a Options, parts: impl Iterator<Item = &'a str>) -> Res
         let (key, args) = split(part)?;
         if key == "extend" {
             for name in components(args) {
-                for item in named(opts, name)?.split('|') {
+                let Some(raw) = opts.get(&name.to_ascii_lowercase()) else {
+                    continue;
+                };
+                for item in self::parts(raw).filter(|s| !s.is_empty()) {
                     let (key, args) = split(item)?;
                     ensure!(key != "extend", "nested Extend is not supported");
                     result.insert(key, args);
@@ -115,7 +126,7 @@ struct Shape<'a> {
 }
 
 fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
-    let mut parts = raw.split('|');
+    let mut parts = parts(raw);
     let (kind, args) = split(parts.next().context("empty Shape")?)?;
     let attrs = modifiers(opts, parts)?;
     let mut controls = Vec::new();

@@ -8,6 +8,16 @@ fn draw(options: &str) -> Result<Drawing> {
 }
 
 #[test]
+fn logical_or_inside_a_shape_formula_preserves_later_modifiers() -> Result<()> {
+    let drawing = draw(
+        "Shape=Rectangle 0,0,10,5 | Extend Colors | StrokeWidth 0 | Offset 2,1\nColors=Fill Color 10,20,30,((0 || 1) ? 177 : 0)",
+    )?;
+    assert_eq!(drawing.meshes[0].brush.color().start, 0x0a141eb1);
+    assert_eq!((drawing.width, drawing.height), (12., 6.));
+    Ok(())
+}
+
+#[test]
 fn paint_order_shared_modifiers_and_override() -> Result<()> {
     let drawing = draw(
         "Shape=Rectangle 0,0,80,40,9,4 | Extend Base, NoBorder | Fill Color FF0000\nShape2=Ellipse 90,30,15 | Extend Base\nBase=Fill Color 00FF00 | StrokeWidth 4 | Stroke Color 32,64,96,128\nNoBorder=StrokeWidth 0",
@@ -76,6 +86,8 @@ fn transforms_use_center_then_apply_offsets_in_declared_order() -> Result<()> {
     assert_eq!((b.width, b.height), (55., 25.));
     let c = draw("Shape=Rectangle 10,20,8,6 | StrokeWidth 0 | Rotate 90,0,0")?;
     assert_eq!((c.width, c.height), (10., 28.));
+    let d = draw("Shape=Rectangle 5,5,20,10 | StrokeWidth 0 | Scale 2,1,0 | Offset 10,10")?;
+    assert_eq!((d.width, d.height), (a.width, a.height));
     Ok(())
 }
 

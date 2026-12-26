@@ -432,6 +432,7 @@ impl AudioLevel {
 
 fn parse_float(opts: &Options, key: &str, default: f64) -> Result<f64> {
     match opts.get(key) {
+        Some(raw) if raw.is_empty() || (raw.starts_with('#') && raw.ends_with('#')) => Ok(default),
         Some(raw) => number(raw).with_context(|| format!("invalid {key}")),
         None => Ok(default),
     }

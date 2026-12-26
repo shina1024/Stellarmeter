@@ -30,6 +30,10 @@ impl Fill {
 }
 
 pub fn components(value: &str) -> impl Iterator<Item = &str> {
+    split_outside_formulas(value, ',')
+}
+
+pub(super) fn split_outside_formulas(value: &str, delimiter: char) -> impl Iterator<Item = &str> {
     let mut level = 0;
     value
         .split(move |c| {
@@ -38,7 +42,7 @@ pub fn components(value: &str) -> impl Iterator<Item = &str> {
                 ')' => level -= 1,
                 _ => {}
             };
-            c == ',' && level == 0
+            c == delimiter && level == 0
         })
         .map(str::trim)
 }
@@ -78,21 +82,24 @@ pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
 }
 
 pub fn color_value(value: &str) -> Result<u32> {
-    let hex = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"))
-        .unwrap_or(value);
-    if hex.is_ascii() && !hex.contains(',') && matches!(hex.len(), 6 | 8) {
-        let raw = u32::from_str_radix(hex, 16)?;
-        return Ok(if hex.len() == 6 { raw << 8 | 255 } else { raw });
+    let mut parts = [255; 4];
+    if value.contains(',') {
+        for (channel, part) in parts
+            .iter_mut()
+            .zip(components(value.trim_end_matches(',')))
+        {
+            *channel = crate::formula::integer(part)?.clamp(0, 255) as u8;
+        }
+    } else {
+        let hex = value
+            .strip_prefix("0x")
+            .or_else(|| value.strip_prefix("0X"))
+            .unwrap_or(value);
+        if value != "0" && !(value.starts_with('[') && value.ends_with(']')) {
+            ensure!(matches!(hex.len(), 6 | 8), "expected RGB or RGBA");
+            let raw = u32::from_str_radix(hex, 16)?;
+            return Ok(if hex.len() == 6 { raw << 8 | 255 } else { raw });
+        }
     }
-    let mut parts = [0, 0, 0, 255];
-    let mut count = 0;
-    for part in components(value) {
-        *parts.get_mut(count).context("too many color channels")? =
-            number(part)?.clamp(0., 255.) as u8;
-        count += 1;
-    }
-    ensure!(count >= 3, "expected RGB or RGBA");
     Ok(u32::from_be_bytes(parts))
 }

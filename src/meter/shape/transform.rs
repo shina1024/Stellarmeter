@@ -53,9 +53,8 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
             _ => bail!("invalid {key} arguments"),
         };
         let center = match anchor {
-            [] => bounds.center(),
-            [x, y] => bounds.min + vector(*x, *y),
-            _ => bail!("expected X,Y anchor for {key}"),
+            [x, y, ..] => bounds.min + vector(*x, *y),
+            _ => bounds.center(),
         };
         matrix = matrix
             .then_translate(-center.to_vector())

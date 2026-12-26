@@ -75,6 +75,9 @@ pub(super) fn compose(
         return Ok(Some(vector::Texture { image, x, y }));
     }
     let meter = &container.meter;
+    if meter.w <= 0. || meter.h <= 0. {
+        return Ok(None);
+    }
     let origin = (meter.x, meter.y);
     let mut content = surface(meter.w * zoom, meter.h * zoom)?;
     for &i in &container.children {
