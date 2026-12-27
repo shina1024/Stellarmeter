@@ -1,4 +1,6 @@
+mod topology;
 use anyhow::{Context, Result, ensure};
+pub(crate) use topology::CpuInfo;
 use windows::{
     Wdk::System::SystemInformation::{
         NtQuerySystemInformation, SystemProcessorPerformanceInformation,
@@ -7,7 +9,7 @@ use windows::{
         Foundation::FILETIME,
         System::{
             SystemInformation::{
-                GetLogicalProcessorInformationEx, RelationProcessorCore,
+                GetLogicalProcessorInformationEx, RelationAll,
                 SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
             },
             Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetSystemTimes},
@@ -18,6 +20,7 @@ use windows::{
 
 #[derive(Default)]
 pub struct Times {
+    topology: Option<topology::Topology>,
     total: Option<(u64, u64)>,
     cores: Option<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>>,
 }
@@ -29,8 +32,8 @@ pub(super) fn count() -> Result<usize> {
     Ok(count as usize)
 }
 
-fn physical_cores(mut records: &[u8]) -> Result<usize> {
-    let mut cores = 0;
+fn split_records(mut records: &[u8]) -> Result<Vec<&[u8]>> {
+    let mut entries = Vec::new();
     let offset = std::mem::offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Size);
     while !records.is_empty() {
         let size = records
@@ -41,35 +44,31 @@ fn physical_cores(mut records: &[u8]) -> Result<usize> {
             size >= offset + 4 && size <= records.len(),
             "invalid core record size"
         );
+        entries.push(&records[..size]);
         records = &records[size..];
-        cores += 1;
     }
-    ensure!(cores > 0, "no active processor cores");
-    Ok(cores)
+    ensure!(!entries.is_empty(), "no processor records");
+    Ok(entries)
 }
 
-pub(crate) fn threads_per_core() -> Result<f64> {
+fn topology() -> Result<topology::Topology> {
     let mut length = 0;
     // SAFETY: the null-buffer size query writes only to length.
     unsafe {
-        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut length);
+        let _ = GetLogicalProcessorInformationEx(RelationAll, None, &mut length);
     }
     ensure!(length > 0, "missing processor topology");
     let mut data = vec![0u64; (length as usize).div_ceil(size_of::<u64>())];
     // SAFETY: the aligned buffer holds at least length bytes. Only the returned bytes are read.
     let records = unsafe {
-        GetLogicalProcessorInformationEx(
-            RelationProcessorCore,
-            Some(data.as_mut_ptr().cast()),
-            &mut length,
-        )?;
+        GetLogicalProcessorInformationEx(RelationAll, Some(data.as_mut_ptr().cast()), &mut length)?;
         ensure!(
             length as usize <= size_of_val(data.as_slice()),
             "invalid processor topology length"
         );
         std::slice::from_raw_parts(data.as_ptr().cast(), length as usize)
     };
-    Ok(count()? as f64 / physical_cores(records)? as f64)
+    topology::Topology::parse(records)
 }
 
 fn all_cores() -> Result<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>> {
@@ -172,10 +171,10 @@ mod tests {
         let mut data = [0u8; 40];
         data[4..8].copy_from_slice(&16u32.to_ne_bytes());
         data[20..24].copy_from_slice(&24u32.to_ne_bytes());
-        assert_eq!(physical_cores(&data)?, 2);
-        assert!(physical_cores(&data[..39]).is_err());
-        assert!(physical_cores(&data[..17]).is_err());
-        assert!(physical_cores(&[0; 8]).is_err());
+        assert_eq!(split_records(&data)?, [&data[..16], &data[16..]]);
+        assert!(split_records(&data[..39]).is_err());
+        assert!(split_records(&data[..17]).is_err());
+        assert!(split_records(&[0; 8]).is_err());
         Ok(())
     }
 

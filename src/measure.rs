@@ -89,7 +89,7 @@ enum Source {
     ConfigActive(config_active::ConfigActive),
     CursorColor(cursor_color::CursorColor),
     HotKey(hotkey::HotKey),
-    ThreadsPerCore,
+    CpuInfo(crate::metrics::CpuInfo),
     UDisk(udisk::Removable),
     WebNowPlaying(web_now_playing::Measure),
     Gpmdp(gpmdp::Measure),
@@ -245,8 +245,8 @@ impl Source {
             _ => return None,
         }
         let kind = opts.get("type")?.to_ascii_lowercase();
-        if kind == "threadspercore" {
-            return Some(Self::ThreadsPerCore);
+        if let Some(info) = crate::metrics::CpuInfo::parse(&kind) {
+            return Some(Self::CpuInfo(info));
         }
         let name = opts.get("name").map_or("", String::as_str);
         if let Some(info) = power::BatteryInfo::parse(&kind, name) {
@@ -399,7 +399,7 @@ impl Measure {
                 reading.cursor_preview = preview;
                 return Ok(reading);
             }
-            Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
+            Source::CpuInfo(info) => (info.read(&mut frame.sample.cpu, &mut text)?, 1.),
             Source::UDisk(disks) => disks.read(&mut text),
             Source::WebNowPlaying(player) => {
                 player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)

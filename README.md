@@ -201,6 +201,7 @@ cargo run -- --check examples/Agenda.ini
 - Process は `ProcessName=example.exe` のように実行ファイル名を指定します。実行中は 1、停止中は -1 を返します。従来の `Measure=Plugin` と `Plugin=Process.dll` の組み合わせも使えます。
 - `Plugin=ConfigActive` は組み込みで動作し、同じ Stellarmeter プロセスで開いているスキンを調べます。`ConfigName` を指定すると、読み込み中なら 1 と INI ファイル名、未読み込みなら -1 と空文字を返します。`Type=Count`、`Type=Config`・`Type=Skin` と手前から数える `Index`（1 始まり）、セクション変数の `IsActive`・`ConfigVariantName`・`LoadedCount`・`IsHidden` に対応します。`--check` では検査中のスキンだけを読み込み済みとして扱います。
 - `Plugin=ActiveNet` で DLL が見つからないとき、`Type=ThreadsPerCore` は Windows の全プロセッサーグループの論理プロセッサー数を物理コア数で割った平均値を返します。
+- ActiveNet の `CpuProcessors`、`CpuGroups`、`CpuNumaNodes` はソケット、プロセッサーグループ、NUMA ノードの数を返します。`CpuPhysicalCores` と `CpuLogicalCores` はソケット当たりのコア数です。`CpuLogicalCoreMap` は論理プロセッサー順に物理コア番号をカンマ区切りで返し、数値としては論理プロセッサー総数を返します。`CpuThreadsPerCore` はコアごとのスレッド数が異なる場合に -1 を返します。
 - 同じく ActiveNet の DLL がない場合、`Name` にアダプターの説明または接続名を指定すると、`NetAdapterType`（種類）、`NetInterfaceName`（接続名）、`NetInterfaceID`（GUID）、`NetStatus`（稼働状態）を Windows から取得します。空の名前や存在しないアダプターの状態は 4（Unknown）です。バッテリー情報など、その他の種類には DLL が必要です。
 - SysColor の DLL がない場合、`ColorType` の Windows 標準色・`Accent`・`Aero`・`DWM_COLOR` を取得できます。`DisplayType` は `All`・`RGB`・`Red`・`Green`・`Blue`・`Alpha`、`Hex=1` は16進数の出力に対応します。
 - FrostedGlass の DLL がない場合、`Type=Blur`・`Acrylic`・`None`、`BlurEnabled`、`Border`（`Left|Top|Right|Bottom`、`All`、`None`）と `!CommandMeasure` の `EnableBlur`・`DisableBlur`・`ToggleBlur` を処理します。効果の表示は Windows のバージョンと透明効果の設定に依存します。
