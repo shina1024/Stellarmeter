@@ -167,11 +167,26 @@ fn target_matches(ini: &Ini, key: &str, target: &Target) -> bool {
     match target {
         Target::All => true,
         Target::Name(name) => key.eq_ignore_ascii_case(name),
-        Target::Group(group) => ini
-            .resolve(key)
-            .ok()
-            .and_then(|options| options.get("group").cloned())
-            .is_some_and(|groups| group_matches(&groups, group)),
+        Target::Group(group) => {
+            let Ok(options) = ini.section(key) else {
+                return false;
+            };
+            if let Some(groups) = options.get("group") {
+                if !groups.contains(['#', '%']) {
+                    return group_matches(groups, group);
+                }
+                return ini
+                    .expand(groups, key)
+                    .is_ok_and(|groups| group_matches(&groups, group));
+            }
+            if !options.contains_key("@inherit") && !options.contains_key("meterstyle") {
+                return false;
+            }
+            ini.resolve(key)
+                .ok()
+                .and_then(|options| options.get("group").cloned())
+                .is_some_and(|groups| group_matches(&groups, group))
+        }
         Target::Path(_) => false,
     }
 }
@@ -268,21 +283,18 @@ fn meter_previous(
     name: &str,
     container: Option<&str>,
 ) -> Option<String> {
-    let mut previous = None;
-    for candidate in order {
-        if candidate == name {
-            break;
-        }
+    let index = order.iter().position(|candidate| candidate == name)?;
+    for candidate in order[..index].iter().rev() {
         let options = ini.section(candidate).ok()?;
         let current = options
             .get("container")
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| !value.is_empty());
         if current.as_deref() == container {
-            previous = Some(candidate.clone());
+            return Some(candidate.clone());
         }
     }
-    previous
+    None
 }
 
 fn meter_coordinate(raw: &str, previous: i32, extent: i32, origin: i32) -> Result<i32> {

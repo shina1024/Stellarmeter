@@ -1887,6 +1887,50 @@ RawCurrent=[#CURRENTSECTION]
 }
 
 #[test]
+fn lua_group_updates_resolve_styles_variables_and_explicit_overrides() -> Result<()> {
+    let (_dir, mut skin) = files_with(
+        br#"
+function Initialize()
+  SKIN:Bang('!HideMeterGroup', 'Disk2')
+  assert(SKIN:GetMeter('Inherited'):GetW() == 0)
+  assert(SKIN:GetMeter('Variable'):GetW() == 0)
+  assert(SKIN:GetMeter('Literal'):GetW() == 0)
+  assert(SKIN:GetMeter('Override'):GetW() == 18)
+end
+function Update() return 42 end
+"#,
+        "",
+        r#"
+[Common]
+Group=Disk#Step#
+W=18
+H=12
+[Inherited]
+Meter=Image
+MeterStyle=Common
+[Variable]
+Meter=Image
+Group=Others|Disk#Step#
+W=18
+H=12
+[Literal]
+Meter=Image
+Group=Disk2
+W=18
+H=12
+[Override]
+Meter=Image
+MeterStyle=Common
+Group=Disk3
+"#,
+    )?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 42.);
+    Ok(())
+}
+
+#[test]
 fn lua_visibility_measure_state_and_group_options_apply_immediately() -> Result<()> {
     let (_dir, mut skin) = files_with(
         br#"
