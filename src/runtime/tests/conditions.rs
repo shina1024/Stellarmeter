@@ -84,6 +84,33 @@ fn calc_recovers_from_empty_or_zero_inputs_without_stalling_other_measures() -> 
 }
 
 #[test]
+fn punctuation_in_measure_names_works_in_formulas_and_conditions() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+[@CurrentTemperature]
+Measure=Calc
+Formula=12
+[@Hourly.Temp1]
+Measure=Calc
+Formula=7
+[Low]
+Measure=Calc
+Formula=Min(@currenttemperature,@Hourly.Temp1)
+IfCondition=(@CurrentTemperature-@Hourly.Temp1 > 4)
+IfTrueAction=[!SetVariable Forecast cold]
+[Result]
+Meter=String
+MeasureName=Low
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "7");
+    assert_eq!(skin.ini.variable("forecast"), Some("cold"));
+    Ok(())
+}
+
+#[test]
 fn formula_flags_apply_to_measure_values_and_repeated_conditions() -> Result<()> {
     let mut skin = fixture(
         r#"

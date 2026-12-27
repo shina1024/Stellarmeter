@@ -14,15 +14,21 @@ struct Rule {
 pub struct Substitutions(Arc<[Rule]>);
 
 impl Substitutions {
-    pub fn parse(mut rest: &str, regex: bool) -> Result<Self> {
+    pub fn parse(raw: &str, regex: bool) -> Result<Self> {
+        let restored;
+        let mut rest = raw.trim();
+        if !rest.is_empty() && quoted(rest, ':').is_err() && rest.contains("\":") {
+            restored = format!("\"{raw}\"");
+            rest = &restored;
+        }
         let mut pairs = Vec::new();
         while !rest.trim().is_empty() {
-            let (from, tail) = quoted(rest)?;
+            let (from, tail) = quoted(rest, ':')?;
             let tail = tail
                 .trim_start()
                 .strip_prefix(':')
                 .context("expected ':' in Substitute")?;
-            let (to, tail) = quoted(tail)?;
+            let (to, tail) = quoted(tail, ',')?;
             let pattern = if from.is_empty() { "^$" } else { from };
             let regex = regex
                 .then(|| Pattern::new(pattern))
@@ -108,16 +114,21 @@ fn replace(regex: &Pattern, value: &str, replacement: &str) -> Result<String> {
     Ok(out)
 }
 
-fn quoted(input: &str) -> Result<(&str, &str)> {
+fn quoted(input: &str, delimiter: char) -> Result<(&str, &str)> {
     let input = input.trim_start();
     let quote = input
         .chars()
         .next()
         .filter(|c| matches!(c, '"' | '\''))
         .context("expected quoted text in Substitute")?;
-    input[1..]
-        .split_once(quote)
-        .context("unterminated Substitute")
+    let body = &input[1..];
+    for (offset, _) in body.match_indices(quote) {
+        let tail = body[offset + 1..].trim_start();
+        if tail.starts_with(delimiter) || (delimiter == ',' && tail.is_empty()) {
+            return Ok((&body[..offset], tail));
+        }
+    }
+    anyhow::bail!("unterminated Substitute")
 }
 
 #[cfg(test)]

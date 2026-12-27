@@ -100,7 +100,7 @@ impl Parser<'_> {
     fn name(&mut self, depth: u8) -> Result<Formula> {
         let end = self
             .rest
-            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .find(|c: char| c.is_whitespace() || c.is_control() || "-+/*~()<>%,?:=&|^".contains(c))
             .unwrap_or(self.rest.len());
         ensure!(end > 0, "expected number or measure near '{}'", self.rest);
         let name = self.rest[..end].to_ascii_lowercase();

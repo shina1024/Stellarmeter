@@ -44,6 +44,31 @@ fn init(raw: &str) -> Result<Skin> {
 }
 
 #[test]
+fn substitute_accepts_ini_stripped_pairs_and_literal_quotes() -> Result<()> {
+    let skin = init(
+        r##"[Rainmeter]
+[Variables]
+CommonSubstitute="&#039;":"'","&amp;":"&"
+[Location]
+Measure=String
+String=O&#039;Neil &amp; sons
+Substitute=#CommonSubstitute#
+[Change]
+Measure=String
+String=New \"text\"
+RegExpSubstitute=1
+Substitute="New":"Edit","\x5C\x22":"""
+[Label]
+Meter=String
+MeasureName=Location
+MeasureName2=Change
+Text=%1 / %2"##,
+    )?;
+    assert_eq!(layer(&skin, "label").text, r#"O'Neil & sons / Edit "text""#);
+    Ok(())
+}
+
+#[test]
 fn meter_flags_and_decimal_places_follow_numeric_formulas_after_updates() -> Result<()> {
     let mut skin = init(
         "[Rainmeter]\n[Variables]\nMode=2\n[Amount]\nMeasure=Calc\nFormula=3\nMaxValue=8\n[Label]\nMeter=String\nMeasureName=Amount\nPercentual=(#Mode# - 0)\nNumOfDecimals=(#Mode# + 1)\nDynamicVariables=-1\n[Dot]\nMeter=Shape\nShape=Ellipse 5,5,4\nAntiAlias=(#Mode# > 0)\nDynamicVariables=(1)",
