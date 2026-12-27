@@ -33,6 +33,7 @@ pub struct MeasureUpdate {
 }
 pub(super) enum PluginHandle {
     Native(NativePlugin),
+    WebNowPlaying(super::web_now_playing::Access),
     ConfigActive(crate::desktop::ActiveConfig),
 }
 
@@ -56,6 +57,9 @@ impl Measure {
         values: &Readings,
     ) -> Option<PluginHandle> {
         let plugin = match &mut self.source {
+            Source::WebNowPlaying(player) => {
+                return Some(PluginHandle::WebNowPlaying(player.access.clone()));
+            }
             Source::ConfigActive(_) => {
                 return Some(PluginHandle::ConfigActive(
                     crate::desktop::ActiveConfig::current(ini),
@@ -268,6 +272,7 @@ fn custom_plugin_function(
 ) -> Option<String> {
     let handle = match plugins.get(measure)? {
         PluginHandle::Native(handle) => handle,
+        PluginHandle::WebNowPlaying(access) => return access.custom_function(function, args),
         PluginHandle::ConfigActive(current) => {
             return super::config_active::custom_function(current, function, args);
         }

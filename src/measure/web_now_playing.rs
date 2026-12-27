@@ -183,13 +183,44 @@ impl Player {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Access(Arc<std::sync::Mutex<Option<Arc<Hub>>>>);
+
+impl Access {
+    pub fn custom_function(&self, function: &str, args: &[String]) -> Option<String> {
+        let hub = self
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let state = hub.as_ref().map(|hub| hub.lock());
+        match function.to_ascii_lowercase().as_str() {
+            "getplayerids" => Some(
+                state
+                    .iter()
+                    .flat_map(|s| s.players.iter())
+                    .map(|(id, session)| format!("{id} {}\n", session.player.fields[1]))
+                    .collect(),
+            ),
+            "getnextplayerid" | "getpreviousplayerid" => {
+                let next = function.eq_ignore_ascii_case("getnextplayerid");
+                let id = state
+                    .as_ref()
+                    .and_then(|s| s.adjacent_id(args.first()?, next));
+                Some(id.map_or_else(|| "active".into(), |id| id.to_string()))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Measure {
     kind: &'static str,
     id: Option<usize>,
     default_cover: String,
     cover_path: Option<PathBuf>,
     last_export: Option<(PathBuf, bool)>,
-    hub: Option<Arc<Hub>>,
+    pub access: Access,
 }
 
 impl Measure {
@@ -228,23 +259,28 @@ impl Measure {
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
             last_export: None,
-            hub: None,
+            access: Access::default(),
         })
     }
 
     pub fn inherit(&mut self, previous: &mut Self) {
-        self.hub = previous.hub.take();
+        self.access = previous.access.clone();
         if self.cover_path == previous.cover_path {
             self.last_export = previous.last_export.take();
         }
     }
 
-    fn service(&mut self, allowed: bool) -> Option<Arc<Hub>> {
+    fn service(&self, allowed: bool) -> Option<Arc<Hub>> {
+        let mut hub = self
+            .access
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if !allowed {
-            self.hub = None;
+            *hub = None;
             return None;
         }
-        Some(self.hub.get_or_insert_with(Hub::shared).clone())
+        Some(hub.get_or_insert_with(Hub::shared).clone())
     }
 
     fn cover_name(&mut self, ini: &Ini, write: bool, source: Option<&Path>) -> String {

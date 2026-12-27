@@ -39,8 +39,8 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     ws.send(Message::text(r"0 42 42|Browser|A\|B|Artist|Album|https://example.test/cover|0|72|240|50|0|1|0|0|7|1|1|1|1|1|"))?;
     wait_for(|| hub.lock().players.len() == 1);
     let measure = |kind: &str| {
-        let mut m = Measure::parse(&Options::from([("playertype".into(), kind.into())])).unwrap();
-        m.hub = Some(hub.clone());
+        let m = Measure::parse(&Options::from([("playertype".into(), kind.into())])).unwrap();
+        *m.access.0.lock().unwrap() = Some(hub.clone());
         m
     };
     let read = |kind: &str| {
@@ -70,6 +70,23 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     assert_eq!(image::image_dimensions(&cover)?, (12, 9));
     ws.send(Message::text("0 19 19|Second|Paused||||1|"))?;
     wait_for(|| read("PlayerCount").0 == 2.);
+    let access = measure("Status").access;
+    assert_eq!(
+        access.custom_function("GetPlayerIds", &[]).as_deref(),
+        Some("0 Browser\n1 Second\n")
+    );
+    for (func, id, expected) in [
+        ("GetNextPlayerId", "active", "1"),
+        ("GetNextPlayerId", "1", "0"),
+        ("GetNextPlayerId", "'1'", "0"),
+        ("GetPreviousPlayerId", "0", "1"),
+        ("GetPreviousPlayerId", "1", "0"),
+    ] {
+        assert_eq!(
+            access.custom_function(func, &[id.into()]).as_deref(),
+            Some(expected)
+        );
+    }
     assert_eq!(read("Player").2.as_deref(), Some("Browser"));
     let mut specific = measure("Title");
     specific.id = Some(1);
@@ -97,6 +114,12 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     assert_eq!(read("State").0, 2.);
     ws.send(Message::text("2 42"))?;
     wait_for(|| read("PlayerCount").0 == 1.);
+    assert_eq!(
+        access
+            .custom_function("GetNextPlayerId", &["1".into()])
+            .as_deref(),
+        Some("active")
+    );
     assert!(!std::path::Path::new(&cover).exists());
     assert_eq!(read("Title").2.as_deref(), Some("Paused"));
     ws.close(None)?;
@@ -174,6 +197,6 @@ fn ordinary_web_origins_are_rejected_and_offline_mode_stays_disconnected() -> Re
     let mut m = Measure::parse(&Options::default()).unwrap();
     assert_eq!(m.read(false, &Ini::default(), false, &mut None), (0., 1.));
     m.command("PlayPause", false)?;
-    assert!(m.hub.is_none());
+    assert!(m.access.0.lock().unwrap().is_none());
     Ok(())
 }

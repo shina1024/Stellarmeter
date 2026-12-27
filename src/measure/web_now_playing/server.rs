@@ -42,13 +42,33 @@ pub(super) struct State {
 
 impl State {
     pub fn select(&self, id: Option<usize>) -> Option<&Session> {
-        match id {
-            Some(id) => self.players.get(&id),
-            None => self
-                .players
-                .values()
-                .rev()
-                .max_by_key(|session| session.player.priority()),
+        self.players.get(&id.or_else(|| self.active_id())?)
+    }
+
+    pub fn active_id(&self) -> Option<usize> {
+        self.players
+            .iter()
+            .rev()
+            .max_by_key(|(_, session)| session.player.priority())
+            .map(|(&id, _)| id)
+    }
+
+    pub fn adjacent_id(&self, raw: &str, next: bool) -> Option<usize> {
+        let raw = raw.trim();
+        let id = raw
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .unwrap_or(raw);
+        let current = id.parse().ok().or_else(|| self.active_id())?;
+        let mut others = self.players.keys().copied().filter(|&id| id != current);
+        if next {
+            others
+                .find(|&id| id > current)
+                .or_else(|| self.players.keys().copied().find(|&id| id < current))
+        } else {
+            others
+                .rfind(|&id| id < current)
+                .or_else(|| self.players.keys().copied().rfind(|&id| id > current))
         }
     }
 
