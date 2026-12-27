@@ -577,6 +577,7 @@ impl Measures {
             locale: pass.clock.locale,
             counter: self.counter,
             sample: pass.sample,
+            allow_writes: self.allow_writes,
             allow_web: self.allow_web,
             allow_launch: self.allow_launch,
         };

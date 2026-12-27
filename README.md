@@ -85,7 +85,8 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 
 - `--allow-launch` はスキンからの URL、ファイル、実行ファイルの起動、`Play`・`PlayLoop`・`PlayStop` による WAV 再生、RecycleManager の Recycle Bin 操作、`Measure=MediaKey`・`!SendKey` によるメディアキー・音量キーの送信、`Measure=WindowMessage` のメッセージ送信、`Measure=RunCommand` の実行を許可します。信頼できるスキンだけに指定してください。たとえば Google の検索をブラウザーで開くにはこのオプションが必要です。
 - `--allow-web` は WebParser に HTTP・HTTPS での取得とダウンロード、Ping による ICMP の疎通確認を許可します。WebParser の `DownloadFile` はスキンフォルダー内の `DownloadFile` 配下にのみ保存します。指定しない場合、Network スキンの IP は N/A になり、通信速度は引き続き表示されます。ローカルの file URL は指定なしで読めます。
-- `WebNowPlaying` の DLL がない場合は、`--allow-web` を指定すると内蔵アダプターが `127.0.0.1:8974` でブラウザー拡張の接続を受け付けます。WNPLIB revision 3 の再生情報、カバー画像、再生操作に対応します。カバー画像は一時ファイルとして保持し、`PlayerType=Cover` でそのパスを取得できます。旧版の `CoverPath` へのコピーには未対応です。同じポートを使うアダプターとは同時に起動できません。
+- `WebNowPlaying` の DLL がない場合は、`--allow-web` を指定すると内蔵アダプターが `127.0.0.1:8974` でブラウザー拡張の接続を受け付けます。WNPLIB revision 3 の再生情報、カバー画像、再生操作に対応します。同じポートを使うアダプターとは同時に起動できません。
+- `PlayerType=Cover` はカバー画像の一時ファイルのパスを返します。画像がない間は `DefaultPath` を返します。`--allow-write` を併用すると、スキンまたは設定フォルダー内の `CoverPath`（PNG、JPEG、WebP、BMP）へ画像をコピーし、そのパスを返します。相対パスの基準はスキンの INI ファイルがあるフォルダーです。コピーできない場合は一時ファイルのパスを返します。
 - `GPMDPPlugin` の DLL がない場合は、`--allow-web` を指定すると Google Play Music Desktop Player の再生情報 API（`127.0.0.1:5672`）に接続します。曲名、アーティスト、アルバム、再生位置・時間、進捗、状態、音量、評価などを取得できます。操作にはプレーヤー側の許可が必要です。認証情報は保存しません。キュー、テーマ、カバー画像のダウンロードには未対応です。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。Win+D の Show desktop 中も表示を維持し、解除後は最背面に戻します。壁紙そのものへの埋め込みは行わず、Rainmeter と同じ Z オーダー方式で表示します。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。

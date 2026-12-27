@@ -45,7 +45,7 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     };
     let read = |kind: &str| {
         let mut text = None;
-        let (value, max) = measure(kind).read(true, &mut text);
+        let (value, max) = measure(kind).read(true, &Ini::default(), false, &mut text);
         (value, max, text)
     };
     assert_eq!(read("Status").0, 1.);
@@ -74,7 +74,7 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     let mut specific = measure("Title");
     specific.id = Some(1);
     let mut title = None;
-    specific.read(true, &mut title);
+    specific.read(true, &Ini::default(), false, &mut title);
     assert_eq!(title.as_deref(), Some("Paused"));
     for (action, expected) in [
         ("PlayPause", "0 1"),
@@ -105,6 +105,58 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
 }
 
 #[test]
+fn cover_paths_respect_permissions_and_follow_dynamic_reloads() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join(r"Skins\Player");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("Main.ini");
+    std::fs::write(&path, "[Rainmeter]\nUpdate=100")?;
+    let ini = Ini::load(&path, None)?;
+    let mut opts = Options::from([
+        ("playertype".into(), "Cover".into()),
+        ("coverpath".into(), "album.png".into()),
+        ("defaultpath".into(), "waiting.png".into()),
+    ]);
+    let mut m = Measure::parse(&opts).unwrap();
+    assert_eq!(
+        Path::new(&m.cover_name(&ini, true, None)),
+        dir.join("waiting.png")
+    );
+    let source = temp.path().join("source.png");
+    image::RgbaImage::new(16, 12).save(&source)?;
+    let destination = dir.join("album.png");
+    assert_eq!(Path::new(&m.cover_name(&ini, false, Some(&source))), source);
+    assert!(!destination.exists());
+    assert_eq!(
+        Path::new(&m.cover_name(&ini, true, Some(&source))),
+        destination
+    );
+    assert_eq!(image::image_dimensions(&destination)?, (16, 12));
+    let mut next = Measure::parse(&opts).unwrap();
+    next.inherit(&mut m);
+    std::fs::remove_file(&destination)?;
+    next.cover_name(&ini, true, Some(&source));
+    assert_eq!(image::image_dimensions(&destination)?, (16, 12));
+    for invalid in ["outside.png", "settings.ini"] {
+        let target = if invalid.ends_with(".png") {
+            temp.path()
+        } else {
+            &dir
+        }
+        .join(invalid);
+        opts.insert("coverpath".into(), target.display().to_string());
+        let mut denied = Measure::parse(&opts).unwrap();
+        denied.inherit(&mut next);
+        assert_eq!(
+            Path::new(&denied.cover_name(&ini, true, Some(&source))),
+            source
+        );
+        assert!(!target.exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn ordinary_web_origins_are_rejected_and_offline_mode_stays_disconnected() -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let addr = listener.local_addr()?;
@@ -120,7 +172,7 @@ fn ordinary_web_origins_are_rejected_and_offline_mode_stays_disconnected() -> Re
         matches!(tungstenite::client(request, stream), Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) if response.status() == 403)
     );
     let mut m = Measure::parse(&Options::default()).unwrap();
-    assert_eq!(m.read(false, &mut None), (0., 1.));
+    assert_eq!(m.read(false, &Ini::default(), false, &mut None), (0., 1.));
     m.command("PlayPause", false)?;
     assert!(m.hub.is_none());
     Ok(())

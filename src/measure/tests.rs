@@ -268,6 +268,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         locale: Locale::en_US,
         counter: 0,
         sample: Sample::default(),
+        allow_writes: false,
         allow_web: false,
         allow_launch: false,
     };
@@ -306,6 +307,7 @@ fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
             }),
             ..Default::default()
         },
+        allow_writes: false,
         allow_web: false,
         allow_launch: false,
     };

@@ -164,6 +164,7 @@ struct Frame<'a> {
     locale: Locale,
     counter: u64,
     sample: Sample,
+    allow_writes: bool,
     allow_web: bool,
     allow_launch: bool,
 }
@@ -399,7 +400,9 @@ impl Measure {
             }
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::UDisk(disks) => disks.read(&mut text),
-            Source::WebNowPlaying(player) => player.read(frame.allow_web, &mut text),
+            Source::WebNowPlaying(player) => {
+                player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
+            }
             Source::Gpmdp(player) => player.read(frame.allow_web, &mut text),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
@@ -634,6 +637,7 @@ pub(crate) fn preview_update(
         locale: clock.locale,
         counter,
         sample: Sample::default(),
+        allow_writes: false,
         allow_web: false,
         allow_launch: false,
     };
