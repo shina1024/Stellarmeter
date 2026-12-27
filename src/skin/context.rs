@@ -4,8 +4,12 @@ use anyhow::Result;
 pub(super) fn resolve_config(ini: &Ini) -> Result<Options> {
     let mut config = ini.resolve("rainmeter")?;
     for (key, value) in &mut config {
-        if !key.ends_with("action") && value.contains("[$") {
-            *value = crate::section::expand(value, &Default::default(), ini);
+        if !key
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .ends_with("action")
+            && (value.contains("[$") || value.contains("[#"))
+        {
+            *value = crate::section::expand_in("rainmeter", value, &Default::default(), ini);
         }
     }
     Ok(config)

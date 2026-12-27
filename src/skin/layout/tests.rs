@@ -22,6 +22,33 @@ fn measure(_: &Label, text: &str, _: Option<f32>) -> Result<(f32, f32)> {
 }
 
 #[test]
+fn nested_and_deferred_variables_size_both_window_and_meters() -> Result<()> {
+    let skin = skin(
+        r#"
+SkinWidth=#PanelWidth#
+SkinHeight=#PanelHeight#
+OnRefreshAction=[!SetVariable Seen [#Toggle]]
+[Variables]
+GpuIndex=2
+GPU2_Count=3
+Toggle=1
+PanelWidth=(10 + [#GPU[#GpuIndex]_Count]*30)
+PanelHeight=(120 - [#*Toggle*]*12)
+[Face]
+Meter=Shape
+Shape=Rectangle 0,0,#PanelWidth#,#PanelHeight# | StrokeWidth 0
+"#,
+    )?;
+    assert_eq!((skin.width, skin.height), (100., 108.));
+    assert_eq!(skin.layers[0].bounds(), [0, 0, 100, 108]);
+    assert_eq!(
+        skin.config["onrefreshaction"],
+        "[!SetVariable Seen [#Toggle]]"
+    );
+    Ok(())
+}
+
+#[test]
 fn empty_image_anchors_relative_meters_without_adding_pixels() -> Result<()> {
     let skin = skin("[Anchor]\nMeter=Image\nX=8\nY=5\n[Box]\nMeter=Image\nX=2R\nY=3R\nW=6\nH=4")?;
     assert_eq!(skin.layers[0].bounds(), [8, 5, 0, 0]);

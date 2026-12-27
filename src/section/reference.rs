@@ -27,6 +27,7 @@ pub trait CustomResolver {
     }
 }
 
+#[cfg(test)]
 pub fn expand(input: &str, values: &Readings, ini: &Ini) -> String {
     expand_input_with("", input, values, ini, None, None)
 }

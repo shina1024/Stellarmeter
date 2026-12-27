@@ -264,8 +264,13 @@ impl Ini {
             .iter_mut()
             .find(|(name, _)| name == "variables")
         {
-            for value in variables.values_mut().filter(|s| s.contains('%')) {
-                *value = environment::expand(value, true)?;
+            for value in variables.values_mut() {
+                if value.contains('%') {
+                    *value = environment::expand(value, true)?;
+                }
+                if value.contains("[#*") {
+                    *value = unescape_variable_references(value);
+                }
             }
         }
         if let Some(raw) = self
@@ -628,6 +633,27 @@ impl Ini {
         }
         Ok(output)
     }
+}
+
+fn unescape_variable_references(mut raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    while let Some((before, tail)) = raw.split_once("[#*") {
+        out.push_str(before);
+        if let Some(end) = tail.find(['[', ']'])
+            && tail[end..].starts_with(']')
+            && let Some(name) = tail[..end].strip_suffix('*')
+        {
+            out.push_str("[#");
+            out.push_str(name);
+            out.push(']');
+            raw = &tail[end + 1..];
+        } else {
+            out.push_str("[#*");
+            raw = tail;
+        }
+    }
+    out.push_str(raw);
+    out
 }
 
 fn download_path(folder: &Path, raw: &str) -> Result<PathBuf> {

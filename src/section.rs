@@ -4,7 +4,9 @@ use crate::{
     measure::Readings,
 };
 use anyhow::{Context, Result};
-pub use reference::{CustomResolver, expand, expand_custom_in, expand_in, expand_input_with};
+#[cfg(test)]
+pub use reference::expand;
+pub use reference::{CustomResolver, expand_custom_in, expand_in, expand_input_with};
 use std::path::PathBuf;
 
 pub struct Section {
