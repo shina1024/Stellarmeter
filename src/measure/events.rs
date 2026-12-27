@@ -57,9 +57,7 @@ impl Events {
             ("ifcondition", "iftrueaction", "iffalseaction"),
             ("ifmatch", "ifmatchaction", "ifnotmatchaction"),
         ] {
-            let repeat = options
-                .get(&format!("{prefix}mode"))
-                .is_some_and(|v| v == "1");
+            let repeat = crate::section::enabled(options, &format!("{prefix}mode"));
             for n in 1..=options.len() {
                 let suffix = if n == 1 { String::new() } else { n.to_string() };
                 let key = format!("{prefix}{suffix}");

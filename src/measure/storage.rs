@@ -38,7 +38,7 @@ impl Storage {
             drive.len() == 1 && drive.starts_with(|c: char| c.is_ascii_alphabetic()),
             "expected a drive letter, got {raw}"
         );
-        let enabled = |key: &str, default: bool| options.get(key).map_or(default, |v| v == "1");
+        let enabled = |key, default| crate::section::enabled_or(options, key, default);
         Ok(Self::Disk(Disk {
             root: HSTRING::from(format!("{drive}:\\")),
             total: enabled("total", false),

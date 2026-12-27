@@ -307,8 +307,8 @@ impl Network {
             direction,
             interface,
             previous: None,
-            cumulative: opts.get("cumulative").is_some_and(|v| v == "1"),
-            bits: opts.get("usebits").is_some_and(|v| v == "1"),
+            cumulative: crate::section::enabled(opts, "cumulative"),
+            bits: crate::section::enabled(opts, "usebits"),
             limit,
         })
     }

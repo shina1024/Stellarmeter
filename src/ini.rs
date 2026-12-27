@@ -392,17 +392,18 @@ impl Ini {
                     merged.insert(key.into(), value.clone());
                 }
             }
+            if self.syntax_v2 {
+                merged.remove("forcereload");
+            }
             if merged
-                .get("download")
-                .is_some_and(|value| value.trim() == "1")
-                && merged
-                    .get("downloadfile")
-                    .is_some_and(|value| !value.trim().is_empty())
+                .get("downloadfile")
+                .is_some_and(|value| !value.trim().is_empty())
             {
-                let raw = merged["downloadfile"].trim();
                 let folder = Path::new(dir).join("DownloadFile");
-                let path = download_path(&folder, raw)?;
-                merged.insert("downloadfile".into(), path.to_string_lossy().into_owned());
+                if crate::section::enabled(&merged, "download") {
+                    let path = download_path(&folder, merged["downloadfile"].trim())?;
+                    merged.insert("downloadfile".into(), path.to_string_lossy().into_owned());
+                }
                 merged.insert(
                     "$downloadfolder".into(),
                     folder.to_string_lossy().into_owned(),

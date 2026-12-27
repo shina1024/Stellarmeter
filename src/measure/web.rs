@@ -456,15 +456,6 @@ fn decode_utf16le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn bool_option(opts: &Options, key: &str, default: bool) -> bool {
-    opts.get(key).map_or(default, |value| {
-        value
-            .trim()
-            .parse::<i32>()
-            .map_or(default, |number| number != 0)
-    })
-}
-
 fn temp_file_name(url: &Url) -> String {
     let raw = url.as_str();
     let end = raw.find(['?', '#']).unwrap_or(raw.len());
@@ -584,29 +575,24 @@ impl Web {
             .get("jsonpointer")
             .filter(|p| !p.is_empty() && pattern.is_none())
             .cloned();
-        let decode_references = match opts
-            .get("decodecharacterreference")
-            .map(|value| value.trim())
-        {
-            Some("1") => 1,
-            Some("2") => 2,
-            Some("3") => 3,
+        let integer = |key: &str, default| -> Result<i32> {
+            let Some(raw) = opts.get(key).map(|s| s.trim()) else {
+                return Ok(default);
+            };
+            if raw.starts_with('(') {
+                crate::formula::integer(raw)
+            } else {
+                raw.parse().with_context(|| format!("invalid {key}"))
+            }
+        };
+        let decode_references = match integer("decodecharacterreference", 0).unwrap_or_default() {
+            mode @ 1..=3 => mode as u8,
             _ => 0,
         };
-        let decode_code_points = opts
-            .get("decodecodepoints")
-            .is_some_and(|value| value.trim() == "1");
-        let code_page = opts
-            .get("codepage")
-            .map(|value| value.trim().parse::<u32>().context("invalid CodePage"))
-            .transpose()?
-            .unwrap_or(0);
-        let debug = opts
-            .get("debug")
-            .map(|value| value.trim().parse::<u8>().context("invalid Debug"))
-            .transpose()?
-            .unwrap_or(0);
-        let log_substring_errors = bool_option(opts, "logsubstringerrors", true);
+        let decode_code_points = crate::section::enabled(opts, "decodecodepoints");
+        let code_page = u32::try_from(integer("codepage", 0)?).context("invalid CodePage")?;
+        let debug = u8::try_from(integer("debug", 0)?).context("invalid Debug")?;
+        let log_substring_errors = crate::section::enabled_or(opts, "logsubstringerrors", true);
         let flags = FetchFlags::parse(opts);
         let debug_file = (debug == 2).then(|| {
             let path = opts
@@ -624,9 +610,7 @@ impl Web {
             }
         });
         let number_format = NumberFormat::parse(opts)?;
-        let download = opts
-            .get("download")
-            .is_some_and(|value| value.trim() == "1");
+        let download = crate::section::enabled(opts, "download");
         let mut download_file = download
             .then(|| {
                 opts.get("downloadfile")
@@ -698,10 +682,7 @@ impl Web {
                     }
                 }
             }
-            let force_reload = opts
-                .get("forcereload")
-                .is_some_and(|value| value.trim() == "1")
-                || flags.force_reload;
+            let force_reload = crate::section::enabled(opts, "forcereload") || flags.force_reload;
             if force_reload && !has_header(&headers, "cache-control") {
                 headers.push(("Cache-Control".into(), "no-cache".into()));
             }
@@ -729,10 +710,12 @@ impl Web {
                 debug_file,
             }))
         };
-        let index = |key| {
-            opts.get(key)
-                .filter(|_| pointer.is_none())
-                .map_or(Ok(0), |s| s.parse::<usize>())
+        let index = |key| -> Result<usize> {
+            Ok(if pointer.is_none() {
+                integer(key, 0)?.max(0) as usize
+            } else {
+                0
+            })
         };
         let second = index("stringindex2")?;
         let index = index("stringindex")?;
@@ -740,10 +723,7 @@ impl Web {
             index < 100 && second < 100,
             "StringIndex must be between 0 and 99"
         );
-        let interval = opts
-            .get("updaterate")
-            .map_or(Ok(600), |s| s.parse::<u32>())?
-            .max(1);
+        let interval = integer("updaterate", 600)?.max(1) as u32;
         Ok(Self {
             input,
             pointer,
@@ -1367,6 +1347,26 @@ mod tests {
     }
 
     #[test]
+    fn integer_formulas_select_and_decode_captures() -> Result<()> {
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), "[Parent]".into()),
+            ("stringindex".into(), "(3-2)".into()),
+            ("stringindex2".into(), "-2".into()),
+            ("updaterate".into(), "(2*4)".into()),
+            ("decodecharacterreference".into(), "(1+1)".into()),
+            ("decodecodepoints".into(), "-1".into()),
+            ("logsubstringerrors".into(), "(0)".into()),
+            ("codepage".into(), "(65000+1)".into()),
+        ]))?;
+        assert_eq!(web.second, 0);
+        assert_eq!(web.interval, 8);
+        assert!(!web.log_substring_errors);
+        assert!(web.apply(Some(&["ignore".into(), r"&#65;&amp;\u0042".into()])));
+        assert_eq!(web.value, "A&amp;B");
+        Ok(())
+    }
+
+    #[test]
     fn network_access_is_opt_in_and_rate_limits_requests() -> Result<()> {
         let mut web = Web::parse(&Options::from([
             ("url".into(), "https://example.invalid/".into()),
@@ -1410,6 +1410,35 @@ mod tests {
         assert_eq!(child.parent(), Some("weather"));
         assert!(child.apply(Some(&parent)));
         assert_eq!(child.value, "42");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_force_reload_respects_syntax_version_and_explicit_flags() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Skin.ini");
+        for (syntax, flags, reload) in [(1, "", true), (2, "", false), (2, "ForceReload", true)] {
+            fs::write(
+                &path,
+                format!(
+                    "[Rainmeter]\nSyntaxVersion={syntax}\n[Feed]\nMeasure=WebParser\nURL=https://example.invalid/\nForceReload=(2)\nFlags={flags}"
+                ),
+            )?;
+            let ini = crate::ini::Ini::load(&path, None)?;
+            let web = Web::parse(&ini.resolve("feed")?)?;
+            let Input::Fetch(request) = &web.input else {
+                panic!("expected request")
+            };
+            assert_eq!(has_header(&request.headers, "pragma"), reload);
+            assert_eq!(
+                request
+                    .headers
+                    .iter()
+                    .any(|(key, value)| key.eq_ignore_ascii_case("cache-control")
+                        && value == "no-cache"),
+                reload
+            );
+        }
         Ok(())
     }
 

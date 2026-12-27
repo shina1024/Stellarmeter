@@ -193,6 +193,39 @@ fn changing_the_url_preserves_the_last_value_and_rate_until_refetched() -> Resul
 }
 
 #[test]
+fn formula_downloads_use_the_same_skin_folder_as_literal_downloads() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source.bin");
+    std::fs::write(&source, b"download body")?;
+    let url = url::Url::from_file_path(&source).map_err(|()| anyhow::anyhow!("file URL"))?;
+    let path = dir.path().join("Skin.ini");
+    for (flag, file) in [("(1+1)", "folder/test.bin"), ("-1", "other.bin")] {
+        std::fs::write(
+            &path,
+            format!(
+                "[Rainmeter]\n[D]\nMeasure=WebParser\nURL={url}\nDownload={flag}\nDownloadFile={file}\n[Label]\nMeter=String\nMeasureName=D"
+            ),
+        )?;
+        let mut skin = Skin::load(&path)?;
+        skin.tick(morning())?;
+        let (_, job) = skin.measures.requests(false).pop().unwrap();
+        assert!(matches!(job.fetch()?, Response::Downloaded(_)));
+        assert_eq!(
+            std::fs::read(dir.path().join("DownloadFile").join(file))?,
+            b"download body"
+        );
+    }
+    std::fs::write(
+        &path,
+        format!(
+            "[Rainmeter]\n[D]\nMeasure=WebParser\nURL={url}\nDownload=(1)\nDownloadFile=../escape.bin\n[Label]\nMeter=String\nMeasureName=D"
+        ),
+    )?;
+    assert!(Skin::load(&path).is_err());
+    Ok(())
+}
+
+#[test]
 fn successful_download_sets_path_and_runs_finish_action() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let source = directory.path().join("source.bin");

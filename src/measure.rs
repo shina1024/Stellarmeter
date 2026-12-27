@@ -319,13 +319,13 @@ impl Measure {
             "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
             "physicalmemory" => Source::Ram {
-                total: opts.get("total").is_some_and(|value| value == "1"),
+                total: crate::section::enabled(opts, "total"),
             },
             "swapmemory" => Source::Swap {
-                total: opts.get("total").is_some_and(|value| value == "1"),
+                total: crate::section::enabled(opts, "total"),
             },
             "memory" => Source::Memory {
-                total: opts.get("total").is_some_and(|value| value == "1"),
+                total: crate::section::enabled(opts, "total"),
             },
             "mouse" => Source::Mouse(mouse::Mouse::parse(opts)?),
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
@@ -342,8 +342,8 @@ impl Measure {
             Source::Network(net) => net.divisor(),
             _ => 1.,
         };
-        let invert = !matches!(source, Source::Text(_))
-            && opts.get("invertmeasure").is_some_and(|v| v == "1");
+        let invert =
+            !matches!(source, Source::Text(_)) && crate::section::enabled(opts, "invertmeasure");
         let (min, max, average) = if let Source::Loop(counter) = &source {
             let (min, max) = counter.range();
             (min, Some(max), average::Average::default())
@@ -363,7 +363,7 @@ impl Measure {
             average,
             substitutions: Substitutions::parse(
                 opts.get("substitute").map_or("", String::as_str),
-                opts.get("regexpsubstitute").is_some_and(|v| v == "1"),
+                crate::section::enabled(opts, "regexpsubstitute"),
             )?,
             min,
             max,

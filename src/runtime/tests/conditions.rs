@@ -84,6 +84,39 @@ fn calc_recovers_from_empty_or_zero_inputs_without_stalling_other_measures() -> 
 }
 
 #[test]
+fn formula_flags_apply_to_measure_values_and_repeated_conditions() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+[VariableValue]
+Measure=Calc
+Formula=3
+MaxValue=10
+InvertMeasure=(1+1)
+IfCondition=VariableValue > 0
+IfConditionMode=-1
+IfTrueAction=[!SetVariable Trigger fired]
+[Word]
+Measure=String
+String=abc123
+RegExpSubstitute=(1)
+Substitute="([a-z]+)([0-9]+)":"\2-\1"
+[Result]
+Meter=String
+MeasureName=VariableValue
+MeasureName2=Word
+Text=%1 %2
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "result").text, "7 123-abc");
+    skin.execute("[!SetVariable Trigger reset]", "result", morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("trigger"), Some("fired"));
+    Ok(())
+}
+
+#[test]
 fn conditional_effects_precede_later_measures_and_meters() -> Result<()> {
     let mut skin = fixture(
         r#"

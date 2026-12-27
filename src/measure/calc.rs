@@ -24,8 +24,8 @@ impl Random {
         };
         let low = bound("lowbound", 0.)?;
         let high = bound("highbound", 100.)?;
-        let unique = low.abs_diff(high) <= u16::MAX.into()
-            && opts.get("uniquerandom").is_some_and(|v| v == "1");
+        let unique =
+            low.abs_diff(high) <= u16::MAX.into() && crate::section::enabled(opts, "uniquerandom");
         Ok(Self {
             low,
             high,
@@ -62,7 +62,7 @@ impl Calc {
         let raw = opts.get("formula").map(String::as_str).unwrap_or("").trim();
         let mut formula = Formula::parse(if raw.is_empty() { "0" } else { raw });
         let mut random = Random::parse(opts)?;
-        let update = opts.get("updaterandom").is_some_and(|v| v == "1");
+        let update = crate::section::enabled(opts, "updaterandom");
         if !update && let Ok(formula) = &mut formula {
             formula.bind("random", &mut || random.draw());
         }
