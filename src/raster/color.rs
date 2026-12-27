@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use image::RgbaImage;
 
 pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
-    let grey = opts.get("greyscale").is_some_and(|s| s == "1");
+    let grey = crate::section::enabled(opts, "greyscale");
     let mut tint = color(opts, "imagetint", u32::MAX)?.to_be_bytes();
     if let Some(value) = opts.get("imagealpha") {
         tint[3] = number(value)?.clamp(0., 255.) as u8;

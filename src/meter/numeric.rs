@@ -21,7 +21,7 @@ impl NumericFormat {
     }
 
     pub fn parse(opts: &Options) -> Result<Self> {
-        let percent = opts.get("percentual").is_some_and(|v| v == "1");
+        let percent = crate::section::enabled(opts, "percentual");
         let auto = opts
             .get("autoscale")
             .map(|s| s.to_ascii_lowercase())
@@ -35,9 +35,12 @@ impl NumericFormat {
         let raw = opts.get("scale").map_or("1", String::as_str);
         let scale = if base.is_some() { 1. } else { number(raw)? };
         ensure!(scale != 0., "Scale must be nonzero");
-        let decimals = match opts.get("numofdecimals").map(String::as_str) {
-            None | Some("-1") => usize::from(raw.contains('.') || (!percent && base.is_some())),
-            Some(value) => value.parse()?,
+        let decimals = match opts
+            .get("numofdecimals")
+            .map_or(Ok(-1), |s| crate::formula::integer(s))?
+        {
+            -1 => usize::from(raw.contains('.') || (!percent && base.is_some())),
+            value => usize::try_from(value)?,
         };
         ensure!(decimals <= 32, "NumOfDecimals is too large");
         Ok(Self {

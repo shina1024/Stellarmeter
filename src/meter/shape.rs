@@ -262,7 +262,7 @@ pub fn parse(
         shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
     }
     let mut drawing = Drawing::shape(crate::input::interactive(opts));
-    drawing.anti_alias = opts.get("antialias").is_some_and(|value| value == "1");
+    drawing.anti_alias = crate::section::enabled(opts, "antialias");
     for (index, shape) in shapes.into_iter().enumerate() {
         if let Some(shape) = shape.filter(|s| !s.consumed) {
             append(&mut drawing, opts, shape).with_context(|| key(index))?;

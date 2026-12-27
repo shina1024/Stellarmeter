@@ -17,9 +17,14 @@ pub struct Section {
 }
 
 pub(crate) fn enabled(options: &Options, key: &str) -> bool {
+    enabled_or(options, key, false)
+}
+
+pub(crate) fn enabled_or(options: &Options, key: &str, default: bool) -> bool {
     options
         .get(key)
-        .is_some_and(|s| crate::formula::integer(s).is_ok_and(|n| n != 0))
+        .and_then(|s| crate::formula::integer(s).ok())
+        .map_or(default, |n| n != 0)
 }
 
 impl Section {

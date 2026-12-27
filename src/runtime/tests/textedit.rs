@@ -13,6 +13,30 @@ fn entry(skin: &mut Skin) -> &mut Field {
 }
 
 #[test]
+fn accurate_text_formula_enables_edit_actions_in_the_skin_and_ini() -> Result<()> {
+    let ini = Ini::parse(b"[Rainmeter]\nAccurateText=(1+1)\n[Entry]\nMeter=TextEdit\nW=140\nH=32")?;
+    assert!(ini.accurate_text());
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    assert!(skin.accurate_text());
+    skin.execute("[!TextEdit:Focus Entry]", "entry", morning())?;
+    assert_eq!(skin.focused, Some(0));
+    Ok(())
+}
+
+#[test]
+fn numeric_edit_flags_control_masking_and_enter_defaults() -> Result<()> {
+    let mut skin = fixture("InitialText=test\nPassword=(2-1)\nReadOnly=-1\nMultiline=(3>2)")?;
+    let f = entry(&mut skin);
+    assert!(f.read_only && f.multiline && !f.submit_on_enter);
+    assert_eq!(f.display(), "●●●●");
+    let mut skin = fixture("Multiline=2\nSubmitOnEnter=(1+1)\nReadOnly=(3-3)")?;
+    let f = entry(&mut skin);
+    assert!(f.multiline && f.submit_on_enter && !f.read_only);
+    Ok(())
+}
+
+#[test]
 fn field_actions_capture_input_before_clear_and_delay_without_parsing_it_as_commands() -> Result<()>
 {
     let mut skin = fixture(

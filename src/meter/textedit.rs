@@ -78,7 +78,7 @@ impl Case {
 impl Field {
     pub(super) fn parse(opts: &Options, values: &Readings, label: &mut Label) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
-        let multiline = get("multiline") == "1";
+        let multiline = crate::section::enabled(opts, "multiline");
         label.wrap &= multiline;
         let placeholder = if !get("placeholdertext").is_empty() {
             let mut style = opts.clone();
@@ -139,9 +139,9 @@ impl Field {
             initial: get("initialtext").into(),
             placeholder,
             multiline,
-            submit_on_enter: opts.get("submitonenter").map_or(!multiline, |s| s == "1"),
-            read_only: get("readonly") == "1",
-            password: get("password") == "1",
+            submit_on_enter: crate::section::enabled_or(opts, "submitonenter", !multiline),
+            read_only: crate::section::enabled(opts, "readonly"),
+            password: crate::section::enabled(opts, "password"),
             caret_color: color(opts, "caretcolor", label.color)?,
             selection_color: color(opts, "selectioncolor", system_selection_color())?,
             border_color,

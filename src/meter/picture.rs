@@ -1,6 +1,6 @@
 use super::{bindings, edges, numeric::NumericFormat};
 use crate::{ini::Options, measure::Readings, raster};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use gpui::RenderImage;
 use std::{
     path::{Path, PathBuf},
@@ -25,6 +25,19 @@ pub enum Fit {
     Fill,
     Contain,
     Cover,
+}
+
+impl Fit {
+    pub(super) fn parse(opts: &Options) -> Result<Self> {
+        let mode = opts
+            .get("preserveaspectratio")
+            .map_or(Ok(0), |raw| crate::formula::integer(raw))?;
+        Ok(match mode {
+            0 => Self::Fill,
+            2 => Self::Cover,
+            _ => Self::Contain,
+        })
+    }
 }
 
 pub fn path(opts: &Options, name: &str) -> PathBuf {
@@ -83,12 +96,7 @@ impl Picture {
         width: &mut f32,
         height: &mut f32,
     ) -> Result<Self> {
-        let fit = match opts.get("preserveaspectratio").map(String::as_str) {
-            None | Some("0") => Fit::Fill,
-            Some("1") => Fit::Contain,
-            Some("2") => Fit::Cover,
-            Some(value) => bail!("invalid PreserveAspectRatio {value}"),
-        };
+        let fit = Fit::parse(opts)?;
         let mask = opts
             .get("maskimagename")
             .filter(|s| !s.is_empty())
@@ -109,7 +117,7 @@ impl Picture {
             fit: if mask.is_some() { Fit::Fill } else { fit },
             mask,
         };
-        if picture.bindings.is_empty() && !opts.get("dynamicvariables").is_some_and(|v| v == "1") {
+        if picture.bindings.is_empty() && !crate::section::enabled(opts, "dynamicvariables") {
             if let Some((w, h)) = picture.update(opts, values)? {
                 (*width, *height) = (w, h);
             }
@@ -121,7 +129,7 @@ impl Picture {
     }
 
     pub fn update(&mut self, opts: &Options, values: &Readings) -> Result<Option<(f32, f32)>> {
-        let dynamic = opts.get("dynamicvariables").is_some_and(|s| s == "1");
+        let dynamic = crate::section::enabled(opts, "dynamicvariables");
         if self.loaded.is_some() && !dynamic && self.bindings.is_empty() {
             return Ok(None);
         }
@@ -184,7 +192,7 @@ impl Picture {
         let natural = mask.as_ref().unwrap_or(&pixels);
         let (width, height) = (natural.width() as f32, natural.height() as f32);
         let (mut w, mut h) = self.requested;
-        let tile = mask.is_none() && opts.get("tile").is_some_and(|value| value == "1");
+        let tile = mask.is_none() && crate::section::enabled(opts, "tile");
         match (w > 0., h > 0.) {
             (true, true) => {}
             (false, false) => (w, h) = (width, height),

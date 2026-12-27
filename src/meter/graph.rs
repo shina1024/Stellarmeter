@@ -54,7 +54,7 @@ fn ceiling(peak: f64) -> f64 {
 
 impl Graph {
     pub fn parse(opts: &Options, values: &Readings, hist: bool) -> Result<Self> {
-        let enabled = |key: &str| opts.get(key).is_some_and(|v| v == "1");
+        let enabled = |key: &str| crate::section::enabled(opts, key);
         let read = |key: &str, default: f64| opts.get(key).map_or(Ok(default), |raw| number(raw));
         let secondary = || {
             opts.get("measurename2")

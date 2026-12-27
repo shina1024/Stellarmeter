@@ -44,6 +44,20 @@ fn init(raw: &str) -> Result<Skin> {
 }
 
 #[test]
+fn meter_flags_and_decimal_places_follow_numeric_formulas_after_updates() -> Result<()> {
+    let mut skin = init(
+        "[Rainmeter]\n[Variables]\nMode=2\n[Amount]\nMeasure=Calc\nFormula=3\nMaxValue=8\n[Label]\nMeter=String\nMeasureName=Amount\nPercentual=(#Mode# - 0)\nNumOfDecimals=(#Mode# + 1)\nDynamicVariables=-1\n[Dot]\nMeter=Shape\nShape=Ellipse 5,5,4\nAntiAlias=(#Mode# > 0)\nDynamicVariables=(1)",
+    )?;
+    let smooth = |skin: &Skin| matches!(&layer(skin,"dot").meter.kind, crate::meter::Kind::Shape(d) if d.anti_alias);
+    assert_eq!(layer(&skin, "label").text, "37.500");
+    assert!(smooth(&skin));
+    skin.execute("[!SetVariable Mode 0][!UpdateMeter *]", "label", morning())?;
+    assert_eq!(layer(&skin, "label").text, "3.0");
+    assert!(!smooth(&skin));
+    Ok(())
+}
+
+#[test]
 fn formatted_timestamp_recovers_when_its_source_becomes_available() -> Result<()> {
     let mut skin = init(
         "[Rainmeter]\n[Source]\nMeasure=String\nString=pending\n[Clock]\nMeasure=Time\nTimeStamp=[Source]\nTimeStampFormat=%Y-%m-%d %T\nFormat=%H:%M:%S\nDynamicVariables=1\n[Label]\nMeter=String\nMeasureName=Clock",

@@ -135,7 +135,7 @@ impl Label {
             template: template.into(),
             prefix: get("prefix").into(),
             postfix: get("postfix").into(),
-            trailing_spaces: get("trailingspaces") == "1",
+            trailing_spaces: crate::section::enabled(opts, "trailingspaces"),
             bindings,
             numeric: NumericFormat::parse(opts)?,
             case: get("stringcase").to_ascii_lowercase(),

@@ -35,11 +35,7 @@ impl Widget {
             windows.clear();
             return;
         }
-        let hidden = self
-            .skin
-            .config
-            .get("tooltiphidden")
-            .is_some_and(|s| s == "1");
+        let hidden = crate::section::enabled(&self.skin.config, "tooltiphidden");
         for (index, layer) in self.skin.layers.iter().enumerate() {
             if !layer.section.options.contains_key("tooltiptext") {
                 if !windows.is_empty() {

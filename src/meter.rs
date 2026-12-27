@@ -135,7 +135,8 @@ impl Meter {
             "svg" => Kind::Svg(Box::new(svg::Svg::parse(opts, &mut w, &mut h)?)),
             "bar" => Kind::Bar(bar::Bar::parse(opts, values, &mut w, &mut h)?),
             "image" => {
-                let dynamic_name = opts.contains_key("imagename") && get("dynamicvariables") == "1";
+                let dynamic_name = opts.contains_key("imagename")
+                    && crate::section::enabled(opts, "dynamicvariables");
                 let has_image = ["imagename", "measurename"]
                     .iter()
                     .any(|key| opts.get(*key).is_some_and(|s| !s.is_empty()));

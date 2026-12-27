@@ -415,7 +415,7 @@ fn update_meters(
                 size[1] = (crate::formula::number(raw)? as i32).saturating_add(padding[1]);
             }
         }
-        let hidden = options.get("hidden").is_some_and(|value| value == "1");
+        let hidden = crate::section::enabled(&options, "hidden");
         let container = options
             .get("container")
             .map(|value| value.trim().to_ascii_lowercase())
@@ -550,8 +550,7 @@ fn apply_side_effects(
                 let hidden = switch.apply(
                     ini.section(&key)
                         .ok()
-                        .and_then(|options| options.get("hidden"))
-                        .is_some_and(|value| value == "1"),
+                        .is_some_and(|options| crate::section::enabled(options, "hidden")),
                 );
                 ini.section_mut(&key)
                     .insert("hidden".into(), u8::from(hidden).to_string());
@@ -582,8 +581,7 @@ fn apply_side_effects(
                 let current = ini
                     .section(&name)
                     .ok()
-                    .and_then(|options| options.get(*key))
-                    .is_some_and(|value| value == "1");
+                    .is_some_and(|options| crate::section::enabled(options, key));
                 ini.section_mut(&name).insert(
                     (*key).to_owned(),
                     u8::from(switch.apply(current)).to_string(),

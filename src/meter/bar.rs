@@ -28,7 +28,7 @@ impl Bar {
             None | Some("vertical") => true,
             _ => bail!("unknown BarOrientation"),
         };
-        let flip = opts.get("flip").is_some_and(|s| s == "1");
+        let flip = crate::section::enabled(opts, "flip");
         let border = opts.get("barborder").map_or(Ok(0.), |s| number(s))?.trunc() as f32;
         ensure!((0.0..=16384.).contains(&border), "invalid BarBorder");
         let color = color(opts, "barcolor", 0x008000ff)?;

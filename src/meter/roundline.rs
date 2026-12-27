@@ -33,7 +33,7 @@ impl Roundline {
             ensure!(n.abs() <= 1_000_000., "invalid {key}");
             Ok(n)
         };
-        let enabled = |key: &str| opts.get(key).is_some_and(|v| v == "1");
+        let enabled = |key: &str| crate::section::enabled(opts, key);
         let shift = |control: &str, key: &str| {
             if enabled(control) {
                 read(key, 0.)
@@ -43,7 +43,7 @@ impl Roundline {
         };
         Ok(Self {
             rotation: Rotation::parse(opts, values)?,
-            control_angle: opts.get("controlangle").is_none_or(|v| v != "0"),
+            control_angle: crate::section::enabled_or(opts, "controlangle", true),
             shifted_start: (
                 read("linestart", -1.)?,
                 shift("controlstart", "startshift")?,

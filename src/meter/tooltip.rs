@@ -15,7 +15,7 @@ pub fn resolve(opts: &Options, values: &Readings, hidden: bool) -> Result<Option
     let Some(template) = opts.get("tooltiptext").filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    if opts.get("tooltiphidden").map_or(hidden, |s| s == "1") {
+    if crate::section::enabled_or(opts, "tooltiphidden", hidden) {
         return Ok(None);
     }
     let mut text = template.clone();
@@ -57,7 +57,7 @@ pub fn resolve(opts: &Options, values: &Readings, hidden: bool) -> Result<Option
         title: title.lines().next().unwrap_or_default().into(),
         icon: opts.get("tooltipicon").cloned().unwrap_or_default(),
         width,
-        balloon: opts.get("tooltiptype").is_some_and(|s| s == "1"),
+        balloon: crate::section::enabled(opts, "tooltiptype"),
     }))
 }
 

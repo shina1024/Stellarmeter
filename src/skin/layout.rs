@@ -35,9 +35,9 @@ impl Frame {
         Ok(Self {
             background: (width, height),
             fixed: (fixed("skinwidth")?, fixed("skinheight")?),
-            dynamic: opts.get("dynamicwindowsize").is_some_and(|v| v == "1"),
+            dynamic: crate::section::enabled(opts, "dynamicwindowsize"),
             initial: true,
-            accurate: syntax_v2 || opts.get("accuratetext").is_some_and(|v| v == "1"),
+            accurate: syntax_v2 || crate::section::enabled(opts, "accuratetext"),
         })
     }
 }

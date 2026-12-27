@@ -301,9 +301,7 @@ impl Ini {
         self.syntax_v2
             || self
                 .resolve("rainmeter")
-                .ok()
-                .and_then(|options| options.get("accuratetext").map(|value| value == "1"))
-                .unwrap_or(false)
+                .is_ok_and(|options| crate::section::enabled(&options, "accuratetext"))
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {

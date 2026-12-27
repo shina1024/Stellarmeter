@@ -1,6 +1,6 @@
 use super::Fit;
 use crate::{ini::Options, raster};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use gpui::RenderImage;
 use image::RgbaImage;
 use std::{ops::Range, path::PathBuf, sync::Arc, time::SystemTime};
@@ -34,18 +34,12 @@ pub struct Svg {
 
 impl Svg {
     pub fn parse(opts: &Options, width: &mut f32, height: &mut f32) -> Result<Self> {
-        let fit = match opts.get("preserveaspectratio").map(String::as_str) {
-            None | Some("0") => Fit::Fill,
-            Some("1") => Fit::Contain,
-            Some("2") => Fit::Cover,
-            Some(value) => bail!("invalid PreserveAspectRatio {value}"),
-        };
+        let fit = Fit::parse(opts)?;
         let attributes = parse_attributes(opts)?;
         let raw = opts.get("svgimage").map_or("", |value| value.trim());
         if raw.is_empty() {
             ensure!(
-                opts.get("dynamicvariables")
-                    .is_some_and(|value| value == "1"),
+                crate::section::enabled(opts, "dynamicvariables"),
                 "missing SVGImage"
             );
             *width = width.max(1.);
@@ -80,9 +74,7 @@ impl Svg {
     }
 
     pub fn update(&mut self, opts: &Options, size: (f32, f32)) -> Result<bool> {
-        let dynamic = opts
-            .get("dynamicvariables")
-            .is_some_and(|value| value == "1");
+        let dynamic = crate::section::enabled(opts, "dynamicvariables");
         if opts
             .get("svgimage")
             .is_none_or(|value| value.trim().is_empty())
@@ -449,6 +441,13 @@ mod tests {
         )?;
         assert_eq!(pixel(&cover, 1, 0), [0, 255, 0, 255]);
         assert_eq!(pixel(&cover, 1, 9), [0, 255, 0, 255]);
+        for (mode, alpha) in [("(1+1)", 255), ("-1", 0), ("(1)", 0)] {
+            let (image, _, _) = parse(
+                raw,
+                &[("w", "20"), ("h", "10"), ("preserveaspectratio", mode)],
+            )?;
+            assert_eq!(pixel(&image, 1, 0)[3], alpha);
+        }
         Ok(())
     }
 

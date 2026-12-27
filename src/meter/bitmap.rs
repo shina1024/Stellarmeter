@@ -50,8 +50,8 @@ impl Bitmap {
             "invalid BitmapFrames or BitmapTransitionFrames"
         );
         let strip = Strip::parse(opts, "bitmapimage", count as u32)?;
-        let extend = opts.get("bitmapextend").is_some_and(|s| s == "1");
-        let zero = opts.get("bitmapzeroframe").is_some_and(|s| s == "1");
+        let extend = crate::section::enabled(opts, "bitmapextend");
+        let zero = crate::section::enabled(opts, "bitmapzeroframe");
         let digits = integer("bitmapdigits", 0)?;
         let separation = integer("bitmapseparation", 0)?;
         ensure!((0..=1024).contains(&digits), "invalid BitmapDigits");

@@ -43,7 +43,7 @@ pub fn decode(path: &Path, orient: bool) -> Result<RgbaImage> {
 }
 
 pub fn load(path: &Path, opts: &Options) -> Result<RgbaImage> {
-    let orient = opts.get("useexiforientation").is_some_and(|s| s == "1");
+    let orient = crate::section::enabled(opts, "useexiforientation");
     let pixels = decode(path, orient).with_context(|| path.display().to_string())?;
     process(pixels, opts)
 }
