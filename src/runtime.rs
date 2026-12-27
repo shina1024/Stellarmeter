@@ -25,6 +25,7 @@ pub struct Effects {
     pub keys: Vec<crate::desktop::keys::Key>,
     pub window_messages: Vec<crate::measure::window::SendRequest>,
     pub recycle: Vec<crate::recycle::RecycleCommand>,
+    pub udisk: Vec<crate::measure::udisk::Command>,
     pub mouse_capture: Vec<crate::measure::MouseCaptureCommand>,
     pub editor: Option<Box<crate::editor::Prompt>>,
     pub context_menu: Option<crate::desktop::menu::Kind>,
@@ -363,6 +364,10 @@ impl Skin {
             return Ok(true);
         }
         if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(name)? {
+            return Ok(true);
+        }
+        if let Some(command) = self.measures.udisk_command(name, action)? {
+            work.effects.udisk.push(command);
             return Ok(true);
         }
         if let Some(key) = self.measures.media_key_command(name, action)? {

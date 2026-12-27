@@ -79,14 +79,37 @@ fn menu_position(area: Area) -> Result<(i32, i32)> {
     })
 }
 
-pub(super) fn show(path: &Path, hwnd: HWND, area: Area) -> Result<()> {
-    let _com = crate::com::Com::enter_sta()?;
-    let (x, y) = menu_position(area)?;
+fn item_menu(path: &Path) -> Result<IContextMenu> {
     let name = HSTRING::from(path.as_os_str());
     // SAFETY: name lives through the call and COM is initialized on this thread.
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(&name, None) }?;
     // SAFETY: item is a live shell item and BHID_SFUIObject requests its context menu handler.
     let menu: IContextMenu = unsafe { item.BindToHandler(None, &BHID_SFUIObject) }?;
+    Ok(menu)
+}
+
+pub(crate) fn drive_verb(letter: char, eject: bool) -> Result<()> {
+    let _com = crate::com::Com::enter_sta()?;
+    let root = format!("{letter}:\\");
+    let menu = item_menu(Path::new(&root)).map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    let info = CMINVOKECOMMANDINFO {
+        cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+        lpVerb: if eject {
+            PCSTR(c"Eject".as_ptr().cast())
+        } else {
+            PCSTR(c"open".as_ptr().cast())
+        },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the verb is a static C string and the shell interface stays in its COM apartment.
+    unsafe { menu.InvokeCommand(&info) }.map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+pub(super) fn show(path: &Path, hwnd: HWND, area: Area) -> Result<()> {
+    let _com = crate::com::Com::enter_sta()?;
+    let (x, y) = menu_position(area)?;
+    let menu = item_menu(path)?;
     // SAFETY: CreatePopupMenu takes no pointers and returns a new menu handle.
     let hmenu = unsafe { CreatePopupMenu() }?;
     let result = track_and_invoke(&menu, hmenu, hwnd, x, y);

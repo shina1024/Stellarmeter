@@ -892,6 +892,21 @@ impl Measures {
         })
     }
 
+    pub(crate) fn udisk_command(
+        &self,
+        name: &str,
+        action: &str,
+    ) -> Result<Option<super::udisk::Command>> {
+        for (section, measure) in &self.entries {
+            if section.name.eq_ignore_ascii_case(name)
+                && let Source::UDisk(disks) = &measure.source
+            {
+                return disks.command(action).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
     pub fn media_key_command(
         &self,
         name: &str,

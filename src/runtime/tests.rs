@@ -33,6 +33,33 @@ fn example() -> Result<Skin> {
 }
 
 #[test]
+fn udisk_actions_are_queued_for_the_host_permission_check() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"[Variables]
+d1=G
+[MeasureUDisk]
+Measure=Plugin
+Plugin=UDisk
+Drive=Removable
+Mode=MultiThread
+[Remove]
+Meter=String
+Text=Eject
+LeftMouseUpAction=[!CommandMeasure MeasureUDisk "Remove_#d1#:"]
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.measures.validate_plugins()?;
+    assert!(skin.tick(morning())?.udisk.is_empty());
+    let action = skin.layers[0].section.options["leftmouseupaction"].clone();
+    assert!(action.contains("Remove_G:"), "{action}");
+    let effects = skin.execute(&action, "remove", morning())?;
+    assert_eq!(effects.udisk.len(), 1);
+    assert!(effects.udisk[0].background);
+    Ok(())
+}
+
+#[test]
 fn frosted_glass_commands_and_dynamic_options_follow_the_skin() -> Result<()> {
     use crate::measure::Blur;
     let ini = crate::ini::Ini::parse(

@@ -1,4 +1,5 @@
 mod menu;
+pub(crate) use menu::drive_verb;
 
 use anyhow::{Context, Result, ensure};
 use gpui::App;

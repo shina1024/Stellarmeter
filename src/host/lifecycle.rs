@@ -100,6 +100,20 @@ impl Widget {
                 eprintln!("WindowMessage: {error:#}");
             }
         }
+        for command in effects.udisk.drain(..) {
+            if !self.flags.allow_launch {
+                eprintln!("UDisk action blocked. Enable --allow-launch for trusted skins.");
+            } else if command.background {
+                cx.background_spawn(async move {
+                    if let Err(error) = command.execute() {
+                        eprintln!("UDisk: {error:#}");
+                    }
+                })
+                .detach();
+            } else if let Err(error) = command.execute() {
+                eprintln!("UDisk: {error:#}");
+            }
+        }
         for command in effects.recycle.drain(..) {
             if !self.flags.allow_launch {
                 eprintln!("Recycle Bin action blocked. Enable --allow-launch for trusted skins.");

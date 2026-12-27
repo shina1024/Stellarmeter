@@ -63,6 +63,7 @@ use web::Web;
 pub use web::{Request, Response};
 mod calc;
 mod storage;
+pub(crate) mod udisk;
 use crate::{
     formula::number,
     ini::{Ini, Options},
@@ -86,6 +87,7 @@ enum Source {
     CursorColor(cursor_color::CursorColor),
     HotKey(hotkey::HotKey),
     ThreadsPerCore,
+    UDisk(udisk::Removable),
     SysColor(syscolor::SysColor),
     FrostedGlass(Blur),
     Chameleon(Box<chameleon::Chameleon>),
@@ -221,6 +223,7 @@ impl Source {
         match plugin_name(opts.get("plugin")?).as_str() {
             "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
             "hotkey" => return hotkey::HotKey::parse(opts).map(Self::HotKey),
+            "udisk" => return udisk::Removable::parse(opts).map(Self::UDisk),
             "frostedglass" => return Some(Self::FrostedGlass(Blur::parse(opts))),
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
             "chameleon" => {
@@ -387,6 +390,7 @@ impl Measure {
                 return Ok(reading);
             }
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
+            Source::UDisk(disks) => disks.read(&mut text),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
                 let (value, palette) = color.read(frame.ini, values, &mut text);
