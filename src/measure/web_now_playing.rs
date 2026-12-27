@@ -4,10 +4,7 @@ mod tests;
 use crate::ini::{Ini, Options};
 use anyhow::{Context, Result, bail};
 use server::Hub;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 const FIELDS: [&str; 26] = [
     "port",
@@ -225,9 +222,7 @@ impl Access {
 pub(super) struct Measure {
     kind: &'static str,
     id: Option<usize>,
-    default_cover: String,
-    cover_path: Option<PathBuf>,
-    last_export: Option<(PathBuf, bool)>,
+    artwork: super::artwork::Artwork,
     pub access: Access,
 }
 
@@ -261,21 +256,14 @@ impl Measure {
         Some(Self {
             kind,
             id: opts.get("playerid").and_then(|v| v.parse().ok()),
-            default_cover: opts.get("defaultpath").cloned().unwrap_or_default(),
-            cover_path: opts
-                .get("coverpath")
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from),
-            last_export: None,
+            artwork: super::artwork::Artwork::parse(opts, "WebNowPlaying"),
             access: Access::default(),
         })
     }
 
     pub fn inherit(&mut self, previous: &mut Self) {
         self.access = previous.access.clone();
-        if self.cover_path == previous.cover_path {
-            self.last_export = previous.last_export.take();
-        }
+        self.artwork.inherit(&mut previous.artwork);
     }
 
     fn service(&self, allowed: bool) -> Option<Arc<Hub>> {
@@ -289,42 +277,6 @@ impl Measure {
             return None;
         }
         Some(hub.get_or_insert_with(Hub::shared).clone())
-    }
-
-    fn cover_name(&mut self, ini: &Ini, write: bool, source: Option<&Path>) -> String {
-        let dir = Path::new(ini.variable("currentpath").unwrap_or_default());
-        let Some(source) = source else {
-            self.last_export = None;
-            return if self.default_cover.is_empty() {
-                String::new()
-            } else {
-                dir.join(&self.default_cover).display().to_string()
-            };
-        };
-        if write && let Some(name) = &self.cover_path {
-            let display = dir.join(name);
-            if let Some((last, saved)) = &self.last_export
-                && last == source
-            {
-                if !saved {
-                    return source.display().to_string();
-                }
-                if display.is_file() {
-                    return display.display().to_string();
-                }
-            }
-            let result = export_cover(ini, source, name);
-            self.last_export = Some((source.to_owned(), result.is_ok()));
-            match result {
-                Ok(()) => return display.display().to_string(),
-                Err(error) => crate::debug::push_log(
-                    "Warning",
-                    "WebNowPlaying",
-                    format!("CoverPath: {error:#}"),
-                ),
-            }
-        }
-        source.display().to_string()
     }
 
     pub fn read(
@@ -367,8 +319,11 @@ impl Measure {
             "cover" => {
                 let cover = player.cover.clone();
                 drop(state);
-                *text =
-                    Some(self.cover_name(ini, write, cover.as_deref().map(|path| path.as_ref())));
+                *text = Some(self.artwork.name(
+                    ini,
+                    write,
+                    cover.as_deref().map(|path| path.as_ref()),
+                ));
                 0.
             }
             "position" | "duration" | "remaining" => {
@@ -416,20 +371,4 @@ impl Measure {
         let (event, value) = session.player.event(action)?;
         session.send(event, value).context("WebNowPlaying command")
     }
-}
-
-fn export_cover(ini: &Ini, source: &Path, name: &Path) -> Result<()> {
-    let format = image::ImageFormat::from_path(name)?;
-    anyhow::ensure!(
-        matches!(
-            format,
-            image::ImageFormat::Png
-                | image::ImageFormat::Jpeg
-                | image::ImageFormat::WebP
-                | image::ImageFormat::Bmp
-        ),
-        "unsupported artwork format"
-    );
-    let path = crate::persist::destination(ini, name, false)?;
-    crate::persist::replace(&path, &std::fs::read(source)?)
 }

@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 use std::{
     net::{TcpListener, TcpStream},
     time::{Duration, Instant},
@@ -174,23 +175,26 @@ fn cover_paths_respect_permissions_and_follow_dynamic_reloads() -> Result<()> {
     ]);
     let mut m = Measure::parse(&opts).unwrap();
     assert_eq!(
-        Path::new(&m.cover_name(&ini, true, None)),
+        Path::new(&m.artwork.name(&ini, true, None)),
         dir.join("waiting.png")
     );
     let source = temp.path().join("source.png");
     image::RgbaImage::new(16, 12).save(&source)?;
     let destination = dir.join("album.png");
-    assert_eq!(Path::new(&m.cover_name(&ini, false, Some(&source))), source);
+    assert_eq!(
+        Path::new(&m.artwork.name(&ini, false, Some(&source))),
+        source
+    );
     assert!(!destination.exists());
     assert_eq!(
-        Path::new(&m.cover_name(&ini, true, Some(&source))),
+        Path::new(&m.artwork.name(&ini, true, Some(&source))),
         destination
     );
     assert_eq!(image::image_dimensions(&destination)?, (16, 12));
     let mut next = Measure::parse(&opts).unwrap();
     next.inherit(&mut m);
     std::fs::remove_file(&destination)?;
-    next.cover_name(&ini, true, Some(&source));
+    next.artwork.name(&ini, true, Some(&source));
     assert_eq!(image::image_dimensions(&destination)?, (16, 12));
     for invalid in ["outside.png", "settings.ini"] {
         let target = if invalid.ends_with(".png") {
@@ -203,7 +207,7 @@ fn cover_paths_respect_permissions_and_follow_dynamic_reloads() -> Result<()> {
         let mut denied = Measure::parse(&opts).unwrap();
         denied.inherit(&mut next);
         assert_eq!(
-            Path::new(&denied.cover_name(&ini, true, Some(&source))),
+            Path::new(&denied.artwork.name(&ini, true, Some(&source))),
             source
         );
         assert!(!target.exists());

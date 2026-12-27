@@ -1,8 +1,8 @@
 use super::Player;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
@@ -229,24 +229,6 @@ impl Hub {
     }
 }
 
-fn cover(bytes: &[u8]) -> Result<tempfile::TempPath> {
-    let format = image::guess_format(bytes)?;
-    ensure!(
-        matches!(
-            format,
-            image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
-        ),
-        "unsupported cover image"
-    );
-    let mut file = tempfile::Builder::new()
-        .suffix(&format!(".{}", format.extensions_str()[0]))
-        .tempfile()?;
-    file.write_all(bytes)?;
-    let (width, height) = image::image_dimensions(file.path())?;
-    crate::raster::check_size(width, height)?;
-    Ok(file.into_temp_path())
-}
-
 fn serve(hub: &Weak<Hub>, client: u64, stream: TcpStream) -> Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -299,7 +281,7 @@ fn serve(hub: &Weak<Hub>, client: u64, stream: TcpStream) -> Result<()> {
             Message::Binary(data) if data.len() > 4 => {
                 let port = u32::from_le_bytes(data[..4].try_into()?);
                 if (pending.len() < 8 || pending.contains_key(&port))
-                    && let Ok(path) = cover(&data[4..])
+                    && let Ok(path) = super::super::artwork::store(&data[4..])
                 {
                     pending.insert(port, path);
                 }

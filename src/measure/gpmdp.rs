@@ -1,4 +1,7 @@
-use crate::{ini::Options, section::enabled};
+use crate::{
+    ini::{Ini, Options},
+    section::enabled,
+};
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -20,6 +23,9 @@ struct Playback {
     commands: Option<SyncSender<Value>>,
     authorized: bool,
     track: Value,
+    cover_url: String,
+    cover: Option<Arc<tempfile::TempPath>>,
+    pending: Option<thread::JoinHandle<Result<tempfile::TempPath>>>,
     queue: Vec<Value>,
     current_index: usize,
     full_theme: bool,
@@ -34,6 +40,31 @@ struct Playback {
 }
 
 impl Playback {
+    fn artwork(&mut self) -> Option<Arc<tempfile::TempPath>> {
+        let url = self.track["albumArt"].as_str().unwrap_or_default();
+        if let Some(pending) = &self.pending {
+            if !pending.is_finished() {
+                return None;
+            }
+            self.cover = self.pending.take()?.join().ok()?.ok().map(Arc::new);
+        }
+        if self.cover_url != url {
+            self.cover_url = url.to_owned();
+            self.cover = None;
+            if !url.is_empty() {
+                let url = url.to_owned();
+                self.pending = thread::Builder::new()
+                    .name("GPMDP artwork".into())
+                    .spawn(move || {
+                        let bytes = super::web::Request::http_bytes(&url)?;
+                        super::artwork::store(&bytes)
+                    })
+                    .ok();
+            }
+        }
+        self.cover.clone()
+    }
+
     fn locate_track(&mut self) {
         if let Some((index, _)) = self
             .queue
@@ -283,6 +314,7 @@ pub(super) struct Measure {
     no_zero: bool,
     queue_location: i16,
     queue_type: String,
+    artwork: super::artwork::Artwork,
     service: Option<Arc<Shared>>,
 }
 
@@ -295,6 +327,7 @@ impl Measure {
                 | "artist"
                 | "album"
                 | "coverwebaddress"
+                | "cover"
                 | "position"
                 | "duration"
                 | "progress"
@@ -314,6 +347,7 @@ impl Measure {
         }
         Some(Self {
             kind,
+            artwork: super::artwork::Artwork::parse(opts, "GPMDPPlugin"),
             decimal: enabled(opts, "asdecimal"),
             millis: enabled(opts, "includems"),
             no_zero: enabled(opts, "disableleadingzero"),
@@ -347,6 +381,7 @@ impl Measure {
     }
 
     pub fn inherit(&mut self, previous: &mut Self) {
+        self.artwork.inherit(&mut previous.artwork);
         self.service = previous.service.take();
     }
 
@@ -405,8 +440,24 @@ impl Measure {
         raw
     }
 
-    pub fn read(&mut self, allowed: bool, text: &mut Option<String>) -> (f64, f64) {
+    pub fn read(
+        &mut self,
+        allowed: bool,
+        ini: &Ini,
+        write: bool,
+        text: &mut Option<String>,
+    ) -> (f64, f64) {
         let service = self.connection(allowed);
+        if self.kind == "cover" {
+            let cover = service
+                .as_ref()
+                .and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).artwork());
+            *text = Some(
+                self.artwork
+                    .name(ini, write, cover.as_deref().map(|p| p.as_ref())),
+            );
+            return (0., 1.);
+        }
         let state = service
             .as_ref()
             .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()));

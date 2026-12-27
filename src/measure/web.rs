@@ -124,6 +124,31 @@ pub enum Response {
 }
 
 impl Request {
+    fn plain(url: Url) -> Self {
+        Self {
+            url,
+            pattern: None,
+            json: false,
+            user_agent: DEFAULT_USER_AGENT.into(),
+            headers: Vec::new(),
+            download: None,
+            proxy: ProxySetting::Auto,
+            flags: FetchFlags::default(),
+            code_page: 0,
+            debug: 0,
+            debug_file: None,
+        }
+    }
+
+    pub(super) fn http_bytes(raw: &str) -> Result<Vec<u8>> {
+        let url = Url::parse(raw)?;
+        ensure!(
+            matches!(url.scheme(), "http" | "https"),
+            "expected HTTP artwork URL"
+        );
+        Self::plain(url).read_bytes()
+    }
+
     pub fn fetch(&self) -> Result<Response> {
         if let Some(target) = &self.download {
             return Ok(match self.download_bytes(target) {
@@ -1105,17 +1130,8 @@ impl Web {
             "unsupported download protocol"
         );
         Ok(Request {
-            url,
-            pattern: None,
-            json: false,
-            user_agent: DEFAULT_USER_AGENT.into(),
-            headers: Vec::new(),
             download: Some(self.download_target()),
-            proxy: ProxySetting::Auto,
-            flags: FetchFlags::default(),
-            code_page: 0,
-            debug: 0,
-            debug_file: None,
+            ..Request::plain(url)
         })
     }
 

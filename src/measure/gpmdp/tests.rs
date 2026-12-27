@@ -8,6 +8,73 @@ fn measure(kind: &str, state: &Arc<Shared>) -> Measure {
 }
 
 #[test]
+fn artwork_downloads_once_and_exports_only_with_permission() -> Result<()> {
+    use std::io::{Read, Write};
+    use std::path::Path;
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join(r"Skins\Player");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("Main.ini");
+    std::fs::write(&path, "[Rainmeter]\nUpdate=100")?;
+    let ini = Ini::load(&path, None)?;
+    let state = Arc::new(Shared::default());
+    let mut m = Measure::parse(&Options::from([
+        ("playerinfo".into(), "Cover".into()),
+        ("coverpath".into(), "album.png".into()),
+        ("defaultpath".into(), "waiting.png".into()),
+    ]))
+    .unwrap();
+    m.service = Some(state.clone());
+    let mut text = None;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let url = format!("http://{}/art", listener.local_addr()?);
+    state.lock().unwrap().track = json!({"albumArt":url});
+    m.read(true, &ini, false, &mut text);
+    let waiting = dir.join("waiting.png");
+    assert_eq!(text.as_deref().map(Path::new), Some(waiting.as_path()));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 3).write_to(&mut png, image::ImageFormat::Png)?;
+    let bytes = png.into_inner();
+    listener.set_nonblocking(true)?;
+    let start = Instant::now();
+    let mut sent = false;
+    loop {
+        ensure!(start.elapsed() < Duration::from_secs(5), "cover timed out");
+        if let Ok((mut stream, _)) = listener.accept() {
+            assert!(!sent);
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut request = [0; 2048];
+            assert!(stream.read(&mut request)? > 0);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            )?;
+            stream.write_all(&bytes)?;
+            sent = true;
+        }
+        m.read(true, &ini, false, &mut text);
+        if text.as_deref().map(Path::new) != Some(waiting.as_path()) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sent);
+    assert_eq!(std::fs::read(text.as_ref().unwrap())?, bytes);
+    let destination = dir.join("album.png");
+    assert!(!destination.exists());
+    m.read(true, &ini, true, &mut text);
+    assert_eq!(text.as_deref().map(Path::new), Some(destination.as_path()));
+    assert_eq!(std::fs::read(destination)?, bytes);
+    state.lock().unwrap().track = Value::Null;
+    m.read(true, &ini, true, &mut text);
+    assert_eq!(text.as_deref().map(Path::new), Some(waiting.as_path()));
+    assert!(super::super::web::Request::http_bytes("file:///C:/untrusted").is_err());
+    Ok(())
+}
+
+#[test]
 fn queue_follows_current_track_and_sets_song_by_index_or_offset() -> Result<()> {
     let state = Arc::new(Shared::default());
     let first = json!({"index":1,"title":"First","artist":"A","duration":62100});
@@ -25,7 +92,7 @@ fn queue_follows_current_track_and_sets_song_by_index_or_offset() -> Result<()> 
         .unwrap();
         m.service = Some(state.clone());
         let mut text = None;
-        m.read(true, &mut text);
+        m.read(true, &Ini::default(), false, &mut text);
         text.unwrap()
     };
     for frames in [[queue.clone(), track.clone()], [track, queue]] {
@@ -90,7 +157,7 @@ fn player_socket_supplies_track_time_and_accepts_relative_commands() -> Result<(
     }
     let read = |kind| {
         let mut text = None;
-        let (number, max) = measure(kind, &state).read(true, &mut text);
+        let (number, max) = measure(kind, &state).read(true, &Ini::default(), false, &mut text);
         (number, max, text)
     };
     assert_eq!(read("ConnectionStatus").0, 1.);
@@ -114,7 +181,10 @@ fn player_socket_supplies_track_time_and_accepts_relative_commands() -> Result<(
     position.millis = true;
     position.no_zero = true;
     let mut text = None;
-    assert_eq!(position.read(true, &mut text).0, 62.5);
+    assert_eq!(
+        position.read(true, &Ini::default(), false, &mut text).0,
+        62.5
+    );
     assert_eq!(text.as_deref(), Some("1:02"));
     for (action, expected) in [
         (
@@ -154,7 +224,7 @@ fn offline_and_incompatible_player_connections_do_not_expose_metadata() -> Resul
     drop(player);
     let mut m = measure("Title", &state);
     let mut text = None;
-    m.read(false, &mut text);
+    m.read(false, &Ini::default(), false, &mut text);
     assert_eq!(text.as_deref(), Some(""));
     assert!(m.service.is_none());
     Ok(())

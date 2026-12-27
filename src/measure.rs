@@ -1,4 +1,5 @@
 mod advanced_cpu;
+mod artwork;
 mod audio;
 mod audio_level;
 mod average;
@@ -403,7 +404,9 @@ impl Measure {
             Source::WebNowPlaying(player) => {
                 player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
             }
-            Source::Gpmdp(player) => player.read(frame.allow_web, &mut text),
+            Source::Gpmdp(player) => {
+                player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
+            }
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
                 let (value, palette) = color.read(frame.ini, values, &mut text);
