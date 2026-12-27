@@ -36,7 +36,7 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     let mut packet = 42u32.to_le_bytes().to_vec();
     packet.extend(bytes.into_inner());
     ws.send(Message::Binary(packet.into()))?;
-    ws.send(Message::text(r"0 42 42|Browser|A\|B|Artist|Album|https://example.test/cover|0|72|240|50|0|1|0|0|7|1|1|1|1|1|"))?;
+    ws.send(Message::text(r"0 42 42|Browser|A\|B|Artist|Album|https://example.test/cover|0|72.89|240.31|50|0|1|0|0|7|1|1|1|1|1|1|1|1|"))?;
     wait_for(|| hub.lock().players.len() == 1);
     let measure = |kind: &str| {
         let m = Measure::parse(&Options::from([("playertype".into(), kind.into())])).unwrap();
@@ -93,11 +93,20 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
     let mut title = None;
     specific.read(true, &Ini::default(), false, &mut title);
     assert_eq!(title.as_deref(), Some("Paused"));
+    specific.command("Play", true)?;
     for (action, expected) in [
         ("PlayPause", "0 1"),
         ("Next", "2 0"),
         ("SetPosition +20", "3 120"),
         ("SetVolume -5", "4 45"),
+        ("SetVolume -5", "4 40"),
+        ("ToggleThumbsUp", "5 5"),
+        ("ToggleThumbsUp", "5 0"),
+        ("ToggleThumbsDown", "5 1"),
+        ("ToggleThumbsDown", "5 0"),
+        ("Repeat", "6 2"),
+        ("Repeat", "6 4"),
+        ("Shuffle", "7 1"),
     ] {
         measure("State").command(action, true)?;
         let frame = ws.read()?;
@@ -108,7 +117,8 @@ fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()
         );
     }
     ws.send(Message::text("1 42 ||\u{1}||||1|120|"))?;
-    wait_for(|| read("Position").0 == 120.);
+    wait_for(|| read("Title").2.as_deref() == Some(""));
+    assert_eq!(read("Position").0, 120.);
     assert_eq!(read("Title").2.as_deref(), Some(""));
     assert_eq!(read("Artist").2.as_deref(), Some("Artist"));
     assert_eq!(read("State").0, 2.);

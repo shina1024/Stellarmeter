@@ -92,7 +92,13 @@ impl Player {
     }
 
     fn number(&self, index: usize) -> i64 {
-        self.fields[index].parse::<i64>().unwrap_or_default().max(0)
+        self.fields[index]
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .parse::<i64>()
+            .unwrap_or_default()
+            .max(0)
     }
 
     fn priority(&self) -> (bool, bool, i64) {
@@ -144,6 +150,8 @@ impl Player {
             ),
             "setvolume" => (4, adjust(self.number(9) as f64, 100.)?),
             "setrating" => (5, adjust(self.number(10) as f64, 5.)?),
+            "togglethumbsup" => (5, if self.number(10) == 5 { 0 } else { 5 }),
+            "togglethumbsdown" => (5, if self.number(10) == 1 { 0 } else { 1 }),
             "repeat" | "togglerepeat" | "togglerepeatmode" => {
                 let mut mode = self.number(11);
                 for _ in 0..3 {
@@ -398,8 +406,11 @@ impl Measure {
         let Some(hub) = self.service(allowed) else {
             return Ok(());
         };
-        let state = hub.lock();
-        let Some(session) = state.select(self.id) else {
+        let mut state = hub.lock();
+        let Some(id) = self.id.or_else(|| state.active_id()) else {
+            return Ok(());
+        };
+        let Some(session) = state.players.get_mut(&id) else {
             return Ok(());
         };
         let (event, value) = session.player.event(action)?;

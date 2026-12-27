@@ -20,17 +20,26 @@ use tungstenite::{
 
 pub(super) struct Session {
     client: u64,
-    port: u32,
+    port: u64,
     pub player: Player,
     commands: SyncSender<String>,
 }
 
 impl Session {
-    pub fn send(&self, event: usize, value: i64) -> Result<()> {
+    pub fn send(&mut self, event: usize, value: i64) -> Result<()> {
+        if self.player.number(15 + event) == 0 {
+            return Ok(());
+        }
         static EVENT_ID: AtomicU32 = AtomicU32::new(1);
         let id = EVENT_ID.fetch_add(1, Ordering::Relaxed);
         self.commands
             .try_send(format!("{} {id} {event} {value}", self.port))?;
+        match event {
+            0 => self.player.fields[6] = value.to_string(),
+            3 => self.player.fields[7] = value.to_string(),
+            4..=7 => self.player.fields[event + 5] = value.to_string(),
+            _ => {}
+        }
         Ok(())
     }
 }
@@ -72,7 +81,7 @@ impl State {
         }
     }
 
-    fn find(&self, client: u64, port: u32) -> Option<usize> {
+    fn find(&self, client: u64, port: u64) -> Option<usize> {
         self.players
             .iter()
             .find_map(|(&id, s)| (s.client == client && s.port == port).then_some(id))
@@ -87,14 +96,15 @@ impl State {
     ) -> Option<()> {
         let mut parts = msg.splitn(3, ' ');
         let kind = parts.next()?;
-        let port = parts.next()?.parse().ok()?;
+        let port = parts.next()?.parse::<u64>().ok()?;
+        let cover_id = port as u32;
         let existing = self.find(client, port);
         match kind {
             "0" => {
                 let data = parts.next()?;
                 let id = existing.or_else(|| (0..64).find(|id| !self.players.contains_key(id)))?;
                 let mut player = Player::default();
-                player.update(data, || pending.remove(&port));
+                player.update(data, || pending.remove(&cover_id));
                 self.players.insert(
                     id,
                     Session {
@@ -109,9 +119,9 @@ impl State {
                 .players
                 .get_mut(&existing?)?
                 .player
-                .update(parts.next()?, || pending.remove(&port)),
+                .update(parts.next()?, || pending.remove(&cover_id)),
             "2" => {
-                pending.remove(&port);
+                pending.remove(&cover_id);
                 self.players.remove(&existing?);
             }
             _ => return None,
@@ -259,4 +269,29 @@ fn serve(hub: &Weak<Hub>, client: u64, stream: TcpStream) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_tab_ids_keep_full_precision_while_cover_headers_use_low_bits() -> Result<()> {
+        let mut state = State::default();
+        let (sender, receiver) = mpsc::sync_channel(2);
+        let cover = tempfile::NamedTempFile::new()?.into_temp_path();
+        let mut pending = HashMap::from([(42, cover)]);
+        let id = (1u64 << 32) + 42;
+        let add = format!("0 {id} {id}|Browser|Title|||test:cover|0|1|2|30|0|1|0|0|1|1|");
+        state.receive(1, &sender, &add, &mut pending).unwrap();
+        let session = state.players.get_mut(&0).unwrap();
+        assert!(session.player.cover.is_some());
+        session.send(0, 1)?;
+        assert!(receiver.try_recv()?.starts_with(&format!("{id} ")));
+        state
+            .receive(1, &sender, &format!("2 {id}"), &mut pending)
+            .unwrap();
+        assert!(state.players.is_empty());
+        Ok(())
+    }
 }
