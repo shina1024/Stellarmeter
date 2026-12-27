@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, HashMap},
     io::{ErrorKind, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicU32, Ordering},
@@ -146,12 +146,52 @@ impl Hub {
         }
         let service = Arc::new(Self::default());
         *current = Arc::downgrade(&service);
-        let result = TcpListener::bind((Ipv4Addr::LOCALHOST, 8974))
-            .and_then(|listener| service.listen(listener));
-        if let Err(error) = result {
+        if let Err(error) = service.bind((Ipv4Addr::LOCALHOST, 8974).into()) {
             crate::debug::push_log("Error", "WebNowPlaying", format!("localhost:8974: {error}"));
         }
         service
+    }
+
+    pub(super) fn bind(self: &Arc<Self>, addr: SocketAddr) -> std::io::Result<()> {
+        match TcpListener::bind(addr) {
+            Ok(listener) => return self.listen(listener),
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {}
+            Err(error) => return Err(error),
+        }
+        let hub = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("WebNowPlaying bind".into())
+            .spawn(move || {
+                // The previous skin's listener can still be shutting down during a refresh.
+                let mut delay = Duration::from_millis(50);
+                while hub.strong_count() > 0 {
+                    thread::sleep(delay);
+                    let Some(hub) = hub.upgrade() else { break };
+                    let result = TcpListener::bind(addr).and_then(|listener| hub.listen(listener));
+                    match result {
+                        Ok(()) => break,
+                        Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                            if delay == Duration::from_millis(50) {
+                                crate::debug::push_log(
+                                    "Warning",
+                                    "WebNowPlaying",
+                                    format!("{addr}: {error}, retrying"),
+                                );
+                            }
+                            delay = (delay * 2).min(Duration::from_secs(2));
+                        }
+                        Err(error) => {
+                            crate::debug::push_log(
+                                "Error",
+                                "WebNowPlaying",
+                                format!("{addr}: {error}"),
+                            );
+                            break;
+                        }
+                    }
+                }
+            })?;
+        Ok(())
     }
 
     pub(super) fn listen(self: &Arc<Self>, listener: TcpListener) -> std::io::Result<()> {

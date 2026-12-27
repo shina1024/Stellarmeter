@@ -18,6 +18,28 @@ fn wait_for(condition: impl Fn() -> bool) {
 }
 
 #[test]
+fn browser_listener_recovers_when_previous_skin_releases_port() -> Result<()> {
+    let previous = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = previous.local_addr()?;
+    let hub = Arc::new(Hub::default());
+    hub.bind(addr)?;
+    std::thread::sleep(Duration::from_millis(100));
+    drop(previous);
+    let start = Instant::now();
+    let stream = loop {
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(100)) {
+            Ok(stream) => break stream,
+            Err(error) if start.elapsed() >= Duration::from_secs(3) => return Err(error.into()),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let (mut ws, _) = tungstenite::client(format!("ws://{addr}/"), stream)?;
+    assert!(ws.read()?.to_text()?.ends_with("WNPLIB_REVISION 3"));
+    Ok(())
+}
+
+#[test]
 fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let addr = listener.local_addr()?;
