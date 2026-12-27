@@ -137,8 +137,43 @@ fn uptime_without_override_reads_the_system_counter_and_locale_is_available() ->
 }
 
 #[test]
+fn uptime_supports_windows_integer_formats_and_literal_escapes() -> Result<()> {
+    for (format, expected) in [
+        ("%1!+05i!|%1!-5i!|%1! 5i!", "+0015|15   |   15"),
+        ("%1!#05X!|%1!#o!|%1!08x!", "0X00F|017|0000000f"),
+        ("%1!5.3u!|%1!#6.4o!|%1!+08.4i!", "  015|  0017|   +0015"),
+        ("A%2!.0i!B%b%!.%.%%", "AB !..%"),
+        ("%1!*i!|%1!li!|%1!hu!", "              0|15|15"),
+        ("%2!*.*i!", "00000000000000000000000001"),
+        ("%3!i! %%4%0ignored", "2 %4"),
+    ] {
+        let skin = init(&format!(
+            "[Rainmeter]\n[U]\nMeasure=Uptime\nSecondsValue=93615\nFormat={format}\n[Label]\nMeter=String\nMeasureName=U"
+        ))?;
+        assert_eq!(
+            skin.measures.values["u"].text.as_deref(),
+            Some(expected),
+            "{format}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_format_is_a_load_error() {
-    for format in ["%7", "%1!10f!", "%1!900i!", "%2!i"] {
+    for format in [
+        "%7",
+        "%10!i!",
+        "%1!.+5i!",
+        "%1!10f!",
+        "%1!900i!",
+        "%2!i",
+        "%4!*d!",
+        "%3!*.*u!",
+        "%1!.999x!",
+        "%1!s!",
+        "%1!n!",
+    ] {
         assert!(
             init(&format!(
                 "[Rainmeter]\n[U]\nMeasure=Uptime\nFormat={format}\n[Label]\nMeter=String"
