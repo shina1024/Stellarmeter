@@ -10,6 +10,7 @@ mod cursor_color;
 mod dragdrop;
 mod events;
 mod frosted_glass;
+mod gpmdp;
 mod hotkey;
 pub(crate) use frosted_glass::Blur;
 pub(crate) mod files;
@@ -90,6 +91,7 @@ enum Source {
     ThreadsPerCore,
     UDisk(udisk::Removable),
     WebNowPlaying(web_now_playing::Measure),
+    Gpmdp(gpmdp::Measure),
     SysColor(syscolor::SysColor),
     FrostedGlass(Blur),
     Chameleon(Box<chameleon::Chameleon>),
@@ -225,6 +227,7 @@ impl Source {
         match plugin_name(opts.get("plugin")?).as_str() {
             "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
             "hotkey" => return hotkey::HotKey::parse(opts).map(Self::HotKey),
+            "gpmdpplugin" => return gpmdp::Measure::parse(opts).map(Self::Gpmdp),
             "udisk" => return udisk::Removable::parse(opts).map(Self::UDisk),
             "webnowplaying" => {
                 return web_now_playing::Measure::parse(opts).map(Self::WebNowPlaying);
@@ -397,6 +400,7 @@ impl Measure {
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::UDisk(disks) => disks.read(&mut text),
             Source::WebNowPlaying(player) => player.read(frame.allow_web, &mut text),
+            Source::Gpmdp(player) => player.read(frame.allow_web, &mut text),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
                 let (value, palette) = color.read(frame.ini, values, &mut text);
