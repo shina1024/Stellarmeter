@@ -152,6 +152,12 @@ impl Skin {
         if !commands.is_empty() {
             self.pending_commands.push((name, commands));
         }
+        let resized = if !reflow && let Some(measure) = measure {
+            self.measure_label(i, measure)?
+        } else {
+            false
+        };
+        let changed = changed || resized;
         if changed {
             if parent_changed {
                 self.link_meters()?;

@@ -233,6 +233,27 @@ fn malformed_margin_and_padding_options_report_errors() {
 }
 
 #[test]
+fn forced_meter_update_publishes_measured_bounds_before_actions_without_redrawing() -> Result<()> {
+    let mut skin = skin(
+        "[A]\nMeter=String\nX=50\nStringAlign=Center\nText=ABCD\nPadding=2,1,2,1\nOnUpdateAction=[!SetVariable Seen [A:W]]\n[B]\nMeter=String\nText=[A:XW]\nDynamicVariables=1",
+    )?;
+    skin.reflow(measure)?;
+    let effects = skin.execute_measured(
+        "[!SetOption A Text ABCDEF][!UpdateMeter A][!SetVariable Edge [A:XW]][!UpdateMeter B]",
+        "a",
+        clock(),
+        Some(&|label, text, wrap, _| measure(label, text, wrap)),
+    )?;
+    assert!(!effects.redraw);
+    assert_eq!(skin.ini.variable("seen"), Some("64"));
+    assert_eq!(skin.ini.variable("edge"), Some("82"));
+    assert_eq!(skin.layers[1].text, "82");
+    assert_eq!(skin.ini.meters["a"], [18, 0, 64, 17]);
+    skin.reflow(|_, _, _| unreachable!("label was measured during update"))?;
+    Ok(())
+}
+
+#[test]
 fn measured_sections_resolve_in_formulas_text_and_actions_before_the_next_tick() -> Result<()> {
     let mut skin = skin(
         r#"

@@ -104,6 +104,57 @@ impl Skin {
         Ok(())
     }
 
+    pub(super) fn measure_label(
+        &mut self,
+        i: usize,
+        measured: &crate::meter::TextMeasure<'_>,
+    ) -> Result<bool> {
+        let accurate = self.accurate_text();
+        let layer = &mut self.layers[i];
+        let before = (layer.meter.w, layer.meter.h);
+        let meter = &mut layer.meter;
+        if layer.needs_layout
+            && let Kind::String(label) = &meter.kind
+            && (label.auto_width || label.auto_height)
+        {
+            let label = meter
+                .edit
+                .as_ref()
+                .and_then(|e| e.placeholder())
+                .unwrap_or(label);
+            let [left, top, right, bottom] = meter.padding;
+            let inset = 2. * label.inset(accurate);
+            let width = if label.auto_width {
+                label.max_width
+            } else {
+                Some(meter.content_size().0)
+            };
+            let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
+            let (w, h) = measured(label, &layer.text, wrap, accurate)
+                .with_context(|| format!("measuring [{}]", layer.section.name))?;
+            let extent = |value: f32| {
+                if accurate {
+                    value.ceil()
+                } else {
+                    value.floor()
+                }
+            };
+            if label.auto_width {
+                meter.w = extent(w + inset)
+                    .max(1.)
+                    .min(label.max_width.unwrap_or(f32::MAX))
+                    + left
+                    + right;
+            }
+            if label.auto_height {
+                meter.h =
+                    extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
+            }
+        }
+        layer.needs_layout = false;
+        Ok(before != (meter.w, meter.h))
+    }
+
     pub fn reflow(
         &mut self,
         measure: impl Fn(&Label, &str, Option<f32>) -> Result<(f32, f32)>,
@@ -111,7 +162,6 @@ impl Skin {
         let measured =
             |label: &Label, text: &str, wrap: Option<f32>, _: bool| measure(label, text, wrap);
         let previous = (self.width, self.height);
-        let accurate = self.accurate_text();
         let mut changed_before = false;
         for i in self.placement_order() {
             let layer = &self.layers[i];
@@ -123,48 +173,8 @@ impl Skin {
             {
                 self.refresh_layer(i, true, Some(&measured))?;
             }
-            let layer = &mut self.layers[i];
-            layer.pending_layout = false;
-            let meter = &mut layer.meter;
-            if layer.needs_layout
-                && let Kind::String(label) = &meter.kind
-                && (label.auto_width || label.auto_height)
-            {
-                let label = meter
-                    .edit
-                    .as_ref()
-                    .and_then(|e| e.placeholder())
-                    .unwrap_or(label);
-                let [left, top, right, bottom] = meter.padding;
-                let inset = 2. * label.inset(accurate);
-                let width = if label.auto_width {
-                    label.max_width
-                } else {
-                    Some(meter.content_size().0)
-                };
-                let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
-                let (w, h) = measured(label, &layer.text, wrap, accurate)
-                    .with_context(|| format!("measuring [{}]", layer.section.name))?;
-                let extent = |value: f32| {
-                    if accurate {
-                        value.ceil()
-                    } else {
-                        value.floor()
-                    }
-                };
-                if label.auto_width {
-                    meter.w = extent(w + inset)
-                        .max(1.)
-                        .min(label.max_width.unwrap_or(f32::MAX))
-                        + left
-                        + right;
-                }
-                if label.auto_height {
-                    meter.h =
-                        extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
-                }
-            }
-            layer.needs_layout = false;
+            self.layers[i].pending_layout = false;
+            self.measure_label(i, &measured)?;
             changed_before |= self.place_meter(i)?;
         }
         if self.frame.initial || self.frame.dynamic {
