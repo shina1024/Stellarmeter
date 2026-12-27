@@ -3,50 +3,90 @@ use anyhow::{Context, Result, ensure};
 
 pub struct Prompt {
     pub name: String,
-    pub action: String,
+    pub action: InputAction,
     pub options: Options,
     pub remaining: Batch,
 }
 
+pub enum InputAction {
+    Variable(String),
+    Command(String),
+}
+
 pub struct Batch {
     pub name: String,
-    commands: std::vec::IntoIter<String>,
+    commands: std::vec::IntoIter<InputAction>,
 }
 
 impl Batch {
     pub fn new(skin: &mut Skin, name: String, batch: &str) -> Result<Self> {
-        let opts = options(skin, &name)?;
-        let commands = batch_commands(batch, opts)?.into_iter();
-        Ok(Self { name, commands })
+        let batch = batch.trim();
+        let commands = if !batch.is_empty()
+            && !batch.contains(char::is_whitespace)
+            && !batch.eq_ignore_ascii_case("ExecuteBatch")
+        {
+            vec![InputAction::Variable(batch.to_ascii_lowercase())]
+        } else {
+            batch_commands(batch, &skin.ini.resolve(&name)?)?
+                .into_iter()
+                .map(InputAction::Command)
+                .collect()
+        };
+        Ok(Self {
+            name,
+            commands: commands.into_iter(),
+        })
     }
 
-    pub fn next(&mut self) -> Result<Option<(String, Options)>> {
+    pub fn next(&mut self) -> Result<Option<(InputAction, Options)>> {
         self.commands
             .next()
-            .map(|raw| {
+            .map(|step| {
+                let InputAction::Command(raw) = step else {
+                    return Ok((step, Options::new()));
+                };
                 let (action, overrides) = split_overrides(&raw)?;
-                Ok((action.into(), overrides))
+                let mut command = action.to_owned();
+                for (offset, token) in action.to_ascii_lowercase().match_indices("$userinput$") {
+                    command.replace_range(offset..offset + token.len(), "$UserInput$");
+                }
+                Ok((InputAction::Command(command), overrides))
             })
             .transpose()
     }
 
-    pub fn prompt(self, action: String, overrides: Options, skin: &mut Skin) -> Result<Prompt> {
-        let mut opts = options(skin, &self.name)?.clone();
-        let commands = {
+    pub fn prompt(
+        self,
+        action: InputAction,
+        overrides: Options,
+        skin: &mut Skin,
+    ) -> Result<Prompt> {
+        let (opts, commands) = {
             let resolver = skin.measures.resolver(&skin.ini);
+            let mut opts = crate::section::resolve_with_custom(
+                &skin.ini,
+                &self.name,
+                &skin.measures.values,
+                Some(&resolver),
+            )?;
+            opts.retain(|_, value| !value.is_empty());
             for (key, value) in overrides {
-                opts.insert(
-                    key,
-                    crate::section::expand_custom_in(
-                        &self.name,
-                        &value,
-                        &skin.measures.values,
-                        &skin.ini,
-                        &resolver,
-                    ),
+                let resolved = crate::section::expand_custom_in(
+                    &self.name,
+                    &value,
+                    &skin.measures.values,
+                    &skin.ini,
+                    &resolver,
                 );
+                if resolved.is_empty()
+                    || (key == "fontsize"
+                        && !crate::formula::number(&resolved).is_ok_and(|size| size > 0.))
+                {
+                    continue;
+                }
+                opts.insert(key, resolved);
             }
-            resolver.take_commands()
+            (opts, resolver.take_commands())
         };
         if !commands.is_empty() {
             skin.pending_commands.push((self.name.clone(), commands));
@@ -58,15 +98,6 @@ impl Batch {
             remaining: self,
         })
     }
-}
-
-fn options<'a>(skin: &'a mut Skin, name: &str) -> Result<&'a Options> {
-    let section = skin
-        .measures
-        .sections()
-        .find(|s| s.name.eq_ignore_ascii_case(name))
-        .context("unknown InputText measure")?;
-    Ok(&section.options)
 }
 
 fn split_overrides(raw: &str) -> Result<(&str, Options)> {
@@ -133,13 +164,15 @@ fn batch_commands(batch: &str, opts: &Options) -> Result<Vec<String>> {
         "expected ExecuteBatch"
     );
     let range = args.next().unwrap_or("All");
+    let index = |s: &str| -> Result<usize> { Ok(usize::try_from(crate::formula::integer(s)?)?) };
     let (start, end) = if range.eq_ignore_ascii_case("all") {
         (1, usize::MAX)
-    } else if let Some((a, b)) = range.split_once('-') {
-        (a.parse()?, b.parse()?)
     } else {
-        let index = range.parse()?;
-        (index, index)
+        let mut ends = crate::meter::split_outside_formulas(range, '-');
+        let first = index(ends.next().context("missing batch range")?)?;
+        let last = ends.next().map(index).transpose()?.unwrap_or(first);
+        ensure!(ends.next().is_none(), "invalid batch range");
+        (first, last)
     };
     ensure!(
         start > 0 && start <= end && args.next().is_none(),

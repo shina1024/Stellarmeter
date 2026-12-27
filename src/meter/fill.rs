@@ -33,7 +33,7 @@ pub fn components(value: &str) -> impl Iterator<Item = &str> {
     split_outside_formulas(value, ',')
 }
 
-pub(super) fn split_outside_formulas(value: &str, delimiter: char) -> impl Iterator<Item = &str> {
+pub(crate) fn split_outside_formulas(value: &str, delimiter: char) -> impl Iterator<Item = &str> {
     let mut level = 0;
     value
         .split(move |c| {

@@ -12,6 +12,59 @@ fn fixture(commands: &str) -> Result<Skin> {
 }
 
 #[test]
+fn single_word_prompt_sets_the_variable_without_executing_input_as_bangs() -> Result<()> {
+    let mut skin = fixture("InputLimit=(5*20)")?;
+    for (input, expected) in [
+        (
+            r#"雨 "][!SetVariable Bad yes]"#,
+            r#"雨 "][!SetVariable Bad yes]"#,
+        ),
+        ("(2+3)", "5"),
+    ] {
+        let effects = skin.execute("[!CommandMeasure Entry SearchTerm]", "label", morning())?;
+        let prompt = effects.editor.context("expected variable prompt")?;
+        assert_eq!(prompt.options["defaultvalue"], "original");
+        let done = skin.submit_input(*prompt, input.into(), morning())?;
+        assert!(done.editor.is_none());
+        assert_eq!(skin.ini.variable("searchterm"), Some(expected));
+        assert_eq!(skin.measures.values["entry"].text.as_deref(), Some(input));
+        assert_eq!(skin.ini.variable("bad"), None);
+    }
+    Ok(())
+}
+
+#[test]
+fn input_prompts_read_options_when_invoked_without_a_measure_update() -> Result<()> {
+    let mut skin = fixture(
+        "FontSize=16\nCommand1=[!SetVariable New \"$UserInput$\"] FontSize=0 DefaultValue=\"\"",
+    )?;
+    let effects = skin.execute(r#"[!SetVariable Initial changed][!SetOption Entry Y 23][!CommandMeasure Entry "ExecuteBatch (3-2)"]"#, "label", morning())?;
+    let prompt = effects.editor.context("expected updated prompt")?;
+    assert_eq!(prompt.options["defaultvalue"], "changed");
+    assert_eq!(prompt.options["fontsize"], "16");
+    assert_eq!(prompt.options["y"], "23");
+    Ok(())
+}
+
+#[test]
+fn batch_prompts_accept_mixed_case_tokens_and_formula_ranges() -> Result<()> {
+    let mut skin = fixture(
+        "Command1=[!SetVariable Skip no]\nCommand2=[!SetVariable Name \"日本語 $uSeRiNpUt$\"]\nCommand3=[!SetVariable Done yes]",
+    )?;
+    let effects = skin.execute(
+        r#"[!CommandMeasure Entry "ExecuteBatch (1+1)-3"]"#,
+        "label",
+        morning(),
+    )?;
+    let prompt = effects.editor.context("expected mixed case prompt")?;
+    skin.submit_input(*prompt, "テスト".into(), morning())?;
+    assert_eq!(skin.ini.variable("name"), Some("日本語 テスト"));
+    assert_eq!(skin.ini.variable("skip"), None);
+    assert_eq!(skin.ini.variable("done"), Some("yes"));
+    Ok(())
+}
+
+#[test]
 fn input_prompts_once_per_command_and_preserves_values_across_dynamic_updates() -> Result<()> {
     let mut skin = fixture(
         r#"Command1=[!SetVariable Stage started]

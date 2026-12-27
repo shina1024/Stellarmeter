@@ -8,14 +8,19 @@ use anyhow::{Context, Result, ensure};
 use std::cell::OnceCell;
 
 fn system_selection_color() -> u32 {
-    let color = unsafe {
-        windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::COLOR_HIGHLIGHT)
-    };
+    system_color(windows::Win32::Graphics::Gdi::COLOR_HIGHLIGHT, 128)
+}
+
+pub(crate) fn system_color(
+    index: windows::Win32::Graphics::Gdi::SYS_COLOR_INDEX,
+    alpha: u8,
+) -> u32 {
+    let color = unsafe { windows::Win32::Graphics::Gdi::GetSysColor(index) };
     u32::from_be_bytes([
         (color & 0xff) as u8,
         ((color >> 8) & 0xff) as u8,
         ((color >> 16) & 0xff) as u8,
-        128,
+        alpha,
     ])
 }
 

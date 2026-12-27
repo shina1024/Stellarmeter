@@ -299,7 +299,11 @@ cargo run -- --check examples/Agenda.ini
 
 `[!ActivateConfig "Studio\Clock" "Full.ini"]` は同じフォルダーの別の INI に切り替えます。ファイル名を省くと次の INI に進みます。起動先は元のスキンの `#SKINSPATH#` 以下に限定し、親ディレクトリへの移動、リンク、@Resources、@Vault は使用できません。起動先にも元の起動オプションが適用されます。スキン間で命令が循環するのを防ぐため、キューが空になるまでに受け付ける命令は送信 256 回、合計 4096 件までです。上限を超える送信はまとめて破棄されます。
 
-InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。InputText は `!CommandMeasure` の `ExecuteBatch All`、単一番号、番号範囲に対応します。`$UserInput$` を含む Command ごとに入力欄が開き、同じ Command 内の複数の bang には同じ値が渡ります。入力のない Command はそのまま実行します。Esc で残りのバッチを中止し、OnDismissAction を実行します。
+InputText、SysInfo、WebParser、FolderInfo、FileView、RecycleManager は `Measure=名前` と `Measure=Plugin` + `Plugin=名前.dll` の両方を処理します。
+
+InputText のメジャー名が Entry の場合、`[!CommandMeasure Entry SearchTerm]` で入力欄を開き、確定した値を変数 SearchTerm に設定できます。入力欄の既定サイズは 200 × 22、既定フォントは Microsoft Sans Serif 8.25 pt です。
+
+複数の命令を順番に実行する場合は `[!CommandMeasure Entry "ExecuteBatch All"]` を使います。All の代わりに単一番号や番号範囲も指定できます。`$UserInput$` は大文字と小文字を区別しません。これを含む Command ごとに入力欄が開き、同じ Command 内の複数の bang には同じ値が渡ります。入力のない Command はそのまま実行します。Esc で残りのバッチを中止し、OnDismissAction を実行します。
 
 InputText の各 Command の末尾に `Y=40 DefaultValue="次の入力" Password=1` のように指定すると、その入力欄だけ設定を上書きできます。InputNumber、InputLimit、FocusDismiss、StringAlign、StringStyle、TopMost にも対応します。Password は表示をマスクし、コピーと切り取りを抑止します。入力値はメジャーとスキンのアクションから読み取れるため、信頼できるスキンで使用してください。パスワード以外は長い行を折り返し、Ctrl+Enter で改行を入力できます。改行は InputLimit で2文字として数え、確定時は CRLF になります。入力欄はスキンとは独立したウィンドウとして開き、スキンの範囲外にも表示できます。TopMost は入力欄の Z 位置を指定し、1 で常に最前面、0 で通常、省略時はスキンの TopMost 設定に従います。FocusDismiss が 0 のときはスキンを操作できないモーダル動作になり、1（既定）では入力欄の外をクリックすると入力を取り消して OnDismissAction を実行します。AlwaysOnTop=2（継続的な最前面）のスキンとは併用できません。
 

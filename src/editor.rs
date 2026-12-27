@@ -1,12 +1,17 @@
 mod batch;
-pub use batch::{Batch, Prompt};
+pub use batch::{Batch, InputAction, Prompt};
 mod buffer;
 mod draw;
 mod ime;
 mod layout;
 mod window;
 pub(crate) use self::buffer::Buffer;
-use crate::{Widget, formula::number, meter::color};
+use crate::{
+    Widget,
+    formula::{integer, number},
+    meter::color,
+    section::enabled,
+};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Pixels, ShapedLine, TitlebarOptions, Window,
@@ -49,60 +54,87 @@ pub struct Editor {
     caret_line: Option<usize>,
 }
 
+fn input_buffer(opts: &crate::ini::Options) -> Buffer {
+    let mut buffer = Buffer {
+        multiline: !enabled(opts, "password"),
+        newline_units: 2,
+        ..Default::default()
+    };
+    buffer.replace(None, opts.get("defaultvalue").map_or("", String::as_str));
+    buffer.anchor = 0;
+    buffer.limit = opts
+        .get("inputlimit")
+        .and_then(|s| integer(s).ok())
+        .unwrap_or_default()
+        .max(0) as usize;
+    buffer.numeric = enabled(opts, "inputnumber");
+    buffer
+}
+
 impl Editor {
     pub fn new(prompt: Prompt, focus: FocusHandle) -> Result<Self> {
         let opts = &prompt.options;
-        let dimension = |key: &str, default: f64| -> Result<Pixels> {
-            let value = opts.get(key).map_or(Ok(default), |s| number(s))?;
-            ensure!(value.abs() <= 16384., "invalid InputText {key}");
+        let dimension = |key: &str, default: i32| -> Result<Pixels> {
+            let value = opts
+                .get(key)
+                .map_or(default, |s| integer(s).unwrap_or_default());
+            ensure!(value.unsigned_abs() <= 16384, "invalid InputText {key}");
             Ok(px(value as f32))
         };
 
-        let password = opts.get("password").is_some_and(|v| v == "1");
-        let mut buffer = Buffer {
-            limit: opts.get("inputlimit").map_or(Ok(0), |s| s.parse())?,
-            numeric: opts.get("inputnumber").is_some_and(|s| s == "1"),
-            multiline: !password,
-            newline_units: 2,
-            ..Default::default()
-        };
-        buffer.replace(None, opts.get("defaultvalue").map_or("", String::as_str));
-        buffer.anchor = 0;
+        let buffer = input_buffer(opts);
+        let font_size = opts
+            .get("fontsize")
+            .and_then(|raw| number(raw).ok())
+            .filter(|n| *n > 0.)
+            .unwrap_or(8.25);
+        ensure!(font_size <= 16384., "invalid InputText FontSize");
         let style = opts
             .get("stringstyle")
-            .map(|s| s.to_ascii_lowercase())
+            .map(|s| s.trim().to_ascii_lowercase())
             .unwrap_or_default();
         let alignment = match opts
             .get("stringalign")
-            .map(|s| s.to_ascii_lowercase())
+            .map(|s| s.trim().to_ascii_lowercase())
             .as_deref()
         {
             Some("right") => 1.,
             Some("center") => 0.5,
             _ => 0.,
         };
-        let background = color(opts, "solidcolor", 0xffffffff)?;
-        let foreground = (color(opts, "fontcolor", 0x000000ff)? & !255) | (background & 255);
+        use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, COLOR_WINDOWTEXT};
+        let background = color(
+            opts,
+            "solidcolor",
+            crate::meter::textedit::system_color(COLOR_WINDOW, 255),
+        )?;
+        let foreground = (color(
+            opts,
+            "fontcolor",
+            crate::meter::textedit::system_color(COLOR_WINDOWTEXT, 255),
+        )? & !255)
+            | (background & 255);
         Ok(Self {
-            password,
-            italic: style.contains("italic"),
+            password: !buffer.multiline,
+            italic: matches!(style.as_str(), "italic" | "bolditalic"),
             alignment,
             buffer,
             focus,
             dismiss_action: opts.get("ondismissaction").cloned(),
-            x: dimension("x", 0.)?,
-            y: dimension("y", 0.)?,
-            width: dimension("w", 160.)?.max(px(1.)),
-            height: dimension("h", 22.)?.max(px(1.)),
+            x: dimension("x", 0)?,
+            y: dimension("y", 0)?,
+            width: dimension("w", 200)?.max(px(1.)),
+            height: dimension("h", 22)?.max(px(1.)),
             background,
             foreground,
             family: opts
                 .get("fontface")
                 .cloned()
-                .unwrap_or_else(|| "Segoe UI".into()),
-            bold: style.contains("bold"),
-            font_size: dimension("fontsize", 10.)?.max(px(1.)) * (96. / 72.),
-            dismiss: opts.get("focusdismiss").is_none_or(|s| s != "0"),
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Microsoft Sans Serif".into()),
+            bold: matches!(style.as_str(), "bold" | "bolditalic"),
+            font_size: px(font_size as f32 * (96. / 72.)),
+            dismiss: crate::section::enabled_or(opts, "focusdismiss", true),
             topmost: topmost(opts),
             layout: None,
             multi: None,
@@ -123,9 +155,11 @@ fn submitted(buffer: &Buffer) -> String {
 }
 
 fn topmost(opts: &crate::ini::Options) -> Option<bool> {
-    opts.get("topmost")
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .map(|n| n != 0)
+    match opts.get("topmost").map(|s| s.trim()) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
 }
 
 impl Widget {
@@ -135,6 +169,16 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if self.editor.as_ref().is_some_and(|session| {
+            session
+                .entity
+                .read(cx)
+                .editor
+                .as_ref()
+                .is_some_and(|current| current.prompt.name == prompt.name)
+        }) {
+            return Ok(());
+        }
         self.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
         self.close_editor_silent(window, cx);
         let editor = Editor::new(prompt, cx.focus_handle())?;
@@ -428,11 +472,29 @@ mod tests {
     }
 
     #[test]
+    fn input_text_limits_apply_to_edits_after_setting_default_text() {
+        let mut buffer = input_buffer(&crate::ini::Options::from([
+            ("password".into(), "(1)".into()),
+            ("inputnumber".into(), "-1".into()),
+            ("inputlimit".into(), "(1+2)".into()),
+            ("defaultvalue".into(), "start".into()),
+        ]));
+        assert!(!buffer.multiline);
+        assert_eq!(buffer.text, "start");
+        buffer.replace(None, "12345");
+        assert_eq!(buffer.text, "123");
+        buffer.replace(Some(0..3), "abc");
+        assert_eq!(buffer.text, "123");
+    }
+
+    #[test]
     fn topmost_option_uses_numeric_values() {
         let opts =
             |value: &str| crate::ini::Options::from([("topmost".to_string(), value.to_string())]);
         assert_eq!(topmost(&opts("1")), Some(true));
         assert_eq!(topmost(&opts("0")), Some(false));
+        assert_eq!(topmost(&opts("2")), None);
+        assert_eq!(topmost(&opts("AUTO")), None);
         assert_eq!(topmost(&crate::ini::Options::new()), None);
     }
 }

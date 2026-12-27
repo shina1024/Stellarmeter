@@ -1,5 +1,5 @@
-use super::{Clock, Effects, Skin, Step, Work};
-use crate::editor::{Batch, Prompt};
+use super::{Bang, Clock, Effects, Skin, Step, Work};
+use crate::editor::{Batch, InputAction, Prompt};
 use anyhow::Result;
 
 impl Work {
@@ -11,13 +11,15 @@ impl Work {
         if self.effects.refresh || self.effects.close || self.effects.editor.is_some() {
             return Ok(());
         }
-        if let Some((command, overrides)) = batch.next()? {
-            if command.contains("$UserInput$") {
-                self.effects.editor = Some(Box::new(batch.prompt(command, overrides, skin)?));
-            } else {
+        if let Some((action, overrides)) = batch.next()? {
+            if let InputAction::Command(command) = &action
+                && !command.contains("$UserInput$")
+            {
                 let name = batch.name.clone();
                 self.batch(batch);
-                self.action(&name, &command)?;
+                self.action(&name, command)?;
+            } else {
+                self.effects.editor = Some(Box::new(batch.prompt(action, overrides, skin)?));
             }
         }
         Ok(())
@@ -26,10 +28,19 @@ impl Work {
 
 impl Skin {
     pub fn submit_input(&mut self, prompt: Prompt, value: String, clock: Clock) -> Result<Effects> {
-        self.measures.set_input(&prompt.name, value)?;
         let mut work = Work::default();
         work.batch(prompt.remaining);
-        work.action(&prompt.name, &prompt.action)?;
+        match prompt.action {
+            InputAction::Variable(key) => {
+                self.measures.set_input(&prompt.name, value.clone())?;
+                work.pending
+                    .push(Step::Apply(Box::new(Bang::Variable(key, value))));
+            }
+            InputAction::Command(command) => {
+                self.measures.set_input(&prompt.name, value)?;
+                work.action(&prompt.name, &command)?;
+            }
+        }
         work.run(self, clock, None)
     }
 }
