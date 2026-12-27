@@ -45,7 +45,7 @@ impl Selection {
         Ok(Self {
             kind,
             index: if index < 1. { 1 } else { (index as usize) - 1 },
-            absolute: raw("ignorecount") == "1",
+            absolute: crate::section::enabled(opts, "ignorecount"),
         })
     }
 

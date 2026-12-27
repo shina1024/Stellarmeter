@@ -49,6 +49,57 @@ fn counts(skin: &Skin) -> [u64; 3] {
 }
 
 #[test]
+fn file_measures_evaluate_recursive_filters_and_absolute_index_formulas() -> Result<()> {
+    let (_dir, mut skin) = sample(
+        r#"
+[All]
+Measure=FileView
+Path=data
+Count=(1+1)
+Recursive=(1+1)
+SortType=Size
+SortAscending=(1-1)
+HideExtensions=-1
+[Top]
+Measure=FileView
+Path=[All]
+Type=FileName
+[Third]
+Measure=FileView
+Path=[All]
+Type=FileName
+Index=(1+2)
+IgnoreCount=(2)
+[Folder]
+Measure=FolderInfo
+Folder=data
+IncludeSubFolders=(1)
+[Quote]
+Measure=Quote
+PathName=data
+FileFilter=*.csv
+Subfolders=(2-1)
+[Output]
+Meter=String
+DynamicVariables=1
+Text=[Top]|[Third]|[Folder]
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "output").text, "log|list|4");
+    assert!(
+        skin.measures.values["quote"]
+            .text
+            .as_deref()
+            .unwrap()
+            .ends_with("log.csv")
+    );
+    run(&mut skin, "All", "PageDown")?;
+    assert_eq!(layer(&skin, "output").text, "list|list|4");
+    Ok(())
+}
+
+#[test]
 fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<()> {
     let (dir, mut skin) = directory("")?;
     skin.tick(morning())?;

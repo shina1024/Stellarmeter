@@ -35,10 +35,8 @@ pub struct Mouse {
 
 impl Mouse {
     pub fn parse(opts: &Options) -> Result<Self> {
-        let relative_to_skin = opts.get("relativetoskin").is_none_or(|value| value != "0");
-        let require_dragging = opts
-            .get("requiredragging")
-            .is_some_and(|value| value == "1");
+        let relative_to_skin = crate::section::enabled_or(opts, "relativetoskin", true);
+        let require_dragging = crate::section::enabled(opts, "requiredragging");
         let delay = match opts.get("delay") {
             Some(raw) => {
                 let millis = number(raw).context("invalid Delay")?;
@@ -137,6 +135,13 @@ mod tests {
         assert_eq!(custom.delay, Duration::ZERO);
         assert_eq!(custom.capture_overlay_color, 0xFF000080);
         assert_eq!(custom.capture_overlay_cursor, "CROSS");
+
+        let formula = Mouse::parse(&Options::from([
+            ("relativetoskin".into(), "(1-1)".into()),
+            ("requiredragging".into(), "-1".into()),
+        ]))?;
+        assert!(!formula.relative_to_skin);
+        assert!(!formula.ready());
 
         assert!(Mouse::parse(&Options::from([("delay".into(), "-1".into())])).is_err());
         assert!(

@@ -39,7 +39,9 @@ impl Quote {
             .map(|filter| filter.split(';').map(HSTRING::from).collect())
             .unwrap_or_default();
         Self {
-            recursive: opts.get("subfolders").is_none_or(|v| v == "1"),
+            recursive: opts
+                .get("subfolders")
+                .is_none_or(|v| crate::formula::integer(v).is_ok_and(|n| n == 1)),
             filters,
             separator: opts.get("separator").map_or("\n", String::as_str).into(),
         }

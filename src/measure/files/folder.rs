@@ -45,7 +45,7 @@ impl Info {
 
 impl Folder {
     pub fn parse(opts: &Options) -> Result<Self> {
-        let enabled = |key: &str| opts.get(key).is_some_and(|v| v == "1");
+        let enabled = |key| crate::section::enabled(opts, key);
         let filter = opts
             .get("regexpfilter")
             .filter(|v| !v.is_empty())

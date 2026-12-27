@@ -117,10 +117,10 @@ pub(crate) struct Listing {
 impl Config {
     pub fn parse(opts: &Options) -> Result<Self> {
         let raw = |key: &str| opts.get(key).map_or("", String::as_str);
-        let option = |key: &str, default| opts.get(key).map_or(default, |s| s == "1");
-        let recursive = match raw("recursive") {
-            "1" => Recursion::Totals,
-            "2" => Recursion::Files,
+        let option = |key, default| crate::section::enabled_or(opts, key, default);
+        let recursive = match crate::formula::integer(raw("recursive"))? {
+            1 => Recursion::Totals,
+            2 => Recursion::Files,
             _ => Recursion::None,
         };
         let order = match raw("sorttype").to_ascii_lowercase().as_str() {
