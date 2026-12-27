@@ -450,8 +450,8 @@ impl Measure {
                 1.,
             ),
             Source::Script(script) => {
-                let mut value = script.value.borrow_mut();
-                text = value.1.take();
+                let value = script.value.borrow();
+                text.clone_from(&value.1);
                 (value.0, 1.)
             }
             Source::SpeedFan(fan) => (fan.read(), 1.),

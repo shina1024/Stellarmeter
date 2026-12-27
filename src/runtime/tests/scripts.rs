@@ -389,6 +389,49 @@ OnEnterAction=[!SetVariable DragPreview "[&EngineName:DragPreview()]"]
 }
 
 #[test]
+fn script_file_can_be_bound_cleared_and_replaced_while_the_skin_runs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Demo.ini");
+    fs::write(
+        &path,
+        "[Rainmeter]\n[Variables]\nFile=\n[Engine]\nMeasure=Script\nScriptFile=#File#\nDynamicVariables=1\n[After]\nMeasure=Calc\nFormula=Engine+1\n[Label]\nMeter=String\nMeasureName=Engine",
+    )?;
+    fs::write(
+        dir.path().join("first.lua"),
+        "function Initialize() SKIN:SetVariable('Phase','first') end\nfunction Update() return 7,'live' end\nfunction Touch() SKIN:SetVariable('Phase','stale') end",
+    )?;
+    fs::write(
+        dir.path().join("next.lua"),
+        "function Initialize() SKIN:SetVariable('Phase','next') end\nfunction Update() return 11,'resumed' end",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.measures.allow_scripts(true);
+    assert!(skin.measures.validate_scripts(&skin.ini).is_err());
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["after"].value, 1.);
+    skin.execute("[!SetVariable File first.lua][!Update]", "label", morning())?;
+    assert_eq!(skin.ini.variable("phase"), Some("first"));
+    assert_eq!(layer(&skin, "label").text, "live");
+    for file in ["missing.lua", "\"\""] {
+        skin.execute(
+            &format!("[!SetVariable File {file}][!Update][!CommandMeasure Engine \"Touch()\"]"),
+            "label",
+            morning(),
+        )?;
+        assert!(skin.measures.validate_scripts(&skin.ini).is_err());
+        assert_eq!(skin.ini.variable("phase"), Some("first"));
+        assert_eq!(layer(&skin, "label").text, "live");
+        assert_eq!(skin.measures.values["after"].value, 8.);
+    }
+    skin.execute("[!SetVariable File next.lua][!Update]", "label", morning())?;
+    skin.measures.validate_scripts(&skin.ini)?;
+    assert_eq!(skin.ini.variable("phase"), Some("next"));
+    assert_eq!(layer(&skin, "label").text, "resumed");
+    assert_eq!(skin.measures.values["after"].value, 12.);
+    Ok(())
+}
+
+#[test]
 fn scripts_default_off_and_validation_never_executes_code() -> Result<()> {
     let (_dir, mut skin) = files(b"error('unexpected execution')", "")?;
     skin.measures.validate_scripts(&skin.ini)?;

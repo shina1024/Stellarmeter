@@ -88,12 +88,8 @@ fn report_error(section: &str, context: &str, error: impl std::fmt::Display) {
 
 impl Script {
     pub fn parse(opts: &Options) -> Result<Self> {
-        let file = opts
-            .get("scriptfile")
-            .filter(|s| !s.is_empty())
-            .context("missing ScriptFile")?;
         Ok(Self {
-            file: file.clone(),
+            file: opts.get("scriptfile").cloned().unwrap_or_default(),
             number: NumberFormat::parse(opts)?,
             engine: RefCell::new(None),
             failed: Cell::new(false),
@@ -102,10 +98,10 @@ impl Script {
     }
 
     pub fn inherit(&mut self, old: &mut Self) {
+        *self.value.get_mut() = std::mem::take(old.value.get_mut());
         if self.file == old.file {
             *self.engine.get_mut() = old.engine.get_mut().take();
             self.failed.set(old.failed.get());
-            *self.value.get_mut() = std::mem::take(old.value.get_mut());
         }
     }
 
@@ -114,6 +110,7 @@ impl Script {
     }
 
     pub fn validate(&self, ini: &Ini) -> Result<()> {
+        ensure!(!self.file.is_empty(), "missing ScriptFile");
         Engine::new()?.compile(ini, &self.file)?;
         Ok(())
     }
@@ -128,6 +125,10 @@ impl Script {
             return Ok(());
         }
         self.failed.set(true);
+        if self.file.is_empty() {
+            report_error(view.section, "Script: File not valid", "missing ScriptFile");
+            return Ok(());
+        }
         let mut engine = Engine::new()?;
         let chunk = match engine.compile(view.ini, &self.file) {
             Ok(chunk) => chunk,
@@ -312,7 +313,7 @@ impl Script {
         let result = engine.run(view, commands, |lua| {
             let globals = lua.globals();
             let Some(update) = globals.raw_get::<Option<Function>>("Update")? else {
-                return Ok(MultiValue::new());
+                return Ok(None);
             };
             let result = match update.call::<MultiValue>(()) {
                 Ok(result) => result,
@@ -333,18 +334,19 @@ impl Script {
                 && let Some(legacy) = globals.raw_get::<Option<Function>>("GetStringValue")?
             {
                 return match legacy.call::<MultiValue>(()) {
-                    Ok(result) => Ok(result),
+                    Ok(result) => Ok(Some(result)),
                     Err(error) if is_limit_error(&error) => Err(error),
                     Err(error) => {
                         report_error(view.section, "Script GetStringValue() failed", error);
-                        Ok(MultiValue::new())
+                        Ok(Some(MultiValue::new()))
                     }
                 };
             }
-            Ok(result)
+            Ok(Some(result))
         });
         let result = match result {
-            Ok(result) => result,
+            Ok(None) => return Ok(()),
+            Ok(Some(result)) => result,
             Err(error) if is_limit_anyhow(&error) => return Err(error),
             Err(error) => {
                 report_error(
