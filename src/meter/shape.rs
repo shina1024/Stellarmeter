@@ -85,7 +85,9 @@ struct StrokeSettings {
 
 fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
     let mut settings = StrokeSettings {
-        options: StrokeOptions::default().with_miter_limit(10.),
+        options: StrokeOptions::default()
+            .with_line_join(LineJoin::MiterClip)
+            .with_miter_limit(10.),
         start: caps::Cap::Flat,
         end: caps::Cap::Flat,
         dash: caps::Cap::Flat,
@@ -114,7 +116,8 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
             .to_ascii_lowercase()
             .as_str()
         {
-            "miter" | "miterorbevel" => LineJoin::Miter,
+            "miter" => LineJoin::MiterClip,
+            "miterorbevel" => LineJoin::Miter,
             "bevel" => LineJoin::Bevel,
             "round" => LineJoin::Round,
             other => {
@@ -123,7 +126,7 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
                     "Shape",
                     format!("Invalid line join style: {other}"),
                 );
-                LineJoin::Miter
+                LineJoin::MiterClip
             }
         };
         if let Some(limit) = parts.next() {

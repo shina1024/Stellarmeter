@@ -122,7 +122,8 @@ impl Graph {
                 .map(|v| v.to_ascii_lowercase())
                 .as_deref()
             {
-                None | Some("miter" | "miterorbevel") => LineJoin::Miter,
+                None | Some("miter") => LineJoin::MiterClip,
+                Some("miterorbevel") => LineJoin::Miter,
                 Some("bevel") => LineJoin::Bevel,
                 Some("round") => LineJoin::Round,
                 Some(v) => bail!("invalid LineJoin {v}"),

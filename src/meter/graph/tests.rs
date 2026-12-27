@@ -32,6 +32,23 @@ fn bounds(mesh: &crate::vector::Mesh) -> [f32; 4] {
 }
 
 #[test]
+fn graph_peaks_use_clipped_miters_unless_bevel_is_requested() -> Result<()> {
+    for (join, expected) in [("Miter", -1.55), ("MiterOrBevel", 0.45)] {
+        let (mut lines, mut values) = graph(
+            false,
+            &format!("LineJoin={join}\nMiterLimit=2\nLineWidth=2"),
+        )?;
+        for sample in [0., 10., 0.] {
+            values.get_mut("one").unwrap().value = sample;
+            lines.update(&values, (3., 41.))?;
+        }
+        let top = bounds(&lines.drawing.meshes[0])[1];
+        assert!((top - expected).abs() < 0.03, "{join}: {top}");
+    }
+    Ok(())
+}
+
+#[test]
 fn histogram_paints_nested_values_once_and_rolls_older_columns_left() -> Result<()> {
     let (mut graph, mut values) = graph(true, "")?;
     graph.update(&values, (4., 20.))?;

@@ -6,7 +6,7 @@ use crate::meter::Fill;
 use anyhow::{Result, ensure};
 use lyon::{
     algorithms::aabb::bounding_box,
-    math::Point,
+    math::{Point, Vector, vector},
     path::{Path, PathEvent},
     tessellation::{
         BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, LineCap, LineJoin,
@@ -113,8 +113,32 @@ impl Drawing {
             opts.line_width > 0. && opts.line_width <= 16384.,
             "invalid stroke width"
         );
+        let mut settings = *opts;
+        let clip = opts.line_join == LineJoin::MiterClip;
+        if clip || opts.line_join == LineJoin::Miter {
+            // Direct2D measures the limit in half-widths. Lyon tests full widths but clips in half-widths.
+            settings.miter_limit *= 0.5;
+            settings.line_join = LineJoin::Miter;
+        }
+        let opts = &settings;
         let mut geometry = VertexBuffers::new();
-        let mut output = BuffersBuilder::new(&mut geometry, |v: StrokeVertex| v.position());
+        let mut corners = Vec::new();
+        let mut output = BuffersBuilder::new(
+            &mut geometry,
+            JoinVertices {
+                limit: clip.then_some(opts.miter_limit * 2.),
+                previous: None,
+                index: 0,
+                corners: &mut corners,
+                rounded: path
+                    .iter()
+                    .filter(|e| !matches!(e, PathEvent::End { .. }))
+                    .zip(rounded)
+                    .filter(|(_, round)| **round)
+                    .map(|(e, _)| point_key(e.to()))
+                    .collect(),
+            },
+        );
         let mut tessellator = StrokeTessellator::new();
         if rounded.is_empty() {
             tessellator.tessellate_path(path, opts, &mut output)?;
@@ -152,7 +176,53 @@ impl Drawing {
             }
             builder.build()?;
         }
+        for (index, before, after) in corners {
+            geometry.vertices[index - 1] += before;
+            geometry.vertices[index] += after;
+        }
         self.push(brush, geometry);
         Ok(())
+    }
+}
+
+fn point_key(point: Point) -> (u32, u32) {
+    (point.x.to_bits(), point.y.to_bits())
+}
+
+struct JoinVertices<'a> {
+    limit: Option<f32>,
+    previous: Option<(Point, f32, Vector)>,
+    index: usize,
+    corners: &'a mut Vec<(usize, Vector, Vector)>,
+    rounded: std::collections::HashSet<(u32, u32)>,
+}
+
+impl lyon::tessellation::geometry_builder::StrokeVertexConstructor<Point> for JoinVertices<'_> {
+    fn new_vertex(&mut self, v: StrokeVertex) -> Point {
+        let Some(limit) = self.limit else {
+            return v.position();
+        };
+        let at = v.position_on_path();
+        let side = v.side().to_f32();
+        let next = v.normal();
+        if let Some((last, sign, prev)) = self.previous
+            && at == last
+            && sign == side
+            && prev.cross(next) * side < 0.
+        {
+            let cos = (prev + next).length() * 0.5;
+            if cos * limit < 1. && !self.rounded.contains(&point_key(at)) {
+                let distance =
+                    side * v.line_width() * 0.5 * (limit - cos) / (1. - cos * cos).sqrt();
+                self.corners.push((
+                    self.index,
+                    vector(prev.y, -prev.x) * distance,
+                    vector(-next.y, next.x) * distance,
+                ));
+            }
+        }
+        self.previous = Some((at, side, next));
+        self.index += 1;
+        v.position()
     }
 }

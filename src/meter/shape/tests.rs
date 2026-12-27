@@ -431,6 +431,49 @@ fn hits(drawing: &Drawing, x: f32, y: f32) -> bool {
 }
 
 #[test]
+fn miter_clipping_does_not_extend_round_caps_or_forced_round_joins() -> Result<()> {
+    let drawing = draw(
+        "Shape=Path P | StrokeWidth 10 | StrokeLineJoin Miter,2 | StrokeStartCap Round | StrokeEndCap Round\nP=10,20 | SetRoundJoin 1 | LineTo 70,30 | LineTo 10,40",
+    )?;
+    for vertex in &drawing.meshes[0].geometry.vertices {
+        assert!((4.99..=75.01).contains(&vertex.x), "{vertex:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sharp_joins_match_direct2d_widened_bounds_and_hit_tests() -> Result<()> {
+    for (join, limit, right, hit) in [
+        ("Miter", 1, 75., false),
+        ("Miter", 2, 80., true),
+        ("Miter", 4, 90., true),
+        ("Miter", 10, 100.4138, true),
+        ("MiterOrBevel", 2, 70.822, false),
+        ("MiterOrBevel", 4, 70.822, false),
+        ("MiterOrBevel", 10, 100.4138, true),
+        ("Bevel", 10, 70.822, false),
+    ] {
+        for path in [
+            "10,20 | LineTo 70,30 | LineTo 10,40",
+            "10,40 | LineTo 70,30 | LineTo 10,20",
+        ] {
+            let drawing = draw(&format!(
+                "LeftMouseUpAction=[!Redraw]\nShape=Path P | StrokeWidth 10 | StrokeLineJoin {join},{limit}\nP={path}"
+            ))?;
+            let edge = drawing
+                .meshes
+                .iter()
+                .flat_map(|mesh| &mesh.geometry.vertices)
+                .map(|point| point.x)
+                .fold(0., f32::max);
+            assert!((edge - right).abs() < 0.01, "{join} {limit} {path}: {edge}");
+            assert_eq!(hits(&drawing, 77., 30.), hit, "{join} {limit}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn hit_testing_follows_combined_geometry_instead_of_meter_bounds() -> Result<()> {
     let ring = draw(
         "W=40\nH=40\nLeftMouseUpAction=[!Redraw]\nShape=Ellipse 60,60,55 | StrokeWidth 0\nShape2=Ellipse 60,60,30\nShape3=Combine Shape | Exclude Shape2",
