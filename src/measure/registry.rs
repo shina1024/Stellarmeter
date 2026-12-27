@@ -96,6 +96,7 @@ impl Registry {
             Output::Value(_) if !self.path.is_empty() => self.path.as_str(),
             _ => return Ok(Default::default()),
         };
+        let _com = crate::com::Com::enter()?;
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         let mut buffer_size: u32 = 128;
         let mut buffer = vec![0u8; buffer_size as usize];
@@ -124,24 +125,10 @@ impl Registry {
             if result != ERROR_MORE_DATA {
                 return Ok(Default::default());
             }
-            if result_size > MAX_PERFORMANCE_DATA_SIZE {
+            if buffer_size >= MAX_PERFORMANCE_DATA_SIZE {
                 return Ok(Default::default());
             }
-            let next_size = if result_size <= buffer_size {
-                buffer_size.checked_mul(2)
-            } else {
-                Some(
-                    result_size
-                        .max(buffer_size.saturating_mul(2))
-                        .min(MAX_PERFORMANCE_DATA_SIZE),
-                )
-            };
-            let Some(next_size) =
-                next_size.filter(|size| *size > buffer_size && *size <= MAX_PERFORMANCE_DATA_SIZE)
-            else {
-                return Ok(Default::default());
-            };
-            buffer_size = next_size;
+            buffer_size = (buffer_size * 2).min(MAX_PERFORMANCE_DATA_SIZE);
             buffer.resize(buffer_size as usize, 0);
         }
     }
