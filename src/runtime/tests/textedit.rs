@@ -97,6 +97,35 @@ fn ime_composition_replaces_utf16_selection_as_one_undo_step() -> Result<()> {
 }
 
 #[test]
+fn invalid_input_filters_allow_editing_and_recover_after_a_dynamic_change() -> Result<()> {
+    for filter in ["InputFilter=Other", "InputFilter=RegExp\nInputRegExp=("] {
+        let mut skin = fixture(&format!("{filter}\nMultiline=1\nDynamicVariables=1"))?;
+        assert!(entry(&mut skin).newline_allowed());
+        entry(&mut skin).replace(None, "12")?;
+        assert_eq!(entry(&mut skin).inputs()?[0], "12");
+        skin.execute("[!SetOption Entry InputFilter RegExp][!SetOption Entry InputRegExp \"[0-9]*\"][!UpdateMeter Entry]", "entry", morning())?;
+        assert!(!entry(&mut skin).newline_allowed());
+        entry(&mut skin).replace(None, "X")?;
+        assert_eq!(entry(&mut skin).inputs()?[0], "12");
+        entry(&mut skin).replace(None, "3")?;
+        assert_eq!(entry(&mut skin).inputs()?[0], "123");
+    }
+    Ok(())
+}
+
+#[test]
+fn placeholder_uses_its_own_style_and_inherits_invalid_size() -> Result<()> {
+    let mut skin = fixture(
+        "FontSize=15\nFontWeight=350\nStringStyle=Italic\nPlaceholderText=hint\nPlaceholderStringStyle=Bold\nPlaceholderFontSize=(-1)\nFocusBorderColor=0,0,0,0\nFocusBorderWidth=invalid",
+    )?;
+    let label = entry(&mut skin).placeholder().unwrap();
+    assert_eq!(label.weight, 700);
+    assert_eq!(label.size, 20.);
+    assert!(!label.italic);
+    Ok(())
+}
+
+#[test]
 fn read_only_accepts_bangs_but_only_displays_placeholder_when_empty() -> Result<()> {
     let mut skin = fixture("ReadOnly=1\nPlaceholderText=hint\nMultiline=1")?;
     assert_eq!(skin.layers[0].text, "hint");

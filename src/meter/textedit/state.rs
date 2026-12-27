@@ -102,6 +102,9 @@ impl Field {
     }
 
     pub fn inherit(&mut self, old: &mut Self) {
+        if self.pattern == old.pattern {
+            self.mask = std::mem::take(&mut old.mask);
+        }
         if old.state.tracking && old.initial != self.initial {
             self.state.submitted = old.state.submitted;
             return;
@@ -238,7 +241,7 @@ impl Field {
             next.marked = next.marked.map(|r| convert(r.start)..convert(r.end));
             next.text = self.case.apply(next.text);
         }
-        if let Some(mask) = &self.mask
+        if let Some(mask) = self.input_mask()
             && !mask.accepts(&next.text)?
         {
             return Ok(());

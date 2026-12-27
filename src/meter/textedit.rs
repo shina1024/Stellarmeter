@@ -4,7 +4,8 @@ pub use state::State;
 
 use super::{Label, color};
 use crate::{formula::number, ini::Options, measure::Readings, pattern::InputMask};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use std::cell::OnceCell;
 
 fn system_selection_color() -> u32 {
     let color = unsafe {
@@ -30,7 +31,8 @@ pub struct Field {
     pub selection_color: u32,
     pub border_color: u32,
     pub border: f32,
-    mask: Option<InputMask>,
+    pattern: String,
+    mask: OnceCell<Option<InputMask>>,
     max_length: usize,
     case: Case,
     input_case: Case,
@@ -83,11 +85,23 @@ impl Field {
             style.retain(|key, _| {
                 !key.starts_with("inlinesetting") && !key.starts_with("inlinepattern")
             });
+            style.remove("fontweight");
             for key in ["fontface", "fontsize", "fontcolor", "stringstyle"] {
                 if let Some(value) = opts
                     .get(&format!("placeholder{key}"))
                     .filter(|s| !s.is_empty())
                 {
+                    if key == "fontsize" && number(value)? < 0. {
+                        continue;
+                    }
+                    if key == "stringstyle"
+                        && !matches!(
+                            value.to_ascii_lowercase().as_str(),
+                            "normal" | "bold" | "italic" | "bolditalic"
+                        )
+                    {
+                        continue;
+                    }
                     style.insert(key.into(), value.clone());
                 }
             }
@@ -106,15 +120,19 @@ impl Field {
             "numeric" => "[0-9]*",
             "decimal" => r"-?[0-9]*\.?[0-9]*",
             "regexp" => opts.get("inputregexp").map_or(".*", String::as_str),
-            other => bail!("invalid InputFilter {other}"),
+            other => {
+                crate::debug::push_log("Error", "TextEdit", format!("invalid InputFilter {other}"));
+                ""
+            }
         };
-        let mask = (!pattern.is_empty())
-            .then(|| InputMask::new(pattern))
-            .transpose()?;
-        let border = opts
-            .get("focusborderwidth")
-            .map_or(Ok(1.), |s| number(s))?
-            .max(0.) as f32;
+        let border_color = color(opts, "focusbordercolor", 0)?;
+        let border = if border_color & 255 == 0 {
+            1.
+        } else {
+            opts.get("focusborderwidth")
+                .map_or(Ok(1.), |s| number(s))?
+                .max(0.) as f32
+        };
         ensure!(border <= 16384., "invalid FocusBorderWidth");
         let mut field = Self {
             state: State::default(),
@@ -126,9 +144,10 @@ impl Field {
             password: get("password") == "1",
             caret_color: color(opts, "caretcolor", label.color)?,
             selection_color: color(opts, "selectioncolor", system_selection_color())?,
-            border_color: color(opts, "focusbordercolor", 0)?,
+            border_color,
             border,
-            mask,
+            pattern: pattern.to_owned(),
+            mask: OnceCell::new(),
             max_length: opts
                 .get("maxlength")
                 .map_or(Ok(0.), |s| number(s))
@@ -185,15 +204,29 @@ impl Field {
         }
     }
 
+    fn input_mask(&self) -> Option<&InputMask> {
+        self.mask
+            .get_or_init(|| {
+                if self.pattern.is_empty() {
+                    return None;
+                }
+                InputMask::new(&self.pattern)
+                    .map_err(|error| {
+                        crate::debug::push_log("Error", "TextEdit", error.to_string());
+                    })
+                    .ok()
+            })
+            .as_ref()
+    }
+
     pub fn newline_allowed(&self) -> bool {
-        self.multiline && self.mask.is_none() && !self.read_only
+        self.multiline && self.input_mask().is_none() && !self.read_only
     }
 
     pub fn inputs(&self) -> Result<Vec<String>> {
         let text = &self.state.buffer.text;
         let mut captures = self
-            .mask
-            .as_ref()
+            .input_mask()
             .map(|m| m.captures(text))
             .transpose()?
             .unwrap_or_default();
