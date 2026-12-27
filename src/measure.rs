@@ -64,6 +64,7 @@ pub use web::{Request, Response};
 mod calc;
 mod storage;
 pub(crate) mod udisk;
+mod web_now_playing;
 use crate::{
     formula::number,
     ini::{Ini, Options},
@@ -88,6 +89,7 @@ enum Source {
     HotKey(hotkey::HotKey),
     ThreadsPerCore,
     UDisk(udisk::Removable),
+    WebNowPlaying(web_now_playing::Measure),
     SysColor(syscolor::SysColor),
     FrostedGlass(Blur),
     Chameleon(Box<chameleon::Chameleon>),
@@ -224,6 +226,9 @@ impl Source {
             "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
             "hotkey" => return hotkey::HotKey::parse(opts).map(Self::HotKey),
             "udisk" => return udisk::Removable::parse(opts).map(Self::UDisk),
+            "webnowplaying" => {
+                return web_now_playing::Measure::parse(opts).map(Self::WebNowPlaying);
+            }
             "frostedglass" => return Some(Self::FrostedGlass(Blur::parse(opts))),
             "syscolor" => return syscolor::SysColor::parse(opts).map(Self::SysColor),
             "chameleon" => {
@@ -391,6 +396,7 @@ impl Measure {
             }
             Source::ThreadsPerCore => (crate::metrics::threads_per_core()?, 1.),
             Source::UDisk(disks) => disks.read(&mut text),
+            Source::WebNowPlaying(player) => player.read(frame.allow_web, &mut text),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
                 let (value, palette) = color.read(frame.ini, values, &mut text);

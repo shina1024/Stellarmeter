@@ -1,0 +1,257 @@
+use super::Player;
+use anyhow::{Result, ensure};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::{ErrorKind, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicU32, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::Duration,
+};
+use tungstenite::{
+    Message,
+    handshake::server::{Request, Response},
+    protocol::WebSocketConfig,
+};
+
+pub(super) struct Session {
+    client: u64,
+    port: u32,
+    pub player: Player,
+    commands: SyncSender<String>,
+}
+
+impl Session {
+    pub fn send(&self, event: usize, value: i64) -> Result<()> {
+        static EVENT_ID: AtomicU32 = AtomicU32::new(1);
+        let id = EVENT_ID.fetch_add(1, Ordering::Relaxed);
+        self.commands
+            .try_send(format!("{} {id} {event} {value}", self.port))?;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    pub players: BTreeMap<usize, Session>,
+}
+
+impl State {
+    pub fn select(&self, id: Option<usize>) -> Option<&Session> {
+        match id {
+            Some(id) => self.players.get(&id),
+            None => self
+                .players
+                .values()
+                .rev()
+                .max_by_key(|session| session.player.priority()),
+        }
+    }
+
+    fn find(&self, client: u64, port: u32) -> Option<usize> {
+        self.players
+            .iter()
+            .find_map(|(&id, s)| (s.client == client && s.port == port).then_some(id))
+    }
+
+    fn receive(&mut self, client: u64, commands: &SyncSender<String>, msg: &str) -> Option<u32> {
+        let mut parts = msg.splitn(3, ' ');
+        let kind = parts.next()?;
+        let port = parts.next()?.parse().ok()?;
+        let existing = self.find(client, port);
+        match kind {
+            "0" => {
+                let data = parts.next()?;
+                let id = existing.or_else(|| (0..64).find(|id| !self.players.contains_key(id)))?;
+                let mut player = Player::default();
+                player.update(data);
+                self.players.insert(
+                    id,
+                    Session {
+                        client,
+                        port,
+                        player,
+                        commands: commands.clone(),
+                    },
+                );
+            }
+            "1" => self
+                .players
+                .get_mut(&existing?)?
+                .player
+                .update(parts.next()?),
+            "2" => {
+                self.players.remove(&existing?);
+            }
+            _ => return None,
+        }
+        Some(port)
+    }
+
+    fn set_cover(
+        &mut self,
+        client: u64,
+        port: u32,
+        path: tempfile::TempPath,
+    ) -> Result<(), tempfile::TempPath> {
+        if let Some(id) = self.find(client, port)
+            && let Some(session) = self.players.get_mut(&id)
+        {
+            session.player.cover = Some(path);
+            Ok(())
+        } else {
+            Err(path)
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Hub(Mutex<State>);
+
+impl Hub {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn shared() -> Arc<Self> {
+        static SERVICE: Mutex<Weak<Hub>> = Mutex::new(Weak::new());
+        let mut current = SERVICE.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(service) = current.upgrade() {
+            return service;
+        }
+        let service = Arc::new(Self::default());
+        *current = Arc::downgrade(&service);
+        let result = TcpListener::bind((Ipv4Addr::LOCALHOST, 8974))
+            .and_then(|listener| service.listen(listener));
+        if let Err(error) = result {
+            crate::debug::push_log("Error", "WebNowPlaying", format!("localhost:8974: {error}"));
+        }
+        service
+    }
+
+    pub(super) fn listen(self: &Arc<Self>, listener: TcpListener) -> std::io::Result<()> {
+        listener.set_nonblocking(true)?;
+        let hub = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("WebNowPlaying".into())
+            .spawn(move || {
+                let mut clients = Vec::<thread::JoinHandle<()>>::new();
+                let mut id = 0;
+                while hub.strong_count() > 0 {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            clients.retain(|client| !client.is_finished());
+                            if clients.len() >= 8 {
+                                continue;
+                            }
+                            id += 1;
+                            let hub = hub.clone();
+                            clients.push(thread::spawn(move || {
+                                let _ = serve(&hub, id, stream);
+                                if let Some(hub) = hub.upgrade() {
+                                    hub.lock().players.retain(|_, session| session.client != id);
+                                }
+                            }));
+                        }
+                        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(25))
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })?;
+        Ok(())
+    }
+}
+
+fn cover(bytes: &[u8]) -> Result<tempfile::TempPath> {
+    let format = image::guess_format(bytes)?;
+    ensure!(
+        matches!(
+            format,
+            image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+        ),
+        "unsupported cover image"
+    );
+    let mut file = tempfile::Builder::new()
+        .suffix(&format!(".{}", format.extensions_str()[0]))
+        .tempfile()?;
+    file.write_all(bytes)?;
+    let (width, height) = image::image_dimensions(file.path())?;
+    crate::raster::check_size(width, height)?;
+    Ok(file.into_temp_path())
+}
+
+fn serve(hub: &Weak<Hub>, client: u64, stream: TcpStream) -> Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(8 << 20))
+        .max_frame_size(Some(8 << 20));
+    let mut ws = tungstenite::accept_hdr_with_config(
+        stream,
+        |req: &Request, response: Response| {
+            if let Some(origin) = req.headers().get("origin") {
+                let origin = origin.to_str().unwrap_or_default();
+                if !origin.starts_with("chrome-extension://")
+                    && !origin.starts_with("moz-extension://")
+                {
+                    return Err(tungstenite::http::Response::builder()
+                        .status(403)
+                        .body(None)
+                        .unwrap());
+                }
+            }
+            Ok(response)
+        },
+        Some(config),
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    ws.get_mut()
+        .set_read_timeout(Some(Duration::from_millis(30)))?;
+    ws.send(Message::text("ADAPTER_VERSION 3.0.0;WNPLIB_REVISION 3"))?;
+    let (tx, rx) = mpsc::sync_channel::<String>(64);
+    let mut pending = HashMap::new();
+    while hub.strong_count() > 0 {
+        for command in rx.try_iter() {
+            ws.send(Message::text(command))?;
+        }
+        let incoming = match ws.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(error))
+                if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let Some(hub) = hub.upgrade() else { break };
+        match incoming {
+            Message::Text(text) if text.len() <= 65536 => {
+                let mut state = hub.lock();
+                if let Some(port) = state.receive(client, &tx, &text)
+                    && let Some(path) = pending.remove(&port)
+                {
+                    let _ = state.set_cover(client, port, path);
+                }
+            }
+            Message::Binary(data) if data.len() > 4 => {
+                let port = u32::from_le_bytes(data[..4].try_into()?);
+                if let Ok(path) = cover(&data[4..])
+                    && let Err(path) = hub.lock().set_cover(client, port, path)
+                    && pending.len() < 8
+                {
+                    pending.insert(port, path);
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+    Ok(())
+}

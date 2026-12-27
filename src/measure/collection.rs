@@ -647,6 +647,9 @@ impl Measures {
                     }
                     (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
                     (Source::Web(next), Source::Web(previous)) => next.inherit(previous),
+                    (Source::WebNowPlaying(next), Source::WebNowPlaying(previous)) => {
+                        next.inherit(previous)
+                    }
                     (Source::Ping(next), Source::Ping(previous)) => next.inherit(previous),
                     (Source::PerfMon(next), Source::PerfMon(previous)) => next.inherit(previous),
                     (Source::NowPlaying(next), Source::NowPlaying(previous)) => {
@@ -963,6 +966,10 @@ impl Measures {
         else {
             return Ok(false);
         };
+        if let Source::WebNowPlaying(player) = &mut measure.source {
+            player.command(action, self.allow_web)?;
+            return Ok(true);
+        }
         let Source::NowPlaying(nowplaying) = &mut measure.source else {
             return Ok(false);
         };

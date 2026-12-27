@@ -1,0 +1,114 @@
+use super::*;
+use std::{
+    net::{TcpListener, TcpStream},
+    time::{Duration, Instant},
+};
+use tungstenite::{Message, client::IntoClientRequest};
+
+#[track_caller]
+fn wait_for(condition: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "WebNowPlaying update timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn browser_session_delivers_metadata_art_commands_and_disconnects() -> Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    let hub = Arc::new(Hub::default());
+    hub.listen(listener)?;
+    let mut request = format!("ws://{addr}/").into_client_request()?;
+    request
+        .headers_mut()
+        .insert("Origin", "chrome-extension://example".parse()?);
+    let stream = TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let (mut ws, _) = tungstenite::client(request, stream)?;
+    assert!(ws.read()?.to_text()?.ends_with("WNPLIB_REVISION 3"));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(8, 6).write_to(&mut bytes, image::ImageFormat::Png)?;
+    let mut packet = 42u32.to_le_bytes().to_vec();
+    packet.extend(bytes.into_inner());
+    ws.send(Message::Binary(packet.into()))?;
+    ws.send(Message::text(r"0 42 42|Browser|A\|B|Artist|Album|https://example.test/cover|0|72|240|50|0|1|0|0|7|1|1|1|1|1|"))?;
+    wait_for(|| hub.lock().players.len() == 1);
+    let measure = |kind: &str| {
+        let mut m = Measure::parse(&Options::from([("playertype".into(), kind.into())])).unwrap();
+        m.hub = Some(hub.clone());
+        m
+    };
+    let read = |kind: &str| {
+        let mut text = None;
+        let (value, max) = measure(kind).read(true, &mut text);
+        (value, max, text)
+    };
+    assert_eq!(read("Status").0, 1.);
+    assert_eq!(read("Title").2.as_deref(), Some("A|B"));
+    assert_eq!(read("Progress"), (30., 100., None));
+    assert_eq!(read("Position").2.as_deref(), Some("01:12"));
+    assert_eq!(read("State").0, 1.);
+    let cover = read("Cover").2.unwrap();
+    assert_eq!(image::image_dimensions(&cover)?, (8, 6));
+    ws.send(Message::text("0 19 19|Second|Paused||||1|"))?;
+    wait_for(|| read("PlayerCount").0 == 2.);
+    assert_eq!(read("Player").2.as_deref(), Some("Browser"));
+    let mut specific = measure("Title");
+    specific.id = Some(1);
+    let mut title = None;
+    specific.read(true, &mut title);
+    assert_eq!(title.as_deref(), Some("Paused"));
+    for (action, expected) in [
+        ("PlayPause", "0 1"),
+        ("Next", "2 0"),
+        ("SetPosition +20", "3 120"),
+        ("SetVolume -5", "4 45"),
+    ] {
+        measure("State").command(action, true)?;
+        let frame = ws.read()?;
+        let response = frame.to_text()?;
+        assert!(
+            response.starts_with("42 ") && response.ends_with(expected),
+            "{response}"
+        );
+    }
+    ws.send(Message::text("1 42 ||\u{1}||||1|120|"))?;
+    wait_for(|| read("Position").0 == 120.);
+    assert_eq!(read("Title").2.as_deref(), Some(""));
+    assert_eq!(read("Artist").2.as_deref(), Some("Artist"));
+    assert_eq!(read("State").0, 2.);
+    ws.send(Message::text("2 42"))?;
+    wait_for(|| read("PlayerCount").0 == 1.);
+    assert!(!std::path::Path::new(&cover).exists());
+    assert_eq!(read("Title").2.as_deref(), Some("Paused"));
+    ws.close(None)?;
+    wait_for(|| read("Status").0 == 0.);
+    Ok(())
+}
+
+#[test]
+fn ordinary_web_origins_are_rejected_and_offline_mode_stays_disconnected() -> Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    let hub = Arc::new(Hub::default());
+    hub.listen(listener)?;
+    let mut request = format!("ws://{addr}/").into_client_request()?;
+    request
+        .headers_mut()
+        .insert("Origin", "https://example.test".parse()?);
+    let stream = TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    assert!(
+        matches!(tungstenite::client(request, stream), Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) if response.status() == 403)
+    );
+    let mut m = Measure::parse(&Options::default()).unwrap();
+    assert_eq!(m.read(false, &mut None), (0., 1.));
+    m.command("PlayPause", false)?;
+    assert!(m.hub.is_none());
+    Ok(())
+}
