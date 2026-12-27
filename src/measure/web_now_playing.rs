@@ -54,7 +54,7 @@ impl Default for Player {
 }
 
 impl Player {
-    fn update(&mut self, data: &str) {
+    fn update(&mut self, data: &str, mut next_cover: impl FnMut() -> Option<tempfile::TempPath>) {
         let mut chars = data.chars().peekable();
         for (index, field) in self.fields.iter_mut().enumerate() {
             if chars.peek().is_none() {
@@ -75,8 +75,13 @@ impl Player {
                 if value.starts_with('\u{1}') {
                     value.clear();
                 }
-                if index == 5 && *field != value {
-                    self.cover = None;
+                if index == 5 {
+                    let image = next_cover();
+                    if value.is_empty() {
+                        self.cover = None;
+                    } else if image.is_some() || *field != value {
+                        self.cover = image;
+                    }
                 }
                 *field = value;
             }

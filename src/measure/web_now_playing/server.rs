@@ -58,7 +58,13 @@ impl State {
             .find_map(|(&id, s)| (s.client == client && s.port == port).then_some(id))
     }
 
-    fn receive(&mut self, client: u64, commands: &SyncSender<String>, msg: &str) -> Option<u32> {
+    fn receive(
+        &mut self,
+        client: u64,
+        commands: &SyncSender<String>,
+        msg: &str,
+        pending: &mut HashMap<u32, tempfile::TempPath>,
+    ) -> Option<()> {
         let mut parts = msg.splitn(3, ' ');
         let kind = parts.next()?;
         let port = parts.next()?.parse().ok()?;
@@ -68,7 +74,7 @@ impl State {
                 let data = parts.next()?;
                 let id = existing.or_else(|| (0..64).find(|id| !self.players.contains_key(id)))?;
                 let mut player = Player::default();
-                player.update(data);
+                player.update(data, || pending.remove(&port));
                 self.players.insert(
                     id,
                     Session {
@@ -83,29 +89,14 @@ impl State {
                 .players
                 .get_mut(&existing?)?
                 .player
-                .update(parts.next()?),
+                .update(parts.next()?, || pending.remove(&port)),
             "2" => {
+                pending.remove(&port);
                 self.players.remove(&existing?);
             }
             _ => return None,
         }
-        Some(port)
-    }
-
-    fn set_cover(
-        &mut self,
-        client: u64,
-        port: u32,
-        path: tempfile::TempPath,
-    ) -> Result<(), tempfile::TempPath> {
-        if let Some(id) = self.find(client, port)
-            && let Some(session) = self.players.get_mut(&id)
-        {
-            session.player.cover = Some(path);
-            Ok(())
-        } else {
-            Err(path)
-        }
+        Some(())
     }
 }
 
@@ -233,18 +224,12 @@ fn serve(hub: &Weak<Hub>, client: u64, stream: TcpStream) -> Result<()> {
         let Some(hub) = hub.upgrade() else { break };
         match incoming {
             Message::Text(text) if text.len() <= 65536 => {
-                let mut state = hub.lock();
-                if let Some(port) = state.receive(client, &tx, &text)
-                    && let Some(path) = pending.remove(&port)
-                {
-                    let _ = state.set_cover(client, port, path);
-                }
+                hub.lock().receive(client, &tx, &text, &mut pending);
             }
             Message::Binary(data) if data.len() > 4 => {
                 let port = u32::from_le_bytes(data[..4].try_into()?);
-                if let Ok(path) = cover(&data[4..])
-                    && let Err(path) = hub.lock().set_cover(client, port, path)
-                    && pending.len() < 8
+                if (pending.len() < 8 || pending.contains_key(&port))
+                    && let Ok(path) = cover(&data[4..])
                 {
                     pending.insert(port, path);
                 }
