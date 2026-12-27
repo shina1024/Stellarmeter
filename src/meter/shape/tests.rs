@@ -234,6 +234,23 @@ fn combine_rejects_unresolved_operands_and_unknown_operators() {
 }
 
 #[test]
+fn blank_gradient_stop_and_short_hex_colors_start_white() -> Result<()> {
+    assert_eq!(
+        crate::meter::color(
+            &Options::from([("fontcolor".into(), "0FF".into())]),
+            "fontcolor",
+            0
+        )?,
+        0xffffffff
+    );
+    let drawing = draw(
+        "Shape=Rectangle 0,0,10,10 | Fill LinearGradient G | StrokeWidth 0\nG=0 |  ; 0 |  ; 0.5 | 0 ; 1",
+    )?;
+    assert_eq!(drawing.rasterize()?.0[(4, 4)].0, [255; 4]);
+    Ok(())
+}
+
+#[test]
 fn gradients_interpolate_all_stops_and_preserve_alpha() -> Result<()> {
     let drawing = draw(
         "Shape=Rectangle 0,0,101,21 | StrokeWidth 0 | Fill LinearGradient G\nG=180 | FF0000 ; 0 | 00FF0080 ; 0.5 | 0000FF ; 1",

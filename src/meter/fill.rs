@@ -75,10 +75,17 @@ fn rect(opts: &Options, key: &str, min: f64) -> Result<[i32; 4]> {
 }
 
 pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
-    let Some(value) = opts.get(key) else {
+    let Some(value) = opts.get(key).filter(|s| !s.is_empty()) else {
         return Ok(default);
     };
-    color_value(value).with_context(|| format!("invalid {key}"))
+    meter_color(value).with_context(|| format!("invalid {key}"))
+}
+
+pub(super) fn meter_color(value: &str) -> Result<u32> {
+    if value.len() < 6 && value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(u32::MAX);
+    }
+    color_value(value)
 }
 
 pub fn color_value(value: &str) -> Result<u32> {

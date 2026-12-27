@@ -60,7 +60,12 @@ fn stops<'a>(
             valid = true;
             Ok(Stop {
                 at: number(at.trim())? as f32,
-                color: color_value(color.trim())?.to_be_bytes(),
+                color: if shape {
+                    super::fill::meter_color(color.trim())?
+                } else {
+                    color_value(color.trim())?
+                }
+                .to_be_bytes(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
