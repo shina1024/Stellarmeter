@@ -941,6 +941,61 @@ fn resolved_path(view: View<'_>, raw: &str) -> Option<(PathBuf, String)> {
     Some((path, display))
 }
 
+fn rename(view: View<'_>, from: &str, to: &str) -> Result<(), i32> {
+    use std::os::windows::fs::MetadataExt;
+    use windows::{
+        Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, MoveFileW},
+        core::HSTRING,
+    };
+    let resolve = |raw: &str| {
+        let (path, _) = resolved_path(view, raw).ok_or(2)?;
+        let stream = path.components().any(|part| {
+            matches!(part, std::path::Component::Normal(s) if s.to_string_lossy().contains(':'))
+        });
+        if !crate::config::local_path(&path) || raw.contains('\0') || stream {
+            return Err(13);
+        }
+        Ok(path)
+    };
+    let source = resolve(from)?;
+    let destination = resolve(to)?;
+    let root = Path::new(view.ini.variable("rootconfigpath").ok_or(2)?)
+        .canonicalize()
+        .map_err(|_| 2)?;
+    let original = source.canonicalize().map_err(|_| 2)?;
+    if !original.starts_with(&root) {
+        return Err(2);
+    }
+    if source == destination {
+        return Ok(());
+    }
+    if !view.allow_writes
+        || original == root
+        || source.symlink_metadata().map_err(|_| 2)?.file_attributes()
+            & FILE_ATTRIBUTE_REPARSE_POINT.0
+            != 0
+    {
+        return Err(13);
+    }
+    let parent = destination
+        .parent()
+        .ok_or(13)?
+        .canonicalize()
+        .map_err(|_| 2)?;
+    if !parent.starts_with(&root) {
+        return Err(13);
+    }
+    let target = parent.join(destination.file_name().ok_or(13)?);
+    let old = HSTRING::from(original.as_os_str());
+    let new = HSTRING::from(target.as_os_str());
+    // SAFETY: both canonical path buffers remain live through the synchronous, non-replacing move.
+    unsafe { MoveFileW(&old, &new) }.map_err(|error| match error.code().0 as u32 & 0xffff {
+        2 | 3 => 2,
+        80 | 183 => 17,
+        _ => 13,
+    })
+}
+
 fn read_file(view: View<'_>, raw: &str) -> Result<Vec<u8>, String> {
     let (path, display) = resolved_path(view, raw).ok_or_else(|| raw.to_owned())?;
     let root = view
@@ -1249,6 +1304,33 @@ pub(super) fn with_bindings<T>(
                         .map(|(_, display)| display)
                         .unwrap_or(path);
                     encode(lua, &resolved, encodings)
+                })?,
+            )?;
+            api.raw_set(
+                "rename",
+                scope.create_function(|lua, (from, to): (LuaText, LuaText)| {
+                    let from = from.decode(encodings)?;
+                    let to = to.decode(encodings)?;
+                    let values = match rename(view, &from, &to) {
+                        Ok(()) => vec![Value::Boolean(true)],
+                        Err(code) => {
+                            let reason = match code {
+                                2 => "No such file or directory",
+                                17 => "File exists",
+                                _ => "Permission denied",
+                            };
+                            vec![
+                                Value::Nil,
+                                Value::String(encode(
+                                    lua,
+                                    &format!("{from}: {reason}"),
+                                    encodings,
+                                )?),
+                                Value::Integer(code.into()),
+                            ]
+                        }
+                    };
+                    Ok(MultiValue::from_vec(values))
                 })?,
             )?;
             api.raw_set(

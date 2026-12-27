@@ -90,7 +90,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `GPMDPPlugin` の DLL がない場合は、`--allow-web` を指定すると Google Play Music Desktop Player の再生情報 API（`127.0.0.1:5672`）に接続します。曲名、アーティスト、アルバム、再生位置・時間、進捗、状態、音量、評価などを取得できます。操作にはプレーヤー側の許可が必要です。認証情報は保存しません。キュー、テーマ、カバー画像のダウンロードには未対応です。
 - `--desktop` は起動時に最背面に置き、クリックでのアクティブ化を抑えます。Win+D の Show desktop 中も表示を維持し、解除後は最背面に戻します。壁紙そのものへの埋め込みは行わず、Rainmeter と同じ Z オーダー方式で表示します。
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
-- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` と `!LoadLayout` の `Wallpaper.bmp` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut、Lua の `SKIN:WriteTextFile` と `io.open` による書き込みを許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
+- `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` と `!LoadLayout` の `Wallpaper.bmp` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut、Lua の `SKIN:WriteTextFile` と `io.open` による書き込み、`os.rename` によるスキンのルート内の名前変更を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。

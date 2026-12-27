@@ -635,7 +635,9 @@ fn scripts_decode_unicode_and_use_local_includes_without_system_access() -> Resu
     let raw = r#"local convert = dofile(SKIN:GetVariable('@') .. 'util.lua')
 function Update()
   assert(not io.popen and not io.tmpfile and not package and not debug and not require and not loadfile)
-  assert(not os.execute and not os.exit and not os.remove and not os.rename and not os.tmpname)
+  assert(not os.execute and not os.exit and not os.remove and not os.tmpname)
+  local moved, message, errno = os.rename('Demo.ini', 'Moved.ini')
+  assert(moved == nil and message and errno == 13)
   assert(os.getenv('SystemDrive') == SKIN:ReplaceVariables('[%SystemDrive]'))
   assert(os.getenv('StellarmeterMissingEnv_9471') == nil)
   assert(string.uclen('秒a') == 2)
@@ -2074,6 +2076,47 @@ Text=Ready
     assert_eq!(skin.ini.variable("nativetext"), Some("Native [x]"));
     assert_eq!(skin.ini.variable("formulabang"), Some("0.33333"));
     assert_eq!(skin.ini.variable("literalbang"), Some("(not-a-formula)"));
+    Ok(())
+}
+
+#[test]
+fn lua_rename_probes_paths_and_only_moves_within_the_writable_root() -> Result<()> {
+    let (dir, mut skin) = files(
+        br#"
+function Update()
+  assert(os.rename('@Resources', '@Resources'))
+  local ok, reason, errno = os.rename('missing', 'missing')
+  assert(ok == nil and reason and errno == 2)
+  local moved, _, code = os.rename('source.txt', 'target.txt')
+  if not moved then assert(code == 13) return 0 end
+  local replaced, _, conflict = os.rename('target.txt', 'existing.txt')
+  assert(not replaced and conflict == 17)
+  assert(not os.rename('target.txt', '../escape.txt'))
+  assert(not os.rename('target.txt', 'existing.txt:stream'))
+  assert(not os.rename('target.txt', 'missing_folder/target.txt'))
+  assert(os.rename('folder', 'renamed'))
+  return 1
+end
+"#,
+        "",
+    )?;
+    fs::write(dir.path().join("source.txt"), "source")?;
+    fs::write(dir.path().join("existing.txt"), "original")?;
+    fs::create_dir(dir.path().join("folder"))?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 0.);
+    assert!(dir.path().join("source.txt").exists());
+    assert!(!dir.path().join("target.txt").exists());
+    skin.measures.allow_writes = true;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["enginename"].value, 1.);
+    assert_eq!(fs::read_to_string(dir.path().join("target.txt"))?, "source");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("existing.txt"))?,
+        "original"
+    );
+    assert!(dir.path().join("renamed").is_dir());
     Ok(())
 }
 

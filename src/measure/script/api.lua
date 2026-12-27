@@ -127,6 +127,8 @@ function dofile(path) return api.include(path) end
 local handles = setmetatable({}, { __mode = 'k' })
 local file = {}
 local textEncoding = string.uclen and 'UTF-8-RAW' or 'ANSI'
+function os.rename(from, to) return api.rename(from, to) end
+
 io = {}
 
 function io.open(path, mode)
