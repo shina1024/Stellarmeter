@@ -8,6 +8,58 @@ fn measure(kind: &str, state: &Arc<Shared>) -> Measure {
 }
 
 #[test]
+fn queue_follows_current_track_and_sets_song_by_index_or_offset() -> Result<()> {
+    let state = Arc::new(Shared::default());
+    let first = json!({"index":1,"title":"First","artist":"A","duration":62100});
+    let second = json!({"index":2,"title":"Second","artist":"A","albumArtist":"B"});
+    let third = json!({"index":3,"title":"Second","artist":"C","playCount":8});
+    let queue = json!({"channel":"queue","payload":[first,second,third]});
+    let track = json!({"channel":"track","payload":second});
+    let read = |offset: &str, field: &str| {
+        let mut m = Measure::parse(&Options::from([
+            ("playerinfo".into(), "Queue".into()),
+            ("queuelocation".into(), offset.into()),
+            ("queuetype".into(), field.into()),
+            ("disableleadingzero".into(), "1".into()),
+        ]))
+        .unwrap();
+        m.service = Some(state.clone());
+        let mut text = None;
+        m.read(true, &mut text);
+        text.unwrap()
+    };
+    for frames in [[queue.clone(), track.clone()], [track, queue]] {
+        *state.lock().unwrap() = Playback::default();
+        assert!(state.lock().unwrap().request("SetSong 0").is_err());
+        for frame in frames {
+            state.lock().unwrap().receive(frame)?;
+        }
+        assert_eq!(read("-1", "Duration"), "1:02");
+        assert_eq!(read("0", "AlbumArtist"), "B");
+        assert_eq!(read("+1", "PlayCount"), "8");
+        assert_eq!(read("-2", "Index"), "0");
+        assert_eq!(read("+2", "Title"), "");
+        for (cmd, expected) in [
+            ("SetSong -3", &first),
+            ("SetSong +1", &third),
+            ("SetSong 1", &second),
+        ] {
+            assert_eq!(
+                state.lock().unwrap().request(cmd)?,
+                json!({"namespace":"queue","method":"playTrack","arguments":[expected],"requestID":2})
+            );
+        }
+        state
+            .lock()
+            .unwrap()
+            .receive(json!({"channel":"track","payload":third}))?;
+        assert_eq!(read("-1", "Index"), "2");
+        assert_eq!(read("0", "Artist"), "C");
+    }
+    Ok(())
+}
+
+#[test]
 fn player_socket_supplies_track_time_and_accepts_relative_commands() -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let address = listener.local_addr()?;
@@ -21,6 +73,8 @@ fn player_socket_supplies_track_time_and_accepts_relative_commands() -> Result<(
         json!({"channel":"API_VERSION","payload":"1.1.0"}),
         json!({"channel":"track","payload":{"title":"Radio","album":"Unknown Album","artist":"テスト"}}),
         json!({"channel":"volume","payload":33}),
+        json!({"channel":"themeType","payload":"FULL"}),
+        json!({"channel":"themeColor","payload":"#fa1380"}),
         json!({"channel":"playState","payload":true}),
         json!({"channel":"time","payload":{"current":62500,"total":250000}}),
     ] {
@@ -44,6 +98,15 @@ fn player_socket_supplies_track_time_and_accepts_relative_commands() -> Result<(
     assert_eq!(read("Album").2.as_deref(), Some(""));
     assert_eq!(read("Artist").2.as_deref(), Some("テスト"));
     assert_eq!(read("State").0, 1.);
+    assert_eq!(read("ThemeType").0, 1.);
+    assert_eq!(read("ThemeColor").2.as_deref(), Some("250, 19, 128"));
+    for color in ["rgb(1, 2, 3)", "#invalid"] {
+        state
+            .lock()
+            .unwrap()
+            .receive(json!({"channel":"themeColor","payload":color}))?;
+        assert_eq!(read("ThemeColor").2.as_deref(), Some("1, 2, 3"));
+    }
     assert_eq!(read("Progress"), (25., 100., None));
     assert_eq!(read("Position"), (62., 1., Some("01:02".into())));
     assert_eq!(read("Duration").2.as_deref(), Some("04:10"));

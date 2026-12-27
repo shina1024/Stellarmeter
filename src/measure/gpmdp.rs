@@ -20,6 +20,10 @@ struct Playback {
     commands: Option<SyncSender<Value>>,
     authorized: bool,
     track: Value,
+    queue: Vec<Value>,
+    current_index: usize,
+    full_theme: bool,
+    theme_color: Option<String>,
     time: Value,
     state: u8,
     volume: u8,
@@ -30,6 +34,23 @@ struct Playback {
 }
 
 impl Playback {
+    fn locate_track(&mut self) {
+        if let Some((index, _)) = self
+            .queue
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                self.track["title"].is_string()
+                    && ["title", "artist", "album"]
+                        .iter()
+                        .all(|key| entry[*key] == self.track[*key])
+            })
+            .min_by_key(|(index, _)| index.abs_diff(self.current_index))
+        {
+            self.current_index = index;
+        }
+    }
+
     fn current(&self) -> u64 {
         self.time["current"].as_u64().unwrap_or_default()
     }
@@ -44,7 +65,7 @@ impl Playback {
         }
     }
 
-    fn receive(&mut self, frame: Value) -> Result<()> {
+    fn receive(&mut self, mut frame: Value) -> Result<()> {
         let data = &frame["payload"];
         let string = data.as_str().unwrap_or_default();
         match frame["channel"]
@@ -54,7 +75,24 @@ impl Playback {
             .as_str()
         {
             "api_version" => ensure!(string.starts_with("1."), "unsupported GPMDP playback API"),
-            "track" => self.track = data.clone(),
+            "track" => {
+                self.track = frame["payload"].take();
+                self.locate_track();
+            }
+            "queue" => {
+                if let Value::Array(queue) = frame["payload"].take() {
+                    self.queue = queue;
+                    self.locate_track();
+                }
+            }
+            channel if channel.ends_with("themetype") => {
+                self.full_theme = string.eq_ignore_ascii_case("full")
+            }
+            channel if channel.ends_with("themecolor") => {
+                if let Some(color) = theme_color(string) {
+                    self.theme_color = Some(color);
+                }
+            }
             "time" => self.time = data.clone(),
             "playstate" => self.state = if data == true { 1 } else { 2 },
             "volume" => self.volume = data.as_u64().unwrap_or_default().min(100) as u8,
@@ -98,6 +136,19 @@ impl Playback {
             Ok((base + crate::formula::number(arg)?).clamp(0., 100.))
         };
         let (namespace, method, argument) = match verb.as_str() {
+            "setsong" => {
+                ensure!(!self.queue.is_empty(), "GPMDP queue is empty");
+                let position = arg.parse::<i32>()?;
+                let index = if arg.starts_with(['+', '-']) {
+                    self.current_index.saturating_add_signed(position as isize)
+                } else {
+                    position as usize
+                }
+                .min(self.queue.len() - 1);
+                return Ok(
+                    json!({"namespace":"queue","method":"playTrack","arguments":[self.queue[index]],"requestID":2}),
+                );
+            }
             "playpause" => ("playback", "playPause", None),
             "next" => ("playback", "forward", None),
             "previous" => ("playback", "rewind", None),
@@ -137,6 +188,25 @@ impl Playback {
         }
         Ok(request)
     }
+}
+
+fn theme_color(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix('#') {
+        let rgb = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
+        return Some(format!(
+            "{}, {}, {}",
+            rgb >> 16,
+            (rgb >> 8) & 255,
+            rgb & 255
+        ));
+    }
+    let (prefix, rest) = raw.split_once('(')?;
+    let rgb = rest.strip_suffix(')')?;
+    (prefix.eq_ignore_ascii_case("rgb")
+        && rgb.split(',').count() == 3
+        && rgb.split(',').all(|n| n.trim().parse::<u8>().is_ok()))
+    .then(|| rgb.to_owned())
 }
 
 fn connect(code: &str) -> Value {
@@ -211,6 +281,8 @@ pub(super) struct Measure {
     decimal: bool,
     millis: bool,
     no_zero: bool,
+    queue_location: i16,
+    queue_type: String,
     service: Option<Arc<Shared>>,
 }
 
@@ -234,6 +306,9 @@ impl Measure {
                 | "shuffle"
                 | "volume"
                 | "lyrics"
+                | "queue"
+                | "themetype"
+                | "themecolor"
         ) {
             return None;
         }
@@ -242,6 +317,31 @@ impl Measure {
             decimal: enabled(opts, "asdecimal"),
             millis: enabled(opts, "includems"),
             no_zero: enabled(opts, "disableleadingzero"),
+            queue_location: opts
+                .get("queuelocation")
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_default(),
+            queue_type: opts
+                .get("queuetype")
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| {
+                    matches!(
+                        s.as_str(),
+                        "artist"
+                            | "album"
+                            | "title"
+                            | "albumart"
+                            | "duration"
+                            | "playcount"
+                            | "index"
+                            | "id"
+                            | "albumartist"
+                            | "albumid"
+                            | "artistid"
+                            | "artistimage"
+                    )
+                })
+                .unwrap_or_else(|| "title".into()),
             service: None,
         })
     }
@@ -269,6 +369,42 @@ impl Measure {
         Ok(())
     }
 
+    fn time_text(&self, ms: u64) -> String {
+        let width = if self.no_zero { 1 } else { 2 };
+        format!("{:0width$}:{:02}", ms / 60000, ms / 1000 % 60)
+    }
+
+    fn queue_text(&self, player: &Playback) -> String {
+        let entry = player
+            .current_index
+            .checked_add_signed(self.queue_location.into())
+            .and_then(|index| player.queue.get(index));
+        let field = entry
+            .and_then(Value::as_object)
+            .and_then(|fields| {
+                fields
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(&self.queue_type))
+            })
+            .map(|(_, value)| value);
+        let raw = match field {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ if entry.is_none()
+                && matches!(self.queue_type.as_str(), "duration" | "index" | "playcount") =>
+            {
+                "0".into()
+            }
+            _ => String::new(),
+        };
+        if self.queue_type == "duration"
+            && let Ok(ms) = raw.parse()
+        {
+            return self.time_text(ms);
+        }
+        raw
+    }
+
     pub fn read(&mut self, allowed: bool, text: &mut Option<String>) -> (f64, f64) {
         let service = self.connection(allowed);
         let state = service
@@ -282,6 +418,21 @@ impl Measure {
             1.
         };
         let value = match self.kind.as_str() {
+            "themetype" => f64::from(player.full_theme),
+            "themecolor" => {
+                *text = Some(
+                    player
+                        .theme_color
+                        .as_deref()
+                        .unwrap_or("222, 79, 44")
+                        .into(),
+                );
+                0.
+            }
+            "queue" => {
+                *text = Some(self.queue_text(player));
+                0.
+            }
             "title" | "artist" | "album" | "coverwebaddress" => {
                 let key = if self.kind == "coverwebaddress" {
                     "albumArt"
@@ -310,8 +461,7 @@ impl Measure {
                 } else {
                     player.total()
                 };
-                let width = if self.no_zero { 1 } else { 2 };
-                *text = Some(format!("{:0width$}:{:02}", ms / 60000, ms / 1000 % 60));
+                *text = Some(self.time_text(ms));
                 if self.millis {
                     ms as f64 / 1000.
                 } else {
