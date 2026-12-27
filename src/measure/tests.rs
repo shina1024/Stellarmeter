@@ -909,6 +909,7 @@ PerfMonCounter=Context Switches/sec
     measures.update(&ini, clock, None)?;
     assert!(measures.values["processes"].value > 0.);
     assert_eq!(measures.values["legacy"].value, 0.);
+    std::thread::sleep(std::time::Duration::from_millis(20));
     measures.update(&ini, clock, None)?;
     assert!(measures.values["legacy"].value > 0.);
     Ok(())
@@ -937,6 +938,7 @@ DynamicVariables=1
     assert_eq!(measures.values["counter"].value, 0.);
     ini.section_mut("variables")
         .insert("floor".into(), "1".into());
+    std::thread::sleep(std::time::Duration::from_millis(20));
     measures.update(&ini, clock, None)?;
     assert!(measures.values["counter"].value > 0.);
     Ok(())
