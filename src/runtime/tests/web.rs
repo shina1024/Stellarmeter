@@ -193,6 +193,49 @@ fn changing_the_url_preserves_the_last_value_and_rate_until_refetched() -> Resul
 }
 
 #[test]
+fn disabled_download_waits_for_a_url_then_fetches_only_on_request() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Skin.ini");
+    let source = dir.path().join("source.txt");
+    std::fs::write(&source, "local content")?;
+    let url = url::Url::from_file_path(&source).map_err(|()| anyhow::anyhow!("file URL"))?;
+    std::fs::write(
+        &path,
+        "[Rainmeter]\n[Download]\nMeasure=WebParser\nURL=\nDisabled=1\nDynamicVariables=1\nDownload=1\nDownloadFile=local.txt\nUpdateRate=-1\n[Display]\nMeter=String\nMeasureName=Download",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.tick(morning())?;
+    assert!(skin.measures.requests(true).is_empty());
+    skin.execute(
+        "[!EnableMeasure Download][!UpdateMeasure Download]",
+        "display",
+        morning(),
+    )?;
+    assert!(skin.measures.requests(true).is_empty());
+    skin.execute(
+        &format!("[!SetOption Download URL \"{url}\"][!UpdateMeasure Download]"),
+        "display",
+        morning(),
+    )?;
+    let (name, job) = skin.measures.requests(false).pop().unwrap();
+    let response = job.fetch()?;
+    let changes = skin.measures.receive(&name, &job, Some(&response))?;
+    skin.after_fetch(changes, morning())?;
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("DownloadFile/local.txt"))?,
+        "local content"
+    );
+    for _ in 0..3 {
+        skin.tick(morning())?;
+        assert!(skin.measures.requests(false).is_empty());
+    }
+    skin.execute("[!CommandMeasure Download Update]", "display", morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.requests(false).len(), 1);
+    Ok(())
+}
+
+#[test]
 fn formula_downloads_use_the_same_skin_folder_as_literal_downloads() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("source.bin");

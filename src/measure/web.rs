@@ -528,6 +528,7 @@ fn spill_to_temp(bytes: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 enum Input {
+    Idle,
     Parent {
         name: String,
         pattern: Option<Pattern>,
@@ -629,7 +630,9 @@ impl Web {
         let target = download_file.as_ref().map_or(DownloadTarget::Temp, |path| {
             DownloadTarget::File(path.clone())
         });
-        let input = if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let input = if source.trim().is_empty() {
+            Input::Idle
+        } else if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             Input::Parent {
                 name: name.to_ascii_lowercase(),
                 pattern,
@@ -723,7 +726,7 @@ impl Web {
             index < 100 && second < 100,
             "StringIndex must be between 0 and 99"
         );
-        let interval = integer("updaterate", 600)?.max(1) as u32;
+        let interval = (integer("updaterate", 600)? as u32).max(1);
         Ok(Self {
             input,
             pointer,
@@ -749,6 +752,9 @@ impl Web {
     }
 
     pub fn tick(&mut self) {
+        if matches!(self.input, Input::Idle) {
+            return;
+        }
         if self.remaining == 0 {
             self.ready = true;
             self.remaining = self.interval;
@@ -758,7 +764,9 @@ impl Web {
 
     pub fn inherit(&mut self, previous: &mut Self) {
         self.value = std::mem::take(&mut previous.value);
-        self.remaining = previous.remaining.min(self.interval);
+        if !matches!(self.input, Input::Idle) {
+            self.remaining = previous.remaining.min(self.interval);
+        }
         let same_download =
             self.download == previous.download && self.download_file == previous.download_file;
         if same_download {
@@ -878,7 +886,7 @@ impl Web {
     pub fn parent(&self) -> Option<&str> {
         match &self.input {
             Input::Parent { name, .. } => Some(name),
-            Input::Fetch(_) => None,
+            Input::Fetch(_) | Input::Idle => None,
         }
     }
 
@@ -888,6 +896,7 @@ impl Web {
 
     pub fn parses_self(&self) -> bool {
         match &self.input {
+            Input::Idle => false,
             Input::Fetch(_) => true,
             Input::Parent { pattern, .. } => pattern.is_some(),
         }
@@ -955,6 +964,7 @@ impl Web {
         parent_log_substring_errors: bool,
     ) -> ApplyStatus {
         let (value, status) = match &self.input {
+            Input::Idle => return ApplyStatus::Unresolved,
             Input::Parent { pattern, .. } => {
                 let Some(data) = data else {
                     return self.apply_status(None, ApplyStatus::Unresolved, template);

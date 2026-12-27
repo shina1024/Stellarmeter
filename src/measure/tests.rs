@@ -187,6 +187,10 @@ fn config_active_queries_loaded_variants_and_inline_functions() -> Result<()> {
 Measure=Plugin
 Plugin=Plugins\ConfigActive.dll
 ConfigName=suite\PANEL
+IfCondition=([&Status:IsActive(Suite\Panel)] = 1)
+IfTrueAction=[!SetVariable ActiveSelf yes]
+IfCondition2=([&Status:IsActive(Suite\Absent)] = 1)
+IfFalseAction2=[!SetVariable OtherMissing yes]
 [Absent]
 Measure=Plugin
 Plugin=ConfigActive
@@ -230,6 +234,8 @@ Text=[&Status:ConfigVariantName(Suite\Panel)]|[&Status:IsActive(Suite\Other)]|[&
     assert_eq!(values["config"].text.as_deref(), Some(r"Suite\Panel"));
     assert_eq!(values["outofrange"].value, -1.);
     assert_eq!(values["check"].value, 2.);
+    assert_eq!(skin.ini.variable("activeself"), Some("yes"));
+    assert_eq!(skin.ini.variable("othermissing"), Some("yes"));
     assert_eq!(skin.layers[0].text, "Blue.ini|-1||0");
     Ok(())
 }

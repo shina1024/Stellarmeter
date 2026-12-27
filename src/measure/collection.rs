@@ -84,6 +84,17 @@ impl Measures {
     }
 
     pub(crate) fn prepare(ini: &Ini) -> Self {
+        let plugins = ini
+            .sections
+            .iter()
+            .filter(|(_, opts)| super::measure_type(opts).is_ok_and(|kind| kind == "configactive"))
+            .map(|(name, _)| {
+                (
+                    name.clone(),
+                    PluginHandle::ConfigActive(crate::desktop::ActiveConfig::current(ini)),
+                )
+            })
+            .collect();
         let values = ini
             .sections
             .iter()
@@ -92,7 +103,7 @@ impl Measures {
             .collect();
         Self {
             entries: Vec::new(),
-            plugins: HashMap::new(),
+            plugins,
             scripts: false,
             background_files: false,
             allow_writes: false,
