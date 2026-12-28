@@ -7,6 +7,43 @@ fn fixture(source: &str) -> Result<Skin> {
 }
 
 #[test]
+fn unavailable_condition_skips_both_actions_and_preserves_transitions() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Variables]
+Hit=initial
+[Probe]
+Measure=Calc
+Formula=1
+DynamicVariables=1
+IfCondition=(#Restart# = 1)
+IfTrueAction=[!SetVariable Hit yes]
+IfFalseAction=[!SetVariable Hit no]
+IfCondition2=Probe=1
+IfTrueAction2=[!SetVariable Ready yes]
+[Live]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Live
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("hit"), Some("initial"));
+    assert_eq!(skin.ini.variable("ready"), Some("yes"));
+    for (value, expected) in [("1", "yes"), ("", "wait"), ("1", "wait"), ("0", "no")] {
+        let vars = skin.ini.section_mut("variables");
+        vars.insert("restart".into(), value.into());
+        vars.insert("hit".into(), "wait".into());
+        skin.tick(morning())?;
+        assert_eq!(skin.ini.variable("hit"), Some(expected));
+    }
+    assert_eq!(layer(&skin, "label").text, "5");
+    Ok(())
+}
+
+#[test]
 fn disabled_conditions_can_wait_for_values_supplied_at_runtime() -> Result<()> {
     let mut skin = fixture(
         "[Rainmeter]\n[Variables]\nTarget=\n[Probe]\nMeasure=Calc\nDisabled=(1=1)\nDynamicVariables=1\nFormula=7\nIfCondition=(Probe = #Target#)\nIfTrueAction=[!SetVariable Hit yes]\n[Label]\nMeter=String",

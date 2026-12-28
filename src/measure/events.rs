@@ -11,7 +11,7 @@ enum Test {
     Equal(i64),
     Above(f64),
     Below(f64),
-    Formula(Formula),
+    Formula(String, Result<Formula>),
     Match(Pattern),
 }
 
@@ -21,6 +21,7 @@ struct Rule {
     negative: Option<String>,
     repeat: bool,
     previous: Option<bool>,
+    failure: Option<String>,
 }
 
 #[derive(Default)]
@@ -51,6 +52,7 @@ impl Events {
                 negative: None,
                 repeat: false,
                 previous: None,
+                failure: None,
             });
         }
         for (prefix, positive, negative) in [
@@ -65,16 +67,13 @@ impl Events {
                     break;
                 };
                 let test = if prefix == "ifcondition" {
-                    match Formula::parse(expression) {
-                        Ok(formula) => Test::Formula(formula),
-                        Err(_)
-                            if crate::section::enabled(options, "disabled")
-                                && crate::section::enabled(options, "dynamicvariables") =>
-                        {
-                            continue;
-                        }
-                        Err(error) => return Err(error).context(key),
+                    let formula = Formula::parse(expression);
+                    if !crate::section::enabled(options, "dynamicvariables")
+                        && let Err(error) = formula
+                    {
+                        return Err(error).context(key);
                     }
+                    Test::Formula(key, formula)
                 } else {
                     Test::Match(Pattern::new(expression).with_context(|| key.clone())?)
                 };
@@ -84,6 +83,7 @@ impl Events {
                     negative: Some(format!("{negative}{suffix}")),
                     repeat,
                     previous: None,
+                    failure: None,
                 });
             }
         }
@@ -93,11 +93,10 @@ impl Events {
     pub fn inherit(&mut self, old: &Self) {
         self.seen = old.seen;
         for rule in &mut self.rules {
-            rule.previous = old
-                .rules
-                .iter()
-                .find(|r| r.positive == rule.positive)
-                .and_then(|r| r.previous);
+            if let Some(previous) = old.rules.iter().find(|r| r.positive == rule.positive) {
+                rule.previous = previous.previous;
+                rule.failure.clone_from(&previous.failure);
+            }
         }
     }
 
@@ -119,13 +118,31 @@ impl Events {
                 Test::Equal(x) => reading.value as i64 == *x,
                 Test::Above(x) => reading.value > *x,
                 Test::Below(x) => reading.value < *x,
-                Test::Formula(formula) => {
-                    let value = formula.eval(&mut |name| {
-                        values
-                            .get(name)
-                            .map(|r| r.value)
-                            .with_context(|| format!("unknown measure {name}"))
-                    })?;
+                Test::Formula(key, formula) => {
+                    let value = match formula {
+                        Ok(formula) => formula.eval(&mut |name| {
+                            values
+                                .get(name)
+                                .map(|r| r.value)
+                                .with_context(|| format!("unknown measure {name}"))
+                        }),
+                        Err(error) => Err(anyhow::anyhow!("{error:#}")),
+                    };
+                    let value = match value {
+                        Ok(value) => {
+                            rule.failure = None;
+                            value
+                        }
+                        Err(error) => {
+                            let expression = section.options.get(key).map_or("", String::as_str);
+                            let message = format!("{key}={expression}: {error:#}");
+                            if rule.failure.as_ref() != Some(&message) {
+                                crate::debug::push_log("Error", &section.name, &message);
+                                rule.failure = Some(message);
+                            }
+                            continue;
+                        }
+                    };
                     if value != 1. && value != 0. {
                         continue;
                     }
