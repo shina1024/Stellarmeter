@@ -480,7 +480,9 @@ impl Canvas<'_> {
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
             Kind::Image(pic) => {
-                if let Some(image) = &pic.image {
+                if let Some((image, mask)) = &pic.masked {
+                    self.masked_image(image, mask, rect)?;
+                } else if let Some(image) = &pic.image {
                     self.image(image, rect, pic.fit)?;
                 }
             }
@@ -505,8 +507,24 @@ impl Canvas<'_> {
                 self.label(label, &layer.text, rect, aa, accurate)?;
             }
             Kind::Bar(bar) => {
-                let [x, y, bw, bh] = bar.area(w, h, layer.fraction);
-                self.rectangle(Fill::solid(bar.color), rect[0] + x, rect[1] + y, bw, bh)?;
+                if let Some(image) = bar.image() {
+                    let bitmap = self.pixmap(image)?;
+                    for ([x, y, bw, bh], [sx, sy]) in bar.segments(w, h, layer.fraction) {
+                        self.draw_bitmap(
+                            &bitmap,
+                            [rect[0] + x, rect[1] + y, bw, bh],
+                            D2D_RECT_F {
+                                left: sx,
+                                top: sy,
+                                right: sx + bw,
+                                bottom: sy + bh,
+                            },
+                        );
+                    }
+                } else {
+                    let [x, y, bw, bh] = bar.area(w, h, layer.fraction);
+                    self.rectangle(Fill::solid(bar.color), rect[0] + x, rect[1] + y, bw, bh)?;
+                }
             }
             _ => {}
         }
@@ -576,8 +594,7 @@ pub(super) fn supported(layer: &Layer) -> bool {
     layer.hidden
         || (layer.meter.bevel.is_none()
             && match &layer.meter.kind {
-                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => true,
-                Kind::Bar(bar) => !bar.has_image(),
+                Kind::Solid | Kind::Shape(_) | Kind::Image(_) | Kind::Bar(_) => true,
                 Kind::String(label) => !label.editable,
                 _ => false,
             })
@@ -612,7 +629,12 @@ mod tests {
 
     fn render_skin(meters: &str) -> Result<RgbaImage> {
         let ini = Ini::parse(format!("[Rainmeter]\nBackgroundMode=2\nSolidColor=132333\nSkinWidth=256\nSkinHeight=256\n{meters}").as_bytes())?;
-        let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        skin.tick(crate::measure::Clock {
+            now: chrono::Local::now(),
+            locale: chrono::Locale::en_US,
+        })?;
+        assert!(skin.layers.iter().all(supported));
         render(
             &Devices::default(),
             Scene {
@@ -624,6 +646,56 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn flipped_bar_preserves_caps_and_image_mask_uses_its_own_flip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let bar = dir.path().join("bar.png");
+        let mask = dir.path().join("mask.png");
+        RgbaImage::from_fn(10, 3, |x, _| {
+            image::Rgba(match x {
+                0..=1 => [255, 0, 0, 255],
+                8.. => [0, 0, 255, 255],
+                _ => [0, 255, 0, 255],
+            })
+        })
+        .save(&bar)?;
+        RgbaImage::from_fn(10, 3, |x, _| {
+            image::Rgba([255, 255, 255, if x < 5 { 0 } else { 255 }])
+        })
+        .save(&mask)?;
+        let image = render_skin(&format!(
+            r#"
+[Value]
+Measure=Calc
+Formula=50
+MaxValue=100
+[Bar]
+Meter=Bar
+MeasureName=Value
+BarOrientation=Horizontal
+Flip=1
+BarBorder=2
+BarImage={0}
+[Picture]
+Meter=Image
+Y=10
+ImageName={0}
+MaskImageName={1}
+MaskImageFlip=Horizontal
+"#,
+            bar.display(),
+            mask.display()
+        ))?;
+        let background = [19, 35, 51, 255];
+        assert_eq!(image.get_pixel(2, 1).0, background);
+        assert_eq!(image.get_pixel(3, 1).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(6, 1).0, [0, 255, 0, 255]);
+        assert_eq!(image.get_pixel(9, 1).0, [0, 0, 255, 255]);
+        assert_eq!(image.get_pixel(0, 11).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(9, 11).0, background);
+        Ok(())
     }
 
     #[test]

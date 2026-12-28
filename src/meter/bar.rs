@@ -80,9 +80,16 @@ impl Bar {
         }
     }
 
-    pub fn paint_image(&self, target: &mut Pixmap, matrix: Transform, fraction: f32) {
-        let Some(image) = &self.image else { return };
-        let (w, h) = (image.width() as f32, image.height() as f32);
+    pub(crate) fn image(&self) -> Option<&Pixmap> {
+        self.image.as_ref()
+    }
+
+    pub(crate) fn segments(
+        &self,
+        w: f32,
+        h: f32,
+        fraction: f32,
+    ) -> impl Iterator<Item = ([f32; 4], [f32; 2])> {
         let (extent, filled) = self.length(w, h, fraction);
         let border = self.border;
         let start = if self.vertical != self.flip {
@@ -90,27 +97,34 @@ impl Bar {
         } else {
             0.
         };
-        for (source, dest, length) in [
-            (0., start, border),
-            (start + border, start + border, filled),
-            (extent - border, start + border + filled, border),
-        ] {
-            if length <= 0. {
-                continue;
-            }
-            let offset = dest - source;
-            let (rect, pattern) = if self.vertical {
-                (
-                    Rect::from_xywh(0., dest, w, length),
-                    Transform::from_translate(0., offset),
-                )
+        let rect = move |position, length| {
+            if self.vertical {
+                [0., position, w, length]
             } else {
-                (
-                    Rect::from_xywh(dest, 0., length, h),
-                    Transform::from_translate(offset, 0.),
-                )
+                [position, 0., length, h]
+            }
+        };
+        [
+            (0., start, border),
+            (extent - border, start + border + filled, border),
+            (start + border, start + border, filled),
+        ]
+        .into_iter()
+        .filter(|&(_, _, len)| len > 0.)
+        .map(move |(source, dest, len)| {
+            let [sx, sy, _, _] = rect(source, len);
+            (rect(dest, len), [sx, sy])
+        })
+    }
+
+    pub fn paint_image(&self, target: &mut Pixmap, matrix: Transform, fraction: f32) {
+        let Some(image) = &self.image else { return };
+        let (w, h) = (image.width() as f32, image.height() as f32);
+        for ([x, y, w, h], [sx, sy]) in self.segments(w, h, fraction) {
+            let Some(rect) = Rect::from_xywh(x, y, w, h) else {
+                continue;
             };
-            let Some(rect) = rect else { continue };
+            let pattern = Transform::from_translate(x - sx, y - sy);
             let paint = Paint {
                 shader: Pattern::new(
                     image.as_ref(),

@@ -38,13 +38,27 @@ pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
             let value = 0.299 * r + 0.587 * g + 0.114 * b;
             (r, g, b) = (value, value, value);
         }
-        for (i, out) in pixel.0.iter_mut().enumerate() {
-            let v = r * matrix[0][i]
+        let transformed: [f32; 4] = std::array::from_fn(|i| {
+            r * matrix[0][i]
                 + g * matrix[1][i]
                 + b * matrix[2][i]
                 + a * matrix[3][i]
-                + 255. * matrix[4][i];
-            *out = v.round().clamp(0., 255.) as u8;
+                + 255. * matrix[4][i]
+        });
+        let alpha = transformed[3].clamp(0., 255.);
+        pixel[3] = alpha.round() as u8;
+        let stored_alpha = f32::from(pixel[3]);
+        for (out, value) in pixel.0[..3].iter_mut().zip(transformed) {
+            let value = value.clamp(0., 255.);
+            let premultiplied = (value * alpha / 255.).round();
+            let straight = if stored_alpha > 0.
+                && (value.round() * stored_alpha / 255.).round() != premultiplied
+            {
+                premultiplied * 255. / stored_alpha
+            } else {
+                value
+            };
+            *out = straight.round() as u8;
         }
     }
     Ok(())
@@ -54,6 +68,19 @@ pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn tint_and_alpha_are_multiplied_before_bgra_quantization() -> Result<()> {
+        let mut data = RgbaImage::from_pixel(1, 1, Rgba([118, 228, 196, 255]));
+        let options = Options::from([
+            ("imagetint".into(), "ED6464".into()),
+            ("imagealpha".into(), "190".into()),
+        ]);
+        adjust(&mut data, &options)?;
+        let pixmap = crate::raster::pixmap(data)?;
+        assert_eq!(pixmap.data(), &[82, 67, 57, 190]);
+        Ok(())
+    }
 
     #[test]
     fn alpha_overrides_tint_and_grey_precedes_the_matrix() -> Result<()> {
