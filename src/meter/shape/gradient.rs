@@ -60,6 +60,6 @@ impl Space {
         .context("invalid gradient geometry")?;
         let m = self.transform;
         shader.transform(Matrix::from_row(m.m11, m.m12, m.m21, m.m22, m.m31, m.m32));
-        Ok(Brush::Gradient(Box::new(paint(shader, gamma))))
+        Ok(Brush::Gradient(Box::new(paint(shader))))
     }
 }

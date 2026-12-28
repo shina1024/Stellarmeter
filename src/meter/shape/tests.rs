@@ -315,8 +315,43 @@ fn gradient_strokes_rotate_and_gamma_changes_midpoint() -> Result<()> {
     let light = ramp("LinearGradient1")?;
     assert!(dark[(50, 15)][0] < 30 && dark[(50, 85)][0] > 224);
     assert!(dark[(50, 50)][0].abs_diff(128) < 3);
-    assert!(light[(50, 50)][0].abs_diff(186) < 4);
+    assert!(light[(50, 50)][0].abs_diff(188) <= 1);
     assert_eq!(light[(45, 50)][3], 0);
+    Ok(())
+}
+
+#[test]
+fn gamma_gradients_match_rainmeter_over_a_colored_background() -> Result<()> {
+    for (colors, quarter, middle) in [
+        ("000000 ; 0 | FFFFFF ; 1", [137; 3], [188; 3]),
+        ("FF000000 ; 0 | 0000FFFF ; 1", [70, 26, 72], [103, 17, 119]),
+        ("F95C3680 ; 0 | 1859E480 ; 1", [119, 63, 90], [101, 63, 111]),
+    ] {
+        let image = draw(&format!(
+            "Shape=Rectangle 0,0,256,16 | StrokeWidth 0 | Fill Color 132333\nShape2=Rectangle 0,0,256,16 | StrokeWidth 0 | Fill LinearGradient1 G\nG=180 | {colors}",
+        ))?.rasterize()?.0;
+        for (x, expected) in [(64, quarter), (128, middle)] {
+            let pixel = image[(x, 8)].0;
+            assert_eq!(pixel[3], 255);
+            assert!(
+                (0..3).all(|i| pixel[i].abs_diff(expected[i]) <= 2),
+                "{colors} at {x}: {pixel:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn radial_gamma_gradient_preserves_alpha_and_dark_srgb_values() -> Result<()> {
+    let image = draw(
+        "Shape=Rectangle 0,0,201,21 | StrokeWidth 0 | Fill RadialGradient1 G\nG=0,0,0,0,100,10 | 00000080 ; 0 | FFFFFF80 ; 1",
+    )?.rasterize()?.0;
+    for (x, expected) in [(101, 25), (150, 188), (200, 255)] {
+        let [r, g, b, a] = image[(x, 10)].0;
+        assert_eq!(a, 128);
+        assert!([r, g, b].iter().all(|v| v.abs_diff(expected) <= 2));
+    }
     Ok(())
 }
 

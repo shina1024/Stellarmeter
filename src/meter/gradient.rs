@@ -3,42 +3,72 @@ use crate::formula::number;
 use anyhow::{Context, Result, ensure};
 use lyon::math::{Box2D, point};
 use tiny_skia::{
-    Color, ColorSpace, GradientStop, LinearGradient, Paint, Point, Shader, SpreadMode,
-    Transform as Matrix,
+    Color, GradientStop, LinearGradient, Paint, Point, Shader, SpreadMode, Transform as Matrix,
 };
 
+#[derive(Clone, Copy)]
 struct Stop {
     at: f32,
-    color: [u8; 4],
+    color: [f32; 4],
 }
 
 impl Stop {
-    fn as_color(&self) -> Color {
-        let [r, g, b, a] = self.color;
-        Color::from_rgba8(r, g, b, a)
+    fn mix(self, other: Self, at: f32) -> Self {
+        let t = (at - self.at) / (other.at - self.at);
+        Self {
+            at,
+            color: std::array::from_fn(|i| self.color[i] * (1. - t) + other.color[i] * t),
+        }
+    }
+
+    fn srgb(mut self) -> Self {
+        for c in &mut self.color[..3] {
+            *c = if *c <= 0.0031308 {
+                *c * 12.92
+            } else {
+                1.055 * c.powf(1. / 2.4) - 0.055
+            };
+        }
+        self
+    }
+
+    fn gradient_stop(self) -> Result<GradientStop> {
+        let [r, g, b, a] = self.color.map(|c| c.clamp(0., 1.));
+        Ok(GradientStop::new(
+            self.at,
+            Color::from_rgba(r, g, b, a).context("invalid gradient color")?,
+        ))
     }
 }
 
-fn interpolate(stops: &[Stop], at: f32, gamma: bool) -> Result<Color> {
+fn interpolate(stops: &[Stop], at: f32) -> Stop {
     let i = stops.partition_point(|s| s.at < at);
     if i == 0 {
-        return Ok(stops[0].as_color());
+        return Stop { at, ..stops[0] };
     }
     let left = &stops[i - 1];
     let Some(right) = stops.get(i) else {
-        return Ok(left.as_color());
+        return Stop { at, ..*left };
     };
-    let t = (at - left.at) / (right.at - left.at);
-    let [r, g, b, a] = [0, 1, 2, 3].map(|i| {
-        let x = f32::from(left.color[i]) / 255.;
-        let y = f32::from(right.color[i]) / 255.;
-        if gamma && i != 3 {
-            (x.powf(2.2) * (1. - t) + y.powf(2.2) * t).powf(1. / 2.2)
-        } else {
-            x * (1. - t) + y * t
-        }
-    });
-    Color::from_rgba(r, g, b, a).context("invalid gradient color")
+    left.mix(*right, at)
+}
+
+// Direct2D converts interpolated RGB to sRGB before applying alpha. A paint-wide
+// transfer function would also convert the premultiplied result and backdrop.
+fn refine(left: Stop, right: Stop, depth: u8, out: &mut Vec<GradientStop>) -> Result<()> {
+    let at = (left.at + right.at) * 0.5;
+    if depth == 0 || at <= left.at || at >= right.at {
+        return Ok(());
+    }
+    let mid = left.mix(right, at);
+    let actual = mid.srgb();
+    let chord = left.srgb().mix(right.srgb(), at);
+    if (0..3).any(|i| (actual.color[i] - chord.color[i]).abs() > 0.25 / 255.) {
+        refine(left, mid, depth - 1, out)?;
+        out.push(actual.gradient_stop()?);
+        refine(mid, right, depth - 1, out)?;
+    }
+    Ok(())
 }
 
 fn stops<'a>(
@@ -54,7 +84,7 @@ fn stops<'a>(
                 ensure!(shape, "expected gradient color and position");
                 return Ok(Stop {
                     at: 0.,
-                    color: [0; 4],
+                    color: [0.; 4],
                 });
             };
             valid = true;
@@ -65,7 +95,8 @@ fn stops<'a>(
                 } else {
                     color_value(color.trim())?
                 }
-                .to_be_bytes(),
+                .to_be_bytes()
+                .map(|v| f32::from(v) / 255.),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -73,7 +104,7 @@ fn stops<'a>(
     if shape && stops.len() == 1 {
         stops.push(Stop {
             at: if stops[0].at < 0.5 { 1. } else { 0. },
-            color: [0; 4],
+            color: [0.; 4],
         });
     }
     ensure!(
@@ -81,15 +112,33 @@ fn stops<'a>(
         "gradient position out of range"
     );
     stops.sort_by(|a, b| a.at.total_cmp(&b.at));
-    let mut out = Vec::new();
+    if gamma {
+        for stop in &mut stops {
+            for c in &mut stop.color[..3] {
+                *c = if *c <= 0.04045 {
+                    *c / 12.92
+                } else {
+                    ((*c + 0.055) / 1.055).powf(2.4)
+                };
+            }
+        }
+    }
+    let mut visible = Vec::new();
     if stops[0].at < 0. && !stops.iter().any(|s| s.at == 0.) {
-        out.push(GradientStop::new(0., interpolate(&stops, 0., gamma)?));
+        visible.push(interpolate(&stops, 0.));
     }
     for stop in stops.iter().filter(|s| (0.0..=1.0).contains(&s.at)) {
-        out.push(GradientStop::new(stop.at, stop.as_color()));
+        visible.push(*stop);
     }
     if stops.last().is_some_and(|s| s.at > 1.) && !stops.iter().any(|s| s.at == 1.) {
-        out.push(GradientStop::new(1., interpolate(&stops, 1., gamma)?));
+        visible.push(interpolate(&stops, 1.));
+    }
+    let mut out = Vec::new();
+    for (i, stop) in visible.iter().enumerate() {
+        if gamma && i > 0 {
+            refine(visible[i - 1], *stop, 10, &mut out)?;
+        }
+        out.push(if gamma { stop.srgb() } else { *stop }.gradient_stop()?);
     }
     Ok(out)
 }
@@ -119,14 +168,9 @@ pub(super) fn linear(
     )
 }
 
-pub(super) fn paint(shader: Shader<'static>, gamma: bool) -> Paint<'static> {
+pub(super) fn paint(shader: Shader<'static>) -> Paint<'static> {
     Paint {
         shader,
-        colorspace: if gamma {
-            ColorSpace::SimpleSRGB
-        } else {
-            ColorSpace::Linear
-        },
         force_hq_pipeline: true,
         ..Paint::default()
     }
@@ -135,7 +179,6 @@ pub(super) fn paint(shader: Shader<'static>, gamma: bool) -> Paint<'static> {
 pub(crate) struct Ramp {
     angle: f32,
     colors: Vec<GradientStop>,
-    gamma: bool,
 }
 
 impl Ramp {
@@ -153,12 +196,11 @@ impl Ramp {
         Ok(Self {
             angle,
             colors: stops(parts.into_iter(), gamma, false)?,
-            gamma,
         })
     }
 
     pub fn paint(&self, left: f32, top: f32, right: f32, bottom: f32) -> Option<Paint<'static>> {
         let bounds = Box2D::new(point(left, top), point(right, bottom));
-        linear(bounds, self.angle, self.colors.clone()).map(|shader| paint(shader, self.gamma))
+        linear(bounds, self.angle, self.colors.clone()).map(paint)
     }
 }

@@ -331,17 +331,6 @@ PreparedBackground prepare_background(Background background) {
     return output;
 }
 
-// Ordered (Bayer 4x4) dither threshold, remapped to [-1, +1].
-float dither_offset(float2 position) {
-    uint2 cell = uint2(position) & 3u;
-    uint z = cell.x ^ cell.y;
-    uint threshold = ((z & 1u) << 3)
-        | ((cell.y & 1u) << 2)
-        | (z & 2u)
-        | ((cell.y & 2u) >> 1);
-    return (float(threshold) + 0.5) * (1.0 / 8.0) - 1.0;
-}
-
 float4 background_color(PreparedBackground prepared, Background background, Bounds bounds,
                         float2 position) {
     float4 color = prepared.color0;
@@ -356,17 +345,8 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
                 * (M_PI_F / 180.0);
             float2 direction = float2(cos(radians), sin(radians));
 
-            // Expand the short side to be the same as the long side
-            if (bounds.size.x > bounds.size.y) {
-                direction.y *= bounds.size.y / bounds.size.x;
-            } else {
-                direction.x *= bounds.size.x / bounds.size.y;
-            }
-
-            float extent = abs(direction.x) > abs(direction.y)
-                ? bounds.size.x
-                : bounds.size.y;
-            float direction_length = length(direction);
+            // Rainmeter projects the rectangle's corners onto the gradient axis.
+            float extent = dot(abs(direction), bounds.size);
             float span = background.colors[1].percentage - background.colors[0].percentage;
             // The half-extent term is exactly half of `extent`, so the
             // position-independent part reduces to this.
@@ -374,12 +354,12 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
 
             // t = dot(position - center, gradient.xy) + gradient.z
             float3 gradient = float3(0.0, 0.0, 0.0);
-            if (direction_length != 0.0 && extent != 0.0) {
+            if (extent != 0.0) {
                 if (span == 0.0) {
                     const float STEP = 1e30;
-                    gradient = float3(direction / (direction_length * extent) * STEP, offset * STEP);
+                    gradient = float3(direction / extent * STEP, offset * STEP);
                 } else {
-                    gradient = float3(direction / (direction_length * extent * span), offset / span);
+                    gradient = float3(direction / (extent * span), offset / span);
                 }
             }
             float2 center = bounds.origin + bounds.size * 0.5;
@@ -389,10 +369,6 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
                 color = oklab_to_srgb(color);
             }
 
-            // Dither to reduce banding in gradients (especially dark/alpha).
-            float dither = dither_offset(position);
-            color.rgb += dither * 1.0 / 255.0;
-            color.a   += dither * 1.5 / 255.0;
             break;
         }
         case 2: {
