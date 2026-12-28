@@ -29,6 +29,7 @@ impl Stamp {
         let frame = match &m.kind {
             Kind::Bitmap(b) => b.image.as_ref().map(|i| i.id),
             Kind::Button(b) => Some(b.image().id),
+            Kind::Image(pic) => pic.image.as_ref().map(|i| i.id),
             _ => None,
         };
         Self {
@@ -50,6 +51,9 @@ struct Frame {
 }
 
 struct Base {
+    scale: f32,
+    background: Option<ImageId>,
+    accurate: bool,
     stamps: Vec<Stamp>,
     viewport: [f32; 2],
     fill: crate::meter::Fill,
@@ -110,19 +114,15 @@ impl Widget {
         let fill = self.skin.fill;
         let count = layers
             .iter()
-            .take_while(|layer| {
-                layer.hidden
-                    || (layer.container.is_none()
-                        && layer.children.is_empty()
-                        && layer.meter.bevel.is_none()
-                        && !layer.meter.needs_texture()
-                        && matches!(layer.meter.kind, Kind::Solid | Kind::Shape(_)))
-            })
+            .take_while(|layer| super::direct2d::supported(layer))
             .count();
-        if self.background.is_some()
-            || self.skin.bevel.is_some()
-            || window.scale_factor() != 1.
-            || (fill.start == fill.end && !layers[..count].iter().any(|l| !l.hidden))
+        let background = self.background.as_ref().map(|image| image.id);
+        let accurate = self.skin.accurate_text();
+        let scale = window.scale_factor();
+        if self.skin.bevel.is_some()
+            || (background.is_none()
+                && fill.start == fill.end
+                && !layers[..count].iter().any(|l| !l.hidden))
         {
             self.composites.base = None;
         } else {
@@ -131,17 +131,24 @@ impl Widget {
                 .enumerate()
                 .map(|(i, l)| Stamp::new(i, l))
                 .collect::<Vec<_>>();
-            if !self
-                .composites
-                .base
-                .as_ref()
-                .is_some_and(|b| b.viewport == viewport && b.stamps == stamps && b.fill == fill)
-            {
+            if !self.composites.base.as_ref().is_some_and(|b| {
+                b.viewport == viewport
+                    && b.scale == scale
+                    && b.stamps == stamps
+                    && b.fill == fill
+                    && b.background == background
+                    && b.accurate == accurate
+            }) {
                 let image = match super::direct2d::render(
                     cx.global::<super::Devices>(),
-                    viewport,
-                    fill,
-                    &layers[..count],
+                    super::direct2d::Scene {
+                        viewport,
+                        fill,
+                        layers: &layers[..count],
+                        accurate,
+                        scale,
+                        background: self.background.as_deref(),
+                    },
                 ) {
                     Ok(image) => Some(raster::render(image)),
                     Err(error) => {
@@ -150,6 +157,9 @@ impl Widget {
                     }
                 };
                 self.composites.base = Some(Base {
+                    scale,
+                    background,
+                    accurate,
                     stamps,
                     viewport,
                     fill,

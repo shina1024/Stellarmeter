@@ -247,13 +247,21 @@ impl Widget {
         let mut root = div().size_full().relative().overflow_hidden();
         let mut first = 0;
         if let Some((image, count)) = self.composites.base() {
-            root = root.child(img(image.clone()).absolute().top_0().left_0());
+            root = root.child(
+                img(image.clone())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(self.skin.width))
+                    .h(px(self.skin.height))
+                    .object_fit(ObjectFit::Fill),
+            );
             first = count;
         } else {
             root = root.bg(paint(self.skin.fill));
-        }
-        if let Some(path) = &self.background {
-            root = root.child(img(path.clone()).absolute().top_0().left_0());
+            if let Some(path) = &self.background {
+                root = root.child(img(path.clone()).absolute().top_0().left_0());
+            }
         }
         if let Some(skin_bevel) = self.skin.bevel {
             root = root.child(bevel(skin_bevel, 0., 0., self.skin.width, self.skin.height));

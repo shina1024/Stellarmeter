@@ -13,6 +13,8 @@ use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
 #[derive(PartialEq)]
 struct Stamp {
+    dpi: u32,
+    accurate: bool,
     zoom: u32,
     viewport: [f32; 2],
     background: Option<ImageId>,
@@ -22,8 +24,10 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn new(widget: &Widget, zoom: f32) -> Self {
+    fn new(widget: &Widget, zoom: f32, dpi: f32) -> Self {
         Self {
+            dpi: dpi.to_bits(),
+            accurate: widget.skin.accurate_text(),
             zoom: zoom.to_bits(),
             viewport: [widget.skin.width, widget.skin.height],
             background: widget.background.as_ref().map(|image| image.id),
@@ -159,7 +163,7 @@ impl Widget {
     pub(super) fn prepare_zoom(&mut self, window: &Window, cx: &App) {
         self.prepare_fields(window);
         let zoom = self.presentation.zoom;
-        let stamp = Stamp::new(self, zoom);
+        let stamp = Stamp::new(self, zoom, window.scale_factor());
         if self.zoom.stamp.as_ref() == Some(&stamp) {
             return;
         }
@@ -169,7 +173,29 @@ impl Widget {
             fonts: cx.global::<Fonts>().0.as_ref(),
             accurate: self.skin.accurate_text(),
         };
-        let image = match render_skin(self, &painter, zoom) {
+        let native = if self.skin.bevel.is_none()
+            && self.skin.layers.iter().all(super::direct2d::supported)
+        {
+            super::direct2d::render(
+                cx.global::<super::Devices>(),
+                super::direct2d::Scene {
+                    viewport: stamp.viewport,
+                    fill: stamp.fill,
+                    layers: &self.skin.layers,
+                    scale: zoom * window.scale_factor(),
+                    accurate: stamp.accurate,
+                    background: self.background.as_deref(),
+                },
+            )
+            .ok()
+            .map(raster::render)
+        } else {
+            None
+        };
+        let image = match native.map_or_else(
+            || render_skin(self, &painter, zoom),
+            |image| Ok(Some(image)),
+        ) {
             Ok(image) => image,
             Err(error) => {
                 eprintln!("Zoom: {error:#}");

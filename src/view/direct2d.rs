@@ -1,3 +1,5 @@
+mod bitmap;
+mod text;
 use crate::{
     layer::Layer,
     meter::{Fill, Kind},
@@ -20,6 +22,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 struct Device {
     factory: ID2D1Factory1,
     device: ID2D1Device,
+    text: windows::Win32::Graphics::DirectWrite::IDWriteFactory,
 }
 
 #[derive(Default)]
@@ -51,10 +54,18 @@ impl Device {
         let factory: ID2D1Factory1 =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
         let device = unsafe { factory.CreateDevice(&dxgi)? };
-        Ok(Self { factory, device })
+        use windows::Win32::Graphics::DirectWrite::{
+            DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory,
+        };
+        let text = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self {
+            factory,
+            device,
+            text,
+        })
     }
 
-    fn render(&self, size: D2D_SIZE_U, fill: Fill, layers: &[Layer]) -> Result<RgbaImage> {
+    fn render(&self, size: D2D_SIZE_U, scene: &Scene<'_>) -> Result<RgbaImage> {
         // SAFETY: the context, target and staging bitmap belong to the same thread-local
         // device. The mapped BGRA rows are copied using the reported pitch before Unmap.
         unsafe {
@@ -80,13 +91,16 @@ impl Device {
             };
             let target = bitmap(D2D1_BITMAP_OPTIONS_TARGET)?;
             dc.SetTarget(&target);
+            dc.SetDpi(96. * scene.scale, 96. * scene.scale);
             dc.BeginDraw();
             dc.Clear(None);
             let canvas = Canvas {
                 factory: &self.factory,
+                text: &self.text,
+                dc: &dc,
                 target: &dc,
             };
-            let draw = canvas.draw(size, fill, layers);
+            let draw = canvas.draw(scene);
             dc.EndDraw(None, None)?;
             draw?;
             dc.SetTarget(None);
@@ -134,6 +148,8 @@ fn edge(rect: D2D_RECT_F, angle: f32) -> Vector2 {
 
 struct Canvas<'a> {
     factory: &'a ID2D1Factory1,
+    text: &'a windows::Win32::Graphics::DirectWrite::IDWriteFactory,
+    dc: &'a ID2D1DeviceContext,
     target: &'a ID2D1RenderTarget,
 }
 
@@ -276,11 +292,34 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    fn draw(&self, size: D2D_SIZE_U, fill: Fill, layers: &[Layer]) -> Result<()> {
-        self.rectangle(fill, 0., 0., size.width as f32, size.height as f32)?;
-        for layer in layers.iter().filter(|l| !l.hidden) {
+    fn draw(&self, scene: &Scene<'_>) -> Result<()> {
+        let [width, height] = scene.viewport;
+        self.rectangle(scene.fill, 0., 0., width, height)?;
+        if let Some(background) = scene.background {
+            self.image(background, [0., 0., width, height], crate::meter::Fit::Fill)?;
+        }
+        for layer in scene.layers.iter().filter(|l| !l.hidden) {
             let m = &layer.meter;
+            let aa = layer.section.enabled("antialias");
+            unsafe {
+                self.target.SetAntialiasMode(if aa {
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
+                } else {
+                    D2D1_ANTIALIAS_MODE_ALIASED
+                });
+            }
             self.rectangle(m.fill, m.x, m.y, m.w, m.h)?;
+            let (w, h) = m.content_size();
+            let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
+            match &m.kind {
+                Kind::Image(pic) => {
+                    if let Some(image) = &pic.image {
+                        self.image(image, rect, pic.fit)?;
+                    }
+                }
+                Kind::String(label) => self.label(label, &layer.text, rect, aa, scene.accurate)?,
+                _ => {}
+            }
             let Kind::Shape(drawing) = &m.kind else {
                 continue;
             };
@@ -340,13 +379,30 @@ impl Canvas<'_> {
     }
 }
 
-pub(super) fn render(
-    devices: &Devices,
-    viewport: [f32; 2],
-    fill: Fill,
-    layers: &[Layer],
-) -> Result<RgbaImage> {
-    let [width, height] = viewport.map(|v| v.ceil() as u32);
+pub(super) struct Scene<'a> {
+    pub viewport: [f32; 2],
+    pub fill: Fill,
+    pub layers: &'a [Layer],
+    pub scale: f32,
+    pub accurate: bool,
+    pub background: Option<&'a gpui::RenderImage>,
+}
+
+pub(super) fn supported(layer: &Layer) -> bool {
+    layer.hidden
+        || (layer.container.is_none()
+            && layer.children.is_empty()
+            && layer.meter.bevel.is_none()
+            && !layer.meter.needs_texture()
+            && match &layer.meter.kind {
+                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => true,
+                Kind::String(label) => label.inline.spans.is_empty() && !label.editable,
+                _ => false,
+            })
+}
+
+pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
+    let [width, height] = scene.viewport.map(|v| (v * scene.scale).round() as u32);
     raster::check_size(width, height)?;
     let cell = &devices.0;
     if cell.get().is_none() {
@@ -354,7 +410,7 @@ pub(super) fn render(
     }
     cell.get()
         .context("Direct2D initialization failed")?
-        .render(D2D_SIZE_U { width, height }, fill, layers)
+        .render(D2D_SIZE_U { width, height }, &scene)
 }
 
 #[cfg(test)]
@@ -365,7 +421,85 @@ mod tests {
     fn render_skin(meters: &str) -> Result<RgbaImage> {
         let ini = Ini::parse(format!("[Rainmeter]\nBackgroundMode=2\nSolidColor=132333\nSkinWidth=256\nSkinHeight=256\n{meters}").as_bytes())?;
         let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
-        render(&Devices::default(), [256., 256.], skin.fill, &skin.layers)
+        render(
+            &Devices::default(),
+            Scene {
+                viewport: [256., 256.],
+                fill: skin.fill,
+                layers: &skin.layers,
+                scale: 1.,
+                accurate: true,
+                background: None,
+            },
+        )
+    }
+
+    #[test]
+    fn scaled_image_and_clipped_text_share_the_same_dpi() -> Result<()> {
+        let ini = Ini::parse(
+            br#"
+[Rainmeter]
+AccurateText=1
+[Picture]
+Meter=Image
+ImageName=
+DynamicVariables=1
+W=32
+H=16
+PreserveAspectRatio=1
+[Label]
+Meter=String
+Text=Long text with ellipsis
+X=4
+Y=20
+W=42
+H=22
+FontSize=12
+FontFace=Arial
+AntiAlias=1
+FontColor=FFFFFF
+ClipString=1
+"#,
+        )?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        let Kind::Image(pic) = &mut skin.layers[0].meter.kind else {
+            panic!("expected image")
+        };
+        pic.image = Some(raster::render(RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([200, 30, 10, 255]),
+        )));
+        skin.layers[1].text = "Long text with ellipsis".into();
+        assert!(skin.layers.iter().all(supported));
+        let devices = Devices::default();
+        for scale in [1., 1.5, 2.] {
+            let image = render(
+                &devices,
+                Scene {
+                    viewport: [64., 48.],
+                    fill: Fill::solid(0x000000ff),
+                    layers: &skin.layers,
+                    scale,
+                    accurate: true,
+                    background: None,
+                },
+            )?;
+            let scaled = |v: f32| (v * scale) as u32;
+            assert_eq!(image.dimensions(), (scaled(64.), scaled(48.)));
+            assert_eq!(image[(scaled(16.), scaled(8.))].0, [200, 30, 10, 255]);
+            assert_eq!(image[(scaled(4.), scaled(8.))].0, [0, 0, 0, 255]);
+            let mut ink = 0;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                if y >= scaled(18.) && pixel[0] != 0 {
+                    assert!((scaled(4.)..scaled(46.)).contains(&x));
+                    assert!((scaled(20.)..scaled(42.)).contains(&y));
+                    ink += 1;
+                }
+            }
+            assert!(ink > 40);
+        }
+        Ok(())
     }
 
     #[test]
