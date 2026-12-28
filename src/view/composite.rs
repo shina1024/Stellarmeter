@@ -49,8 +49,18 @@ struct Frame {
     viewport: [f32; 2],
 }
 
+struct Base {
+    stamps: Vec<Stamp>,
+    viewport: [f32; 2],
+    fill: crate::meter::Fill,
+    image: Option<Arc<RenderImage>>,
+}
+
 #[derive(Default)]
-pub struct Composites(HashMap<usize, Frame>);
+pub struct Composites {
+    frames: HashMap<usize, Frame>,
+    base: Option<Base>,
+}
 
 fn masked(mut content: Pixmap, mask: &Pixmap) -> Result<Arc<RenderImage>> {
     content.apply_mask(&Mask::from_pixmap(mask.as_ref(), MaskType::Alpha));
@@ -97,13 +107,63 @@ impl Widget {
         self.prepare_fields(window);
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
+        let fill = self.skin.fill;
+        let count = layers
+            .iter()
+            .take_while(|layer| {
+                layer.hidden
+                    || (layer.container.is_none()
+                        && layer.children.is_empty()
+                        && layer.meter.bevel.is_none()
+                        && !layer.meter.needs_texture()
+                        && matches!(layer.meter.kind, Kind::Solid | Kind::Shape(_)))
+            })
+            .count();
+        if self.background.is_some()
+            || self.skin.bevel.is_some()
+            || window.scale_factor() != 1.
+            || (fill.start == fill.end && !layers[..count].iter().any(|l| !l.hidden))
+        {
+            self.composites.base = None;
+        } else {
+            let stamps = layers[..count]
+                .iter()
+                .enumerate()
+                .map(|(i, l)| Stamp::new(i, l))
+                .collect::<Vec<_>>();
+            if !self
+                .composites
+                .base
+                .as_ref()
+                .is_some_and(|b| b.viewport == viewport && b.stamps == stamps && b.fill == fill)
+            {
+                let image = match super::direct2d::render(
+                    cx.global::<super::Devices>(),
+                    viewport,
+                    fill,
+                    &layers[..count],
+                ) {
+                    Ok(image) => Some(raster::render(image)),
+                    Err(error) => {
+                        eprintln!("Direct2D: {error:#}");
+                        None
+                    }
+                };
+                self.composites.base = Some(Base {
+                    stamps,
+                    viewport,
+                    fill,
+                    image,
+                });
+            }
+        }
         let needed = |layer: &Layer| {
             !layer.hidden
                 && layer.container.is_none()
                 && (!layer.children.is_empty() || layer.meter.needs_texture())
         };
         self.composites
-            .0
+            .frames
             .retain(|&i, _| layers.get(i).is_some_and(needed));
         for (index, layer) in layers.iter().enumerate() {
             if !needed(layer) {
@@ -115,7 +175,7 @@ impl Widget {
                 .collect::<Vec<_>>();
             if self
                 .composites
-                .0
+                .frames
                 .get(&index)
                 .is_some_and(|f| f.viewport == viewport && f.stamps == stamps)
             {
@@ -134,7 +194,7 @@ impl Widget {
                     None
                 }
             };
-            self.composites.0.insert(
+            self.composites.frames.insert(
                 index,
                 Frame {
                     stamps,
@@ -147,14 +207,20 @@ impl Widget {
 }
 
 impl Composites {
+    pub(super) fn base(&self) -> Option<(&Arc<RenderImage>, usize)> {
+        let base = self.base.as_ref()?;
+        Some((base.image.as_ref()?, base.stamps.len()))
+    }
+
     pub(super) fn texture(&self, index: usize) -> Option<&vector::Texture> {
-        self.0.get(&index)?.texture.as_ref()
+        self.frames.get(&index)?.texture.as_ref()
     }
 
     pub(super) fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
-        self.0
+        self.frames
             .values()
             .filter_map(|f| f.texture.as_ref().map(|t| &t.image))
+            .chain(self.base().map(|(image, _)| image))
     }
 }
 

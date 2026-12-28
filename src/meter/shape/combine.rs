@@ -119,6 +119,7 @@ pub(super) fn build<'a>(
     }
     let (path, space) = transform::apply(path(result), &transform)?;
     Ok(Shape {
+        primitive: None,
         path,
         space,
         controls: Vec::new(),

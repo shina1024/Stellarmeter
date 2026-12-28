@@ -14,9 +14,23 @@ use lyon::{
     },
 };
 
+pub struct Gradient {
+    pub paint: tiny_skia::Paint<'static>,
+    pub bounds: lyon::math::Box2D,
+    pub geometry: GradientGeometry,
+    pub stops: Vec<(f32, u32)>,
+    pub gamma: bool,
+    pub transform: lyon::math::Transform,
+}
+
+pub enum GradientGeometry {
+    Linear(f32),
+    Radial([f32; 6]),
+}
+
 pub enum Brush {
     Color(Fill),
-    Gradient(Box<tiny_skia::Paint<'static>>),
+    Gradient(Box<Gradient>),
     Image(std::sync::Arc<tiny_skia::Pixmap>),
 }
 
@@ -43,7 +57,20 @@ impl Brush {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Primitive {
+    Rectangle {
+        bounds: lyon::math::Box2D,
+        radii: Vector,
+    },
+    Ellipse {
+        center: Point,
+        radii: Vector,
+    },
+}
+
 pub struct Mesh {
+    pub primitive: Option<Primitive>,
     pub geometry: VertexBuffers<Point, u16>,
     pub brush: Brush,
 }
@@ -66,7 +93,11 @@ impl Drawing {
         }
         let brush = brush.into();
         if !geometry.indices.is_empty() && (self.hitboxes.is_some() || brush.visible()) {
-            self.meshes.push(Mesh { brush, geometry });
+            self.meshes.push(Mesh {
+                brush,
+                geometry,
+                primitive: None,
+            });
         }
     }
 

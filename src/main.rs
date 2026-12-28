@@ -239,6 +239,7 @@ fn run_app(flags: cli::Flags, start: impl FnOnce(&mut gpui::App) + 'static) {
     let fonts = platform.text_system();
     gpui::Application::with_platform(platform).run(move |cx| {
         cx.set_global(view::Fonts(fonts));
+        cx.set_global(view::Devices::default());
         host::install(cx, flags);
         start(cx);
     });

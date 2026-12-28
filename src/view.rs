@@ -1,4 +1,6 @@
 mod composite;
+mod direct2d;
+pub(crate) use direct2d::Devices;
 mod label;
 mod zoom;
 use crate::{
@@ -242,18 +244,21 @@ impl Widget {
         if self.presentation.zoom != 1.0 {
             return self.zoom_surface(cx);
         }
-        let mut root = div()
-            .bg(paint(self.skin.fill))
-            .size_full()
-            .relative()
-            .overflow_hidden();
+        let mut root = div().size_full().relative().overflow_hidden();
+        let mut first = 0;
+        if let Some((image, count)) = self.composites.base() {
+            root = root.child(img(image.clone()).absolute().top_0().left_0());
+            first = count;
+        } else {
+            root = root.bg(paint(self.skin.fill));
+        }
         if let Some(path) = &self.background {
             root = root.child(img(path.clone()).absolute().top_0().left_0());
         }
         if let Some(skin_bevel) = self.skin.bevel {
             root = root.child(bevel(skin_bevel, 0., 0., self.skin.width, self.skin.height));
         }
-        for (index, state) in self.skin.layers.iter().enumerate() {
+        for (index, state) in self.skin.layers.iter().enumerate().skip(first) {
             if state.hidden || state.container.is_some() {
                 continue;
             }

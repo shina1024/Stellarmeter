@@ -43,8 +43,8 @@ impl Mesh {
                 solid.set_color_rgba8(r, g, b, a);
                 &solid
             }
-            Brush::Gradient(paint) => {
-                let mut copy = (**paint).clone();
+            Brush::Gradient(brush) => {
+                let mut copy = brush.paint.clone();
                 copy.anti_alias = anti_alias;
                 gradient = copy;
                 &gradient
@@ -67,14 +67,7 @@ impl Mesh {
 pub fn into_rgba(pixels: Pixmap) -> Result<RgbaImage> {
     let (w, h) = (pixels.width(), pixels.height());
     let mut image = RgbaImage::from_raw(w, h, pixels.take()).context("invalid vector surface")?;
-    for pixel in image.pixels_mut() {
-        let alpha = u16::from(pixel[3]);
-        if (1..255).contains(&alpha) {
-            for channel in &mut pixel.0[..3] {
-                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-            }
-        }
-    }
+    raster::unpremultiply(&mut image);
     Ok(image)
 }
 

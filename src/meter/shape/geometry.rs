@@ -1,5 +1,5 @@
 use super::{named, numbers, segments::Flags, split, value};
-use crate::{ini::Options, meter::fill::components};
+use crate::{ini::Options, meter::fill::components, vector::Primitive};
 use anyhow::{Result, bail, ensure};
 use lyon::{
     math::{Angle, point, vector},
@@ -13,10 +13,11 @@ pub(super) fn build(
     kind: &str,
     args: &str,
     controls: &mut Vec<Flags>,
+    primitive: &mut Option<Primitive>,
 ) -> Result<(Path, bool)> {
     match kind {
-        "rectangle" => rectangle(&numbers(args)?),
-        "ellipse" => ellipse(&numbers(args)?),
+        "rectangle" => rectangle(&numbers(args)?, primitive),
+        "ellipse" => ellipse(&numbers(args)?, primitive),
         "path" | "path1" => path(named(opts, args)?, controls),
         "arc" | "line" | "curve" => {
             let fields: Vec<_> = components(args).collect();
@@ -33,7 +34,7 @@ pub(super) fn build(
     }
 }
 
-fn rectangle(fields: &[f32]) -> Result<(Path, bool)> {
+fn rectangle(fields: &[f32], primitive: &mut Option<Primitive>) -> Result<(Path, bool)> {
     let &[x, y, width, height, ref rest @ ..] = fields else {
         bail!("expected rectangle X,Y,W,H")
     };
@@ -49,6 +50,10 @@ fn rectangle(fields: &[f32]) -> Result<(Path, bool)> {
         .clamp(0., height / 2.);
     let mut b = Path::builder().with_svg();
     let (r, bottom) = (x + width, y + height);
+    *primitive = Some(Primitive::Rectangle {
+        bounds: lyon::math::Box2D::new(point(x, y), point(r, bottom)),
+        radii: vector(rx, ry),
+    });
     if rx == 0. || ry == 0. {
         b.move_to(point(x, y));
         b.line_to(point(r, y));
@@ -75,7 +80,7 @@ fn rectangle(fields: &[f32]) -> Result<(Path, bool)> {
     Ok((b.build(), true))
 }
 
-fn ellipse(fields: &[f32]) -> Result<(Path, bool)> {
+fn ellipse(fields: &[f32], primitive: &mut Option<Primitive>) -> Result<(Path, bool)> {
     let &[x, y, rx, ref rest @ ..] = fields else {
         bail!("expected ellipse X,Y,RadiusX")
     };
@@ -84,6 +89,10 @@ fn ellipse(fields: &[f32]) -> Result<(Path, bool)> {
         rest.len() <= 1 && rx >= 0. && ry >= 0.,
         "invalid ellipse radii"
     );
+    *primitive = Some(Primitive::Ellipse {
+        center: point(x, y),
+        radii: vector(rx, ry),
+    });
     let mut builder = Path::builder();
     builder.add_ellipse(
         point(x, y),

@@ -145,6 +145,7 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
 }
 
 struct Shape<'a> {
+    primitive: Option<crate::vector::Primitive>,
     path: Path,
     space: gradient::Space,
     controls: Vec<segments::Flags>,
@@ -159,7 +160,8 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     let (kind, args) = split(parts.next().context("empty Shape")?)?;
     let attrs = modifiers(opts, parts)?;
     let mut controls = Vec::new();
-    let (path, closed) = geometry::build(opts, &kind, args, &mut controls)?;
+    let mut primitive = None;
+    let (path, closed) = geometry::build(opts, &kind, args, &mut controls, &mut primitive)?;
     let (path, space) = transform::apply(path, &attrs)?;
     let rule = if kind == "path1" {
         FillRule::NonZero
@@ -167,6 +169,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
         FillRule::EvenOdd
     };
     Ok(Shape {
+        primitive,
         path,
         space,
         controls,
@@ -179,6 +182,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
 
 fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()> {
     let Shape {
+        primitive,
         path,
         mut space,
         controls,
@@ -190,9 +194,22 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let stroke = stroke(&attrs)?;
     let mut options = stroke.options;
     let half = options.line_width / 2.;
-    space.bounds = space.bounds.inflate(half, half);
+    let bounds = match primitive {
+        Some(crate::vector::Primitive::Rectangle { bounds, .. }) => bounds,
+        Some(crate::vector::Primitive::Ellipse { center, radii }) => {
+            lyon::math::Box2D::new(center - radii, center + radii)
+        }
+        None => space.bounds,
+    };
+    space.bounds = bounds.inflate(half, half);
     let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
+    let fill_index = drawing.meshes.len();
     drawing.fill(&path, fill, rule)?;
+    if space.transform == lyon::math::Transform::identity()
+        && let Some(mesh) = drawing.meshes.get_mut(fill_index)
+    {
+        mesh.primitive = primitive;
+    }
     let outline = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
     let (path, joins) =
         segments::outline(path, &controls, closed, attrs.contains_key("strokedashes"));
