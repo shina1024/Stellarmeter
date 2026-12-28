@@ -109,30 +109,33 @@ fn execute_body(input: &str) -> Option<&str> {
         .map(|_| &rest[7..])
 }
 
-fn bracket_commands(input: &str) -> Result<Vec<&str>> {
+fn bracket_commands<'a>(input: &'a str, source: Option<&str>) -> Result<Vec<&'a str>> {
     let mut rest = input.trim();
     let mut actions = Vec::new();
     while !rest.is_empty() {
         ensure!(rest.starts_with('['), "expected '[' before {rest}");
         let mut depth = 0;
         let mut quoted = false;
-        let end = rest
-            .char_indices()
-            .find_map(|(idx, ch)| {
-                match ch {
-                    '"' => quoted = !quoted,
-                    '[' if !quoted => depth += 1,
-                    ']' if !quoted => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Some(idx);
-                        }
+        let Some(end) = rest.char_indices().find_map(|(idx, ch)| {
+            match ch {
+                '"' => quoted = !quoted,
+                '[' if !quoted => depth += 1,
+                ']' if !quoted => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(idx);
                     }
-                    _ => {}
                 }
-                None
-            })
-            .context("missing ']' or closing quote")?;
+                _ => {}
+            }
+            None
+        }) else {
+            let Some(source) = source else {
+                bail!("missing ']' or closing quote");
+            };
+            crate::debug::push_log("Warning", source, "Ignoring incomplete trailing action");
+            break;
+        };
         let action = rest[1..end].trim();
         if !action.is_empty() {
             actions.push(action);
@@ -142,26 +145,20 @@ fn bracket_commands(input: &str) -> Result<Vec<&str>> {
     Ok(actions)
 }
 
-fn split_into<'a>(input: &'a str, actions: &mut Vec<&'a str>) -> Result<()> {
+fn split_into<'a>(input: &'a str, actions: &mut Vec<&'a str>, source: Option<&str>) -> Result<()> {
     let rest = input.trim();
-    if let Some(body) = execute_body(rest) {
+    let rest = if let Some(body) = execute_body(rest) {
         let Some(start) = body.find('[') else {
             return Ok(());
         };
-        let commands = bracket_commands(&body[start..])?;
-        for command in commands {
-            if execute_body(command).is_some() {
-                split_into(command, actions)?;
-            } else {
-                actions.push(command);
-            }
-        }
-        return Ok(());
-    }
+        &body[start..]
+    } else {
+        rest
+    };
     if rest.starts_with('[') {
-        for command in bracket_commands(rest)? {
+        for command in bracket_commands(rest, source)? {
             if execute_body(command).is_some() {
-                split_into(command, actions)?;
+                split_into(command, actions, source)?;
             } else {
                 actions.push(command);
             }
@@ -174,7 +171,13 @@ fn split_into<'a>(input: &'a str, actions: &mut Vec<&'a str>) -> Result<()> {
 
 pub fn split(input: &str) -> Result<Vec<&str>> {
     let mut actions = Vec::new();
-    split_into(input, &mut actions)?;
+    split_into(input, &mut actions, None)?;
+    Ok(actions)
+}
+
+pub fn split_action<'a>(input: &'a str, source: &str) -> Result<Vec<&'a str>> {
+    let mut actions = Vec::new();
+    split_into(input, &mut actions, Some(source))?;
     Ok(actions)
 }
 

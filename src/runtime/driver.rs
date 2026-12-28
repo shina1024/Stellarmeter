@@ -67,7 +67,7 @@ impl Work {
         if raw.is_empty() {
             return Ok(());
         }
-        let commands = bang::split(raw)?;
+        let commands = bang::split_action(raw, name)?;
         self.count(name, commands.len())?;
         self.pending.push(Step::Action(
             name.into(),

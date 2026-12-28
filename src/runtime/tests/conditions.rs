@@ -7,6 +7,31 @@ fn fixture(source: &str) -> Result<Skin> {
 }
 
 #[test]
+fn incomplete_trailing_action_does_not_run_nested_commands() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Locale]
+Measure=String
+String=en
+IfMatch=^fr$
+IfNotMatchAction=[!SetVariable Done 1][!SetVariable Name "[Locale]"[!SetVariable Restart 1]
+[Live]
+Measure=Calc
+Formula=Counter
+[Label]
+Meter=String
+MeasureName=Live
+"#,
+    )?;
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("done"), Some("1"));
+    assert_eq!(skin.ini.variable("name"), None);
+    assert_eq!(skin.ini.variable("restart"), None);
+    assert_eq!(layer(&skin, "label").text, "1");
+    Ok(())
+}
+
+#[test]
 fn unavailable_condition_skips_both_actions_and_preserves_transitions() -> Result<()> {
     let mut skin = fixture(
         r#"
