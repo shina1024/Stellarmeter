@@ -81,6 +81,13 @@ pub fn measure_text(
     wrap: Option<f32>,
     accurate: bool,
 ) -> (f32, f32) {
+    if !label.editable
+        && wrap.is_none()
+        && !label.inline.spans.is_empty()
+        && let Ok(size) = direct2d::text::measure(label, text, accurate)
+    {
+        return size;
+    }
     label::measure(window, label, text, wrap, accurate)
 }
 

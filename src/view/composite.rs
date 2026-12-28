@@ -167,16 +167,18 @@ impl Widget {
                 });
             }
         }
-        let needed = |layer: &Layer| {
-            !layer.hidden
+        let baked = self.composites.base().map_or(0, |(_, count)| count);
+        let needed = |index: usize, layer: &Layer| {
+            index >= baked
+                && !layer.hidden
                 && layer.container.is_none()
                 && (!layer.children.is_empty() || layer.meter.needs_texture())
         };
         self.composites
             .frames
-            .retain(|&i, _| layers.get(i).is_some_and(needed));
+            .retain(|&i, _| layers.get(i).is_some_and(|layer| needed(i, layer)));
         for (index, layer) in layers.iter().enumerate() {
-            if !needed(layer) {
+            if !needed(index, layer) {
                 continue;
             }
             let stamps = std::iter::once(index)

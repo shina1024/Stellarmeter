@@ -74,9 +74,9 @@ fn refine(left: Stop, right: Stop, depth: u8, out: &mut Vec<GradientStop>) -> Re
 fn stops<'a>(
     parts: impl Iterator<Item = &'a str>,
     gamma: bool,
-    source: Option<&mut Vec<(f32, u32)>>,
+    shape: bool,
+    source: &mut Vec<(f32, u32)>,
 ) -> Result<Vec<GradientStop>> {
-    let shape = source.is_some();
     let mut valid = false;
     let mut colors = parts
         .filter(|s| !s.is_empty())
@@ -112,9 +112,7 @@ fn stops<'a>(
             color: color.to_be_bytes().map(|v| f32::from(v) / 255.),
         })
         .collect::<Vec<_>>();
-    if let Some(source) = source {
-        *source = colors;
-    }
+    *source = colors;
     if gamma {
         for stop in &mut stops {
             for c in &mut stop.color[..3] {
@@ -151,7 +149,7 @@ pub(super) fn shape_stops<'a>(
     gamma: bool,
     source: &mut Vec<(f32, u32)>,
 ) -> Result<Vec<GradientStop>> {
-    stops(parts, gamma, Some(source))
+    stops(parts, gamma, true, source)
 }
 
 pub(super) fn linear(
@@ -181,7 +179,9 @@ pub(super) fn paint(shader: Shader<'static>) -> Paint<'static> {
 }
 
 pub(crate) struct Ramp {
-    angle: f32,
+    pub angle: f32,
+    pub source: Vec<(f32, u32)>,
+    pub gamma: bool,
     colors: Vec<GradientStop>,
 }
 
@@ -197,9 +197,12 @@ impl Ramp {
             parts.len() >= 2,
             "GradientColor requires at least two stops"
         );
+        let mut source = Vec::new();
         Ok(Self {
             angle,
-            colors: stops(parts.into_iter(), gamma, None)?,
+            colors: stops(parts.into_iter(), gamma, false, &mut source)?,
+            source,
+            gamma,
         })
     }
 

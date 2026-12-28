@@ -1,5 +1,5 @@
 mod bitmap;
-mod text;
+pub(super) mod text;
 use crate::{
     layer::Layer,
     meter::{Fill, Kind},
@@ -214,7 +214,15 @@ impl Canvas<'_> {
         geometry: &GradientGeometry,
         colors: &[(f32, u32)],
         gamma: bool,
+        origin: Vector2,
     ) -> Result<ID2D1Brush> {
+        let endpoint = |angle| {
+            let p = edge(rect, angle);
+            Vector2 {
+                x: p.x + origin.x,
+                y: p.y + origin.y,
+            }
+        };
         let stops = colors
             .iter()
             .map(|&(position, c)| D2D1_GRADIENT_STOP {
@@ -237,8 +245,8 @@ impl Canvas<'_> {
                     .target
                     .CreateLinearGradientBrush(
                         &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                            startPoint: edge(rect, angle),
-                            endPoint: edge(rect, angle + 180.),
+                            startPoint: endpoint(angle),
+                            endPoint: endpoint(angle + 180.),
                         },
                         None,
                         &stops,
@@ -249,8 +257,8 @@ impl Canvas<'_> {
                     .CreateRadialGradientBrush(
                         &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                             center: Vector2 {
-                                x: (rect.left + rect.right) * 0.5 + x,
-                                y: (rect.top + rect.bottom) * 0.5 + y,
+                                x: (rect.left + rect.right) * 0.5 + x + origin.x,
+                                y: (rect.top + rect.bottom) * 0.5 + y + origin.y,
                             },
                             gradientOriginOffset: Vector2 { x: ox, y: oy },
                             radiusX: rx,
@@ -285,6 +293,7 @@ impl Canvas<'_> {
                     &GradientGeometry::Linear(fill.angle + 180.),
                     &[(0., fill.start), (1., fill.end)],
                     false,
+                    Vector2::default(),
                 )?
             };
             self.target.FillRectangle(&rect, &brush);
@@ -332,11 +341,8 @@ impl Canvas<'_> {
             };
             unsafe {
                 self.target.SetTransform(&origin);
-                self.target.SetAntialiasMode(if drawing.anti_alias {
-                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
-                } else {
-                    D2D1_ANTIALIAS_MODE_ALIASED
-                });
+                self.target
+                    .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 for mesh in &drawing.meshes {
                     let brush: ID2D1Brush = match &mesh.brush {
                         Brush::Color(fill) => self
@@ -352,7 +358,13 @@ impl Canvas<'_> {
                                 right: b.max.x,
                                 bottom: b.max.y,
                             };
-                            let brush = self.gradient(rect, &g.geometry, &g.stops, g.gamma)?;
+                            let brush = self.gradient(
+                                rect,
+                                &g.geometry,
+                                &g.stops,
+                                g.gamma,
+                                Vector2::default(),
+                            )?;
                             let t = g.transform;
                             brush.SetTransform(&Matrix3x2 {
                                 m11: t.m11,
@@ -393,10 +405,11 @@ pub(super) fn supported(layer: &Layer) -> bool {
         || (layer.container.is_none()
             && layer.children.is_empty()
             && layer.meter.bevel.is_none()
-            && !layer.meter.needs_texture()
             && match &layer.meter.kind {
-                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => true,
-                Kind::String(label) => label.inline.spans.is_empty() && !label.editable,
+                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => !layer.meter.needs_texture(),
+                Kind::String(label) => {
+                    !label.editable && label.angle == 0. && layer.meter.matrix.is_identity()
+                }
                 _ => false,
             })
 }
@@ -432,6 +445,61 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn inline_color_ranges_use_utf16_offsets() -> Result<()> {
+        let image = styled_text("InlineSetting=Color | FF0000\nInlinePattern=ABC", "日本ABC")?;
+        assert!(image.pixels().any(|p| p[0] > 200 && p[1] < 20));
+        assert!(image.pixels().any(|p| p[0] > 200 && p[1] > 200));
+        Ok(())
+    }
+
+    fn styled_text(settings: &str, text: &str) -> Result<RgbaImage> {
+        let ini=Ini::parse(format!("[Rainmeter]\nAccurateText=1\n[Label]\nMeter=String\nW=240\nH=54\nAntiAlias=1\nFontFace=Segoe UI\nFontSize=22\nFontColor=FFFFFF\nText={text}\n{settings}").as_bytes())?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        skin.tick(crate::measure::Clock {
+            now: chrono::Local::now(),
+            locale: chrono::Locale::en_US,
+        })?;
+        assert!(skin.layers.iter().all(supported));
+        render(
+            &Devices::default(),
+            Scene {
+                viewport: [240., 54.],
+                fill: Fill::solid(0xff),
+                layers: &skin.layers,
+                scale: 1.,
+                accurate: true,
+                background: None,
+            },
+        )
+    }
+
+    #[test]
+    fn inline_gradient_has_both_endpoint_colors() -> Result<()> {
+        let image = styled_text(
+            "InlineSetting=GradientColor | 180 | FF0000 ; 0 | 0000FF ; 1",
+            "Spectrum",
+        )?;
+        assert!(image.pixels().any(|p| p[0] > 190 && p[2] < 65));
+        assert!(image.pixels().any(|p| p[2] > 190 && p[0] < 65));
+        Ok(())
+    }
+
+    #[test]
+    fn inline_shadow_does_not_hide_other_letters() -> Result<()> {
+        let image = styled_text(
+            "InlineSetting=Shadow | 3 | 4 | 2 | FF0000\nInlinePattern=Glow",
+            "Soft Glow",
+        )?;
+        assert!(image.pixels().any(|p| p[0] > 50 && p[1] == 0));
+        assert!(
+            image
+                .enumerate_pixels()
+                .any(|(x, _, p)| x < 30 && p[1] > 200)
+        );
+        Ok(())
     }
 
     #[test]
