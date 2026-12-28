@@ -92,15 +92,38 @@ impl Device {
             let target = bitmap(D2D1_BITMAP_OPTIONS_TARGET)?;
             dc.SetTarget(&target);
             dc.SetDpi(96. * scene.scale, 96. * scene.scale);
-            dc.BeginDraw();
-            dc.Clear(None);
             let canvas = Canvas {
                 factory: &self.factory,
                 text: &self.text,
                 dc: &dc,
                 target: &dc,
             };
-            let draw = canvas.draw(scene);
+            let mut masks = std::collections::HashMap::new();
+            if scene
+                .layers
+                .iter()
+                .any(|layer| !layer.children.is_empty() && !layer.hidden)
+            {
+                dc.BeginDraw();
+                let prepared = scene
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| !l.children.is_empty() && !l.hidden)
+                    .try_for_each(|(index, layer)| -> Result<()> {
+                        if let Some(image) = canvas.container(scene, layer)? {
+                            masks.insert(index, image);
+                        }
+                        Ok(())
+                    });
+                dc.SetTarget(&target);
+                dc.SetTransform(&Matrix3x2::identity());
+                dc.EndDraw(None, None)?;
+                prepared?;
+            }
+            dc.BeginDraw();
+            dc.Clear(None);
+            let draw = canvas.draw(scene, &masks);
             dc.EndDraw(None, None)?;
             draw?;
             dc.SetTarget(None);
@@ -153,11 +176,22 @@ struct Canvas<'a> {
     target: &'a ID2D1RenderTarget,
 }
 
+fn affine(t: lyon::math::Transform) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: t.m11,
+        m12: t.m12,
+        m21: t.m21,
+        m22: t.m22,
+        m31: t.m31,
+        m32: t.m32,
+    }
+}
+
 impl Canvas<'_> {
-    fn geometry(&self, mesh: &Mesh) -> Result<ID2D1Geometry> {
+    fn primitive(&self, primitive: &Primitive) -> Result<ID2D1Geometry> {
         unsafe {
-            match mesh.primitive {
-                Some(Primitive::Rectangle { bounds: b, radii }) => {
+            match primitive {
+                Primitive::Rectangle { bounds: b, radii } => {
                     let rect = D2D_RECT_F {
                         left: b.min.x,
                         top: b.min.y,
@@ -167,30 +201,63 @@ impl Canvas<'_> {
                     if radii.x == 0. || radii.y == 0. {
                         return Ok(self.factory.CreateRectangleGeometry(&rect)?.cast()?);
                     }
-                    return Ok(self
+                    Ok(self
                         .factory
                         .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
                             rect,
                             radiusX: radii.x,
                             radiusY: radii.y,
                         })?
-                        .cast()?);
+                        .cast()?)
                 }
-                Some(Primitive::Ellipse { center, radii }) => {
-                    return Ok(self
+                Primitive::Ellipse { center, radii } => Ok(self
+                    .factory
+                    .CreateEllipseGeometry(&D2D1_ELLIPSE {
+                        point: Vector2 {
+                            x: center.x,
+                            y: center.y,
+                        },
+                        radiusX: radii.x,
+                        radiusY: radii.y,
+                    })?
+                    .cast()?),
+                Primitive::Combined(operands) => {
+                    use i_overlay::core::overlay_rule::OverlayRule;
+                    let mut result: ID2D1Geometry = self
                         .factory
-                        .CreateEllipseGeometry(&D2D1_ELLIPSE {
-                            point: Vector2 {
-                                x: center.x,
-                                y: center.y,
-                            },
-                            radiusX: radii.x,
-                            radiusY: radii.y,
-                        })?
-                        .cast()?);
+                        .CreateRectangleGeometry(&D2D_RECT_F::default())?
+                        .cast()?;
+                    for operand in operands.iter() {
+                        let mode = match operand.operation {
+                            OverlayRule::Union => D2D1_COMBINE_MODE_UNION,
+                            OverlayRule::Intersect => D2D1_COMBINE_MODE_INTERSECT,
+                            OverlayRule::Difference => D2D1_COMBINE_MODE_EXCLUDE,
+                            OverlayRule::Xor => D2D1_COMBINE_MODE_XOR,
+                            _ => bail!("unsupported geometry operation"),
+                        };
+                        let next = self.factory.CreatePathGeometry()?;
+                        let sink = next.Open()?;
+                        result.CombineWithGeometry(
+                            &self.primitive(&operand.primitive)?,
+                            mode,
+                            Some(&affine(operand.transform)),
+                            D2D1_DEFAULT_FLATTENING_TOLERANCE,
+                            &sink,
+                        )?;
+                        sink.Close()?;
+                        result = next.cast()?;
+                    }
+                    Ok(result)
                 }
-                None => {}
             }
+        }
+    }
+
+    fn geometry(&self, mesh: &Mesh) -> Result<ID2D1Geometry> {
+        if let Some(shape) = &mesh.shape {
+            return self.primitive(&shape.primitive);
+        }
+        unsafe {
             let path = self.factory.CreatePathGeometry()?;
             let sink = path.Open()?;
             sink.SetFillMode(D2D1_FILL_MODE_WINDING);
@@ -301,90 +368,195 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    fn draw(&self, scene: &Scene<'_>) -> Result<()> {
+    fn draw(
+        &self,
+        scene: &Scene<'_>,
+        masks: &std::collections::HashMap<usize, ID2D1Image>,
+    ) -> Result<()> {
         let [width, height] = scene.viewport;
         self.rectangle(scene.fill, 0., 0., width, height)?;
         if let Some(background) = scene.background {
             self.image(background, [0., 0., width, height], crate::meter::Fit::Fill)?;
         }
-        for layer in scene.layers.iter().filter(|l| !l.hidden) {
-            let m = &layer.meter;
-            let aa = layer.section.enabled("antialias");
-            unsafe {
-                self.target.SetAntialiasMode(if aa {
-                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
-                } else {
-                    D2D1_ANTIALIAS_MODE_ALIASED
-                });
+        for (index, layer) in scene
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.hidden && l.container.is_none())
+        {
+            if layer.children.is_empty() {
+                self.draw_layer(layer, scene.accurate, Matrix3x2::identity())?;
+            } else if let Some(image) = masks.get(&index) {
+                let position = Vector2 {
+                    x: (layer.meter.x * scene.scale).round(),
+                    y: (layer.meter.y * scene.scale).round(),
+                };
+                unsafe {
+                    self.dc.SetTransform(&Matrix3x2::identity());
+                    self.dc.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+                    self.dc.DrawImage(
+                        image,
+                        Some(&position),
+                        None,
+                        D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                        D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                    );
+                    self.dc.SetUnitMode(D2D1_UNIT_MODE_DIPS);
+                }
             }
-            self.rectangle(m.fill, m.x, m.y, m.w, m.h)?;
-            let (w, h) = m.content_size();
-            let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
-            match &m.kind {
-                Kind::Image(pic) => {
-                    if let Some(image) = &pic.image {
-                        self.image(image, rect, pic.fit)?;
+        }
+        Ok(())
+    }
+
+    fn container(&self, scene: &Scene<'_>, layer: &Layer) -> Result<Option<ID2D1Image>> {
+        let meter = &layer.meter;
+        let width = (meter.w * scene.scale).round() as u32;
+        let height = (meter.h * scene.scale).round() as u32;
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        raster::check_size(width, height)?;
+        let offset = Matrix3x2::translation(-meter.x, -meter.y);
+        unsafe {
+            let bitmap = || {
+                self.dc.CreateBitmap(
+                    D2D_SIZE_U { width, height },
+                    None,
+                    0,
+                    &D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: 96.,
+                        dpiY: 96.,
+                        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                        ..Default::default()
+                    },
+                )
+            };
+            let content = bitmap()?;
+            let mask = bitmap()?;
+            self.dc.SetTarget(&content);
+            self.dc.Clear(None);
+            for &index in &layer.children {
+                let child = &scene.layers[index];
+                if !child.hidden {
+                    self.draw_layer(child, scene.accurate, offset)?;
+                }
+            }
+            self.dc.SetTarget(&mask);
+            self.dc.Clear(None);
+            self.draw_layer(layer, scene.accurate, offset)?;
+            let effect = self.dc.CreateEffect(&CLSID_D2D1AlphaMask)?;
+            effect.SetInput(0, &content, true);
+            effect.SetInput(1, &mask, true);
+            Ok(Some(effect.GetOutput()?))
+        }
+    }
+
+    fn draw_layer(&self, layer: &Layer, accurate: bool, offset: Matrix3x2) -> Result<()> {
+        let m = &layer.meter;
+        let t = m.matrix;
+        let matrix = Matrix3x2 {
+            m11: t.sx,
+            m12: t.ky,
+            m21: t.kx,
+            m22: t.sy,
+            m31: t.tx,
+            m32: t.ty,
+        } * offset;
+        let aa = layer.section.enabled("antialias");
+        unsafe {
+            self.target.SetTransform(&matrix);
+            self.target.SetAntialiasMode(if aa {
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
+            } else {
+                D2D1_ANTIALIAS_MODE_ALIASED
+            });
+        }
+        self.rectangle(m.fill, m.x, m.y, m.w, m.h)?;
+        let (w, h) = m.content_size();
+        let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
+        match &m.kind {
+            Kind::Image(pic) => {
+                if let Some(image) = &pic.image {
+                    self.image(image, rect, pic.fit)?;
+                }
+            }
+            Kind::String(label) => {
+                if label.angle != 0. {
+                    let x = rect[0]
+                        + match label.align {
+                            crate::meter::Align::Left => 0.,
+                            crate::meter::Align::Center => w * 0.5,
+                            crate::meter::Align::Right => w,
+                        };
+                    let mut rotation = Matrix3x2::identity();
+                    unsafe {
+                        D2D1MakeRotateMatrix(
+                            label.angle * (180. / std::f32::consts::PI),
+                            Vector2 { x, y: rect[1] },
+                            &mut rotation,
+                        );
+                        self.target.SetTransform(&(rotation * matrix));
                     }
                 }
-                Kind::String(label) => self.label(label, &layer.text, rect, aa, scene.accurate)?,
-                _ => {}
+                self.label(label, &layer.text, rect, aa, accurate)?;
             }
-            let Kind::Shape(drawing) = &m.kind else {
-                continue;
-            };
-            let origin = Matrix3x2 {
-                m11: 1.,
-                m22: 1.,
-                m31: m.x + m.padding[0],
-                m32: m.y + m.padding[1],
-                ..Default::default()
-            };
-            unsafe {
-                self.target.SetTransform(&origin);
-                self.target
-                    .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                for mesh in &drawing.meshes {
-                    let brush: ID2D1Brush = match &mesh.brush {
-                        Brush::Color(fill) => self
-                            .target
-                            .CreateSolidColorBrush(&color(fill.start), None)?
-                            .cast()?,
-                        Brush::Image(_) => bail!("unsupported image brush"),
-                        Brush::Gradient(g) => {
-                            let b = g.bounds;
-                            let rect = D2D_RECT_F {
-                                left: b.min.x,
-                                top: b.min.y,
-                                right: b.max.x,
-                                bottom: b.max.y,
-                            };
-                            let brush = self.gradient(
-                                rect,
-                                &g.geometry,
-                                &g.stops,
-                                g.gamma,
-                                Vector2::default(),
-                            )?;
-                            let t = g.transform;
-                            brush.SetTransform(&Matrix3x2 {
-                                m11: t.m11,
-                                m12: t.m12,
-                                m21: t.m21,
-                                m22: t.m22,
-                                m31: t.m31,
-                                m32: t.m32,
-                            });
-                            brush
+            Kind::Bar(bar) => {
+                let [x, y, bw, bh] = bar.area(w, h, layer.fraction);
+                self.rectangle(Fill::solid(bar.color), rect[0] + x, rect[1] + y, bw, bh)?;
+            }
+            _ => {}
+        }
+        let Kind::Shape(drawing) = &m.kind else {
+            return Ok(());
+        };
+        let origin = Matrix3x2::translation(rect[0], rect[1]) * matrix;
+        unsafe {
+            self.target
+                .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for mesh in &drawing.meshes {
+                self.target.SetTransform(
+                    &mesh
+                        .shape
+                        .as_ref()
+                        .map_or(origin, |s| affine(s.transform) * origin),
+                );
+                let brush: ID2D1Brush = match &mesh.brush {
+                    Brush::Color(fill) => self
+                        .target
+                        .CreateSolidColorBrush(&color(fill.start), None)?
+                        .cast()?,
+                    Brush::Image(_) => bail!("unsupported image brush"),
+                    Brush::Gradient(g) => {
+                        let b = g.bounds;
+                        let rect = D2D_RECT_F {
+                            left: b.min.x,
+                            top: b.min.y,
+                            right: b.max.x,
+                            bottom: b.max.y,
+                        };
+                        let brush = self.gradient(
+                            rect,
+                            &g.geometry,
+                            &g.stops,
+                            g.gamma,
+                            Vector2::default(),
+                        )?;
+                        if mesh.shape.is_none() {
+                            brush.SetTransform(&affine(g.transform));
                         }
-                    };
-                    let geometry = self.geometry(mesh)?;
+                        brush
+                    }
+                };
+                let geometry = self.geometry(mesh)?;
+                if let Some(width) = mesh.shape.as_ref().and_then(|shape| shape.stroke) {
+                    self.target.DrawGeometry(&geometry, &brush, width, None);
+                } else {
                     self.target.FillGeometry(&geometry, &brush, None);
                 }
-                self.target.SetTransform(&Matrix3x2 {
-                    m11: 1.,
-                    m22: 1.,
-                    ..Default::default()
-                });
             }
         }
         Ok(())
@@ -402,16 +574,23 @@ pub(super) struct Scene<'a> {
 
 pub(super) fn supported(layer: &Layer) -> bool {
     layer.hidden
-        || (layer.container.is_none()
-            && layer.children.is_empty()
-            && layer.meter.bevel.is_none()
+        || (layer.meter.bevel.is_none()
             && match &layer.meter.kind {
-                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => !layer.meter.needs_texture(),
-                Kind::String(label) => {
-                    !label.editable && label.angle == 0. && layer.meter.matrix.is_identity()
-                }
+                Kind::Solid | Kind::Shape(_) | Kind::Image(_) => true,
+                Kind::Bar(bar) => !bar.has_image(),
+                Kind::String(label) => !label.editable,
                 _ => false,
             })
+}
+
+pub(super) fn prefix(layers: &[Layer]) -> usize {
+    let mut end = layers.iter().take_while(|layer| supported(layer)).count();
+    for (i, layer) in layers[..end].iter().enumerate().rev() {
+        if layer.children.iter().any(|&child| child >= end) {
+            end = i;
+        }
+    }
+    end
 }
 
 pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
@@ -445,6 +624,64 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn masks_keep_their_own_coordinates_and_do_not_clip_later_meters() -> Result<()> {
+        let image = render_skin(
+            r#"
+[Mask]
+Meter=Image
+W=12
+H=12
+SolidColor=FFFFFF
+[Child]
+Meter=Image
+Container=Mask
+W=32
+H=24
+SolidColor=FF0000
+[Ring]
+Meter=Shape
+X=50
+Y=50
+W=64
+H=64
+Shape=Ellipse 32,32,31 | StrokeWidth 0 | Fill Color FFFFFF
+Shape2=Ellipse 32,32,12
+Shape3=Combine Shape | Exclude Shape2
+[Inside]
+Meter=Image
+Container=Ring
+W=32
+H=64
+SolidColor=00FF00
+TransformationMatrix=-1;0;0;1;164;0
+[Last]
+Meter=Image
+X=133
+Y=155
+W=30
+H=24
+SolidColor=0000FF
+"#,
+        )?;
+        let background = [19, 35, 51, 255];
+        assert_eq!(image[(3, 3)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(16, 3)].0, background);
+        assert_eq!(image[(62, 82)].0, background);
+        assert_eq!(image[(82, 82)].0, background);
+        assert_eq!(image[(102, 82)].0, [0, 255, 0, 255]);
+        assert_eq!(image[(145, 164)].0, [0, 0, 255, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_never_splits_a_mask_from_its_children() -> Result<()> {
+        let ini=Ini::parse(b"[Rainmeter]\n[Base]\nMeter=Image\nW=10\nH=10\n[Mask]\nMeter=Image\nW=12\nH=12\n[Editor]\nMeter=TextEdit\nW=70\nH=18\n[Child]\nMeter=Image\nContainer=Mask\nW=12\nH=12")?;
+        let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        assert_eq!(prefix(&skin.layers), 1);
+        Ok(())
     }
 
     #[test]

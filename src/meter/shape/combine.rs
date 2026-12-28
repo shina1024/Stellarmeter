@@ -1,5 +1,6 @@
 use super::{Shape, modifiers, split, transform};
 use crate::ini::Options;
+use crate::vector::{Operand, Primitive};
 use anyhow::{Context, Result, ensure};
 use i_overlay::{
     core::{fill_rule::FillRule, overlay_rule::OverlayRule},
@@ -86,6 +87,13 @@ pub(super) fn build<'a>(
     let (_, name) = split(parts.next().context("empty Combine")?)?;
     let parent = source(shapes, name)?;
     let attrs = parent.attrs.clone();
+    let mut operands = parent.primitive.clone().map(|primitive| {
+        vec![Operand {
+            primitive,
+            transform: parent.space.transform,
+            operation: OverlayRule::Union,
+        }]
+    });
     let mut result = contours(parent)?;
     let mut transforms = Vec::new();
     for part in parts.filter(|s| !s.trim().is_empty()) {
@@ -100,7 +108,17 @@ pub(super) fn build<'a>(
                 continue;
             }
         };
-        let child = contours(source(shapes, args)?)?;
+        let shape = source(shapes, args)?;
+        if let (Some(list), Some(primitive)) = (&mut operands, &shape.primitive) {
+            list.push(Operand {
+                primitive: primitive.clone(),
+                transform: shape.space.transform,
+                operation,
+            });
+        } else {
+            operands = None;
+        }
+        let child = contours(shape)?;
         result = result
             .overlay(&child, operation, FillRule::EvenOdd)
             .into_iter()
@@ -119,7 +137,7 @@ pub(super) fn build<'a>(
     }
     let (path, space) = transform::apply(path(result), &transform)?;
     Ok(Shape {
-        primitive: None,
+        primitive: operands.map(|ops| Primitive::Combined(ops.into())),
         path,
         space,
         controls: Vec::new(),

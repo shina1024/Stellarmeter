@@ -57,7 +57,7 @@ impl Brush {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Primitive {
     Rectangle {
         bounds: lyon::math::Box2D,
@@ -67,10 +67,23 @@ pub enum Primitive {
         center: Point,
         radii: Vector,
     },
+    Combined(std::sync::Arc<[Operand]>),
+}
+
+pub struct Operand {
+    pub primitive: Primitive,
+    pub transform: lyon::math::Transform,
+    pub operation: i_overlay::core::overlay_rule::OverlayRule,
+}
+
+pub struct ShapeGeometry {
+    pub primitive: Primitive,
+    pub transform: lyon::math::Transform,
+    pub stroke: Option<f32>,
 }
 
 pub struct Mesh {
-    pub primitive: Option<Primitive>,
+    pub shape: Option<ShapeGeometry>,
     pub geometry: VertexBuffers<Point, u16>,
     pub brush: Brush,
 }
@@ -96,7 +109,7 @@ impl Drawing {
             self.meshes.push(Mesh {
                 brush,
                 geometry,
-                primitive: None,
+                shape: None,
             });
         }
     }

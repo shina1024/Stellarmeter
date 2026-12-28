@@ -199,16 +199,20 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         Some(crate::vector::Primitive::Ellipse { center, radii }) => {
             lyon::math::Box2D::new(center - radii, center + radii)
         }
-        None => space.bounds,
+        _ => space.bounds,
     };
     space.bounds = bounds.inflate(half, half);
     let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     let fill_index = drawing.meshes.len();
     drawing.fill(&path, fill, rule)?;
-    if space.transform == lyon::math::Transform::identity()
+    if let Some(primitive) = primitive.clone()
         && let Some(mesh) = drawing.meshes.get_mut(fill_index)
     {
-        mesh.primitive = primitive;
+        mesh.shape = Some(crate::vector::ShapeGeometry {
+            primitive,
+            transform: space.transform,
+            stroke: None,
+        });
     }
     let outline = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
     let (path, joins) =
@@ -238,7 +242,18 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         }
         options.start_cap = start.line();
         options.end_cap = end.line();
+        let index = drawing.meshes.len();
         drawing.stroke_with_joins(&path, outline, &options, &joins, true)?;
+        if !attrs.contains_key("strokelinejoin")
+            && let Some(primitive) = primitive
+            && let Some(mesh) = drawing.meshes.get_mut(index)
+        {
+            mesh.shape = Some(crate::vector::ShapeGeometry {
+                primitive,
+                transform: space.transform,
+                stroke: Some(options.line_width),
+            });
+        }
         if start == caps::Cap::Triangle || end == caps::Cap::Triangle {
             let brush = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
             caps::path_caps(&mut *drawing, &path, start, end, options.line_width, brush)?;

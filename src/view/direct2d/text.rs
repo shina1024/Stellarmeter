@@ -262,18 +262,35 @@ impl Canvas<'_> {
                     Vertical::Center => extra * 0.5,
                     Vertical::Bottom => extra,
                 };
+            let mut matrix = Matrix3x2::identity();
+            self.target.GetTransform(&mut matrix);
+            let axis_aligned = (matrix.m11 == matrix.m22 && matrix.m12 == -matrix.m21)
+                && ((matrix.m11.abs() == 1. && matrix.m12 == 0.)
+                    || (matrix.m11 == 0. && matrix.m12.abs() == 1.));
             let draw = |dx: f32, dy: f32, rgba: u32| -> Result<()> {
                 let brush = self.target.CreateSolidColorBrush(&color(rgba), None)?;
                 if label.wrap {
-                    self.target.PushAxisAlignedClip(
-                        &D2D_RECT_F {
-                            left: left + dx,
-                            top: top + dy,
-                            right: left + width + dx,
-                            bottom: top + height + dy,
-                        },
-                        D2D1_ANTIALIAS_MODE_ALIASED,
-                    );
+                    let bounds = D2D_RECT_F {
+                        left: left + dx,
+                        top: top + dy,
+                        right: left + width + dx,
+                        bottom: top + height + dy,
+                    };
+                    if axis_aligned {
+                        self.target
+                            .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_ALIASED);
+                    } else {
+                        self.dc.PushLayer(
+                            &D2D1_LAYER_PARAMETERS1 {
+                                contentBounds: bounds,
+                                maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+                                maskTransform: Matrix3x2::identity(),
+                                opacity: 1.,
+                                ..Default::default()
+                            },
+                            None,
+                        );
+                    }
                 }
                 self.target.DrawTextLayout(
                     Vector2 {
@@ -285,7 +302,11 @@ impl Canvas<'_> {
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
                 if label.wrap {
-                    self.target.PopAxisAlignedClip();
+                    if axis_aligned {
+                        self.target.PopAxisAlignedClip();
+                    } else {
+                        self.target.PopLayer();
+                    }
                 }
                 Ok(())
             };
