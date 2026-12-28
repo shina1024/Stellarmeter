@@ -1,13 +1,18 @@
 mod bitmap;
+pub(crate) use bitmap::rotate_image;
 pub(super) mod text;
 use crate::{
     layer::Layer,
-    meter::{Fill, Kind},
+    meter::{Fill, ImageSource, Kind},
     raster,
     vector::{Brush, GradientGeometry, Mesh, Primitive},
 };
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::{Rc, Weak},
+};
 use windows::{
     Win32::Graphics::{
         Direct2D::{Common::*, *},
@@ -26,8 +31,32 @@ struct Device {
 }
 
 #[derive(Default)]
-pub(crate) struct Devices(std::cell::OnceCell<Device>);
+pub(crate) struct Devices(Rc<OnceCell<Device>>);
 impl gpui::Global for Devices {}
+
+impl Devices {
+    pub(crate) fn current() -> Self {
+        // Release D3D through the owning application before Windows tears down thread-local storage.
+        thread_local! {
+            static CURRENT: RefCell<Weak<OnceCell<Device>>> = const { RefCell::new(Weak::new()) };
+        }
+        CURRENT.with_borrow_mut(|current| {
+            if let Some(device) = current.upgrade() {
+                return Self(device);
+            }
+            let devices = Self::default();
+            *current = Rc::downgrade(&devices.0);
+            devices
+        })
+    }
+
+    fn get(&self) -> Result<&Device> {
+        if self.0.get().is_none() {
+            let _ = self.0.set(Device::new()?);
+        }
+        self.0.get().context("Direct2D initialization failed")
+    }
+}
 
 impl Device {
     fn new() -> Result<Self> {
@@ -65,13 +94,37 @@ impl Device {
         })
     }
 
-    fn render(&self, size: D2D_SIZE_U, scene: &Scene<'_>) -> Result<RgbaImage> {
+    fn with_canvas(
+        &self,
+        scale: f32,
+        render: impl FnOnce(&Canvas<'_>) -> Result<RgbaImage>,
+    ) -> Result<RgbaImage> {
+        let dc = unsafe {
+            self.device
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
+        };
+        unsafe { dc.SetDpi(96. * scale, 96. * scale) };
+        render(&Canvas {
+            scale,
+            factory: &self.factory,
+            text: &self.text,
+            dc: &dc,
+            target: &dc,
+        })
+    }
+}
+
+impl Canvas<'_> {
+    fn render_to_image(
+        &self,
+        size: D2D_SIZE_U,
+        draw: impl FnOnce(&ID2D1Bitmap1) -> Result<()>,
+    ) -> Result<RgbaImage> {
+        raster::check_size(size.width, size.height)?;
         // SAFETY: the context, target and staging bitmap belong to the same thread-local
         // device. The mapped BGRA rows are copied using the reported pitch before Unmap.
         unsafe {
-            let dc = self
-                .device
-                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let dc = self.dc;
             let bitmap = |options| {
                 dc.CreateBitmap(
                     size,
@@ -91,41 +144,7 @@ impl Device {
             };
             let target = bitmap(D2D1_BITMAP_OPTIONS_TARGET)?;
             dc.SetTarget(&target);
-            dc.SetDpi(96. * scene.scale, 96. * scene.scale);
-            let canvas = Canvas {
-                factory: &self.factory,
-                text: &self.text,
-                dc: &dc,
-                target: &dc,
-            };
-            let mut masks = std::collections::HashMap::new();
-            if scene
-                .layers
-                .iter()
-                .any(|layer| !layer.children.is_empty() && !layer.hidden)
-            {
-                dc.BeginDraw();
-                let prepared = scene
-                    .layers
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, l)| !l.children.is_empty() && !l.hidden)
-                    .try_for_each(|(index, layer)| -> Result<()> {
-                        if let Some(image) = canvas.container(scene, layer)? {
-                            masks.insert(index, image);
-                        }
-                        Ok(())
-                    });
-                dc.SetTarget(&target);
-                dc.SetTransform(&Matrix3x2::identity());
-                dc.EndDraw(None, None)?;
-                prepared?;
-            }
-            dc.BeginDraw();
-            dc.Clear(None);
-            let draw = canvas.draw(scene, &masks);
-            dc.EndDraw(None, None)?;
-            draw?;
+            draw(&target)?;
             dc.SetTarget(None);
             let staging = bitmap(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW)?;
             staging.CopyFromBitmap(None, &target, None)?;
@@ -170,6 +189,7 @@ fn edge(rect: D2D_RECT_F, angle: f32) -> Vector2 {
 }
 
 struct Canvas<'a> {
+    scale: f32,
     factory: &'a ID2D1Factory1,
     text: &'a windows::Win32::Graphics::DirectWrite::IDWriteFactory,
     dc: &'a ID2D1DeviceContext,
@@ -479,13 +499,17 @@ impl Canvas<'_> {
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
-            Kind::Image(pic) => {
-                if let Some((image, mask)) = &pic.masked {
-                    self.masked_image(image, mask, rect)?;
-                } else if let Some(image) = &pic.image {
-                    self.image(image, rect, pic.fit)?;
+            Kind::Image(pic) => match &pic.source {
+                Some(ImageSource::Masked(image, mask)) => self.masked_image(image, mask, rect)?,
+                Some(ImageSource::Margins(image, margins)) => {
+                    self.margin_image(image, rect, *margins)?
                 }
-            }
+                None => {
+                    if let Some(image) = &pic.image {
+                        self.image(image, rect, pic.fit)?;
+                    }
+                }
+            },
             Kind::String(label) => {
                 if label.angle != 0. {
                     let x = rect[0]
@@ -612,14 +636,38 @@ pub(super) fn prefix(layers: &[Layer]) -> usize {
 
 pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
     let [width, height] = scene.viewport.map(|v| (v * scene.scale).round() as u32);
-    raster::check_size(width, height)?;
-    let cell = &devices.0;
-    if cell.get().is_none() {
-        let _ = cell.set(Device::new()?);
-    }
-    cell.get()
-        .context("Direct2D initialization failed")?
-        .render(D2D_SIZE_U { width, height }, &scene)
+    devices.get()?.with_canvas(scene.scale, |canvas| {
+        canvas.render_to_image(D2D_SIZE_U { width, height }, |target| {
+            let dc = canvas.dc;
+            let mut masks = std::collections::HashMap::new();
+            let mut containers = scene
+                .layers
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| !l.children.is_empty() && !l.hidden)
+                .peekable();
+            unsafe {
+                if containers.peek().is_some() {
+                    dc.BeginDraw();
+                    let prepared = containers.try_for_each(|(index, layer)| -> Result<()> {
+                        if let Some(image) = canvas.container(&scene, layer)? {
+                            masks.insert(index, image);
+                        }
+                        Ok(())
+                    });
+                    dc.SetTarget(target);
+                    dc.SetTransform(&Matrix3x2::identity());
+                    dc.EndDraw(None, None)?;
+                    prepared?;
+                }
+                dc.BeginDraw();
+                dc.Clear(None);
+                let draw = canvas.draw(&scene, &masks);
+                dc.EndDraw(None, None)?;
+                draw
+            }
+        })
+    })
 }
 
 #[cfg(test)]
@@ -646,6 +694,25 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn scale_margins_preserve_asymmetric_corners_and_stretch_the_center() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("panel.png");
+        RgbaImage::from_fn(8, 8, |x, y| {
+            image::Rgba([x as u8 * 30, y as u8 * 30, 80, 255])
+        })
+        .save(&path)?;
+        let image = render_skin(&format!(
+            "[Panel]\nMeter=Image\nImageName={}\nX=3\nY=5\nW=18\nH=20\nScaleMargins=2,3,3,2",
+            path.display()
+        ))?;
+        assert_eq!(image[(4, 7)].0, [30, 60, 80, 255]);
+        assert_eq!(image[(18, 23)].0, [150, 180, 80, 255]);
+        assert_eq!(image[(20, 24)].0, [210, 210, 80, 255]);
+        assert_eq!(image[(11, 15)].0, [90, 120, 80, 255]);
+        Ok(())
     }
 
     #[test]

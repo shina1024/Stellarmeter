@@ -12,7 +12,7 @@ pub fn load(skin: &Skin) -> Result<Option<Arc<RenderImage>>> {
         pixels = raster::tile(pixels, skin.width.ceil() as u32, skin.height.ceil() as u32)?;
     } else if let Some(margins) = skin.margins {
         pixels = raster::stretch(
-            pixels,
+            &pixels,
             skin.width.ceil() as u32,
             skin.height.ceil() as u32,
             margins,

@@ -37,21 +37,37 @@ pub(super) fn crop(pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
 }
 
 pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
-    match opts
+    let flip = match opts
         .get("imageflip")
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        None | Some("none") => {}
-        Some("horizontal") => imageops::flip_horizontal_in_place(&mut pixels),
-        Some("vertical") => imageops::flip_vertical_in_place(&mut pixels),
-        Some("both") => imageops::rotate180_in_place(&mut pixels),
+        None | Some("none") => [false, false],
+        Some("horizontal") => [true, false],
+        Some("vertical") => [false, true],
+        Some("both") => [true, true],
         Some(mode) => bail!("invalid ImageFlip {mode}"),
-    }
-    let Some(raw) = opts.get("imagerotate") else {
-        return Ok(pixels);
     };
-    let degrees = number(raw)?.rem_euclid(360.);
+    let angle = opts.get("imagerotate").map_or(Ok(0.), |raw| number(raw))?;
+    let degrees = angle.rem_euclid(360.);
+    if degrees % 90. != 0.
+        && let Ok(rotated) = crate::view::rotate_image(
+            &pixels,
+            angle as f32,
+            flip,
+            crate::section::enabled(opts, "greyscale"),
+            super::color::matrix(opts)?,
+        )
+    {
+        return Ok(rotated);
+    }
+    super::color::adjust(&mut pixels, opts)?;
+    match flip {
+        [true, false] => imageops::flip_horizontal_in_place(&mut pixels),
+        [false, true] => imageops::flip_vertical_in_place(&mut pixels),
+        [true, true] => imageops::rotate180_in_place(&mut pixels),
+        _ => {}
+    }
     match degrees {
         0. => Ok(pixels),
         90. => Ok(imageops::rotate90(&pixels)),
@@ -221,6 +237,23 @@ mod tests {
     }
 
     #[test]
+    fn rotation_preserves_effect_bounds_for_relative_meter_positions() -> Result<()> {
+        let pixels = RgbaImage::from_pixel(56, 40, Rgba([255, 0, 0, 255]));
+        for (angle, size) in [("45", (69, 69)), ("-128", (67, 69)), ("17", (66, 55))] {
+            let opts = Options::from([
+                ("imagerotate".into(), angle.into()),
+                ("greyscale".into(), "1".into()),
+                ("imagetint".into(), "00FF00".into()),
+            ]);
+            let image = transform(pixels.clone(), &opts)?;
+            assert_eq!(image.dimensions(), size);
+            assert_eq!(image[(size.0 / 2, size.1 / 2)].0, [0, 76, 0, 255]);
+            assert_eq!(image[(0, 0)][3], 0);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn flips_before_rotating_and_preserves_straight_alpha() -> Result<()> {
         let opts = Options::from([
             ("imageflip".into(), "Horizontal".into()),
@@ -233,7 +266,7 @@ mod tests {
         let data = RgbaImage::from_pixel(2, 2, Rgba([20, 70, 220, 255]));
         assert_eq!(sample(&data, -0.5, 0.5).0, [20, 70, 220, 128]);
         let diagonal = transform(data, &Options::from([("imagerotate".into(), "45".into())]))?;
-        assert_eq!(diagonal.dimensions(), (3, 3));
+        assert_eq!(diagonal.dimensions(), (4, 4));
         assert_eq!(diagonal[(1, 1)].0, [20, 70, 220, 255]);
         Ok(())
     }

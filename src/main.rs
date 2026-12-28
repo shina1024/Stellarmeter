@@ -239,7 +239,7 @@ fn run_app(flags: cli::Flags, start: impl FnOnce(&mut gpui::App) + 'static) {
     let fonts = platform.text_system();
     gpui::Application::with_platform(platform).run(move |cx| {
         cx.set_global(view::Fonts(fonts));
-        cx.set_global(view::Devices::default());
+        cx.set_global(view::Devices::current());
         host::install(cx, flags);
         start(cx);
     });
@@ -249,6 +249,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
     restart::wait_if_requested(&mut args)?;
     let cli = cli::Command::parse(args)?;
+    let _devices = view::Devices::current();
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
         cli::Command::Check(path) => check::run(&path)?,

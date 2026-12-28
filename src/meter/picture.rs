@@ -11,13 +11,18 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+pub(crate) enum ImageSource {
+    Masked(Arc<RenderImage>, Arc<RenderImage>),
+    Margins(Arc<RenderImage>, [u32; 4]),
+}
+
 pub struct Picture {
     bindings: Vec<String>,
     requested: (f32, f32),
     loaded: Option<(PathBuf, Option<SystemTime>, Option<SystemTime>)>,
     mask: Option<(PathBuf, Options)>,
     pub image: Option<Arc<RenderImage>>,
-    pub(crate) masked: Option<(Arc<RenderImage>, Arc<RenderImage>)>,
+    pub(crate) source: Option<ImageSource>,
     pub fit: Fit,
 }
 
@@ -115,7 +120,7 @@ impl Picture {
             requested: (*width, *height),
             loaded: None,
             image: None,
-            masked: None,
+            source: None,
             fit: if mask.is_some() { Fit::Fill } else { fit },
             mask,
         };
@@ -138,7 +143,7 @@ impl Picture {
         let name = filename(opts, &self.bindings, values)?;
         if name.is_empty() {
             self.loaded = None;
-            self.masked = None;
+            self.source = None;
             return Ok(self
                 .image
                 .take()
@@ -181,7 +186,7 @@ impl Picture {
                 let Some(pixels) = load_optional(&key.0, opts)? else {
                     self.loaded = Some(key);
                     self.image = None;
-                    self.masked = None;
+                    self.source = None;
                     return Ok(Some(self.requested));
                 };
                 pixels
@@ -220,17 +225,23 @@ impl Picture {
             "invalid meter size"
         );
         let (tw, th) = (w.ceil() as u32, h.ceil() as u32);
-        let mut masked = None;
+        let mut source = None;
         if let Some(mask) = mask {
             let result = raster::mask(&pixels, &mask, tw, th)?;
-            masked = Some((raster::render(pixels), raster::render(mask)));
+            source = Some(ImageSource::Masked(
+                raster::render(pixels),
+                raster::render(mask),
+            ));
             pixels = result;
         } else if tile {
             pixels = raster::tile(pixels, tw, th)?;
         } else if self.fit == Fit::Fill && opts.contains_key("scalemargins") {
-            pixels = raster::stretch(pixels, tw, th, edges(opts, "scalemargins")?)?;
+            let margins = edges(opts, "scalemargins")?;
+            let result = raster::stretch(&pixels, tw, th, margins)?;
+            source = Some(ImageSource::Margins(raster::render(pixels), margins));
+            pixels = result;
         }
-        self.masked = masked;
+        self.source = source;
         self.loaded = Some(key);
         self.image = Some(raster::render(pixels));
         Ok(Some((w, h)))

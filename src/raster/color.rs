@@ -2,8 +2,7 @@ use crate::{formula::number, ini::Options, meter::color};
 use anyhow::{Result, ensure};
 use image::RgbaImage;
 
-pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
-    let grey = crate::section::enabled(opts, "greyscale");
+pub(super) fn matrix(opts: &Options) -> Result<Option<[[f32; 4]; 5]>> {
     let mut tint = color(opts, "imagetint", u32::MAX)?.to_be_bytes();
     if let Some(value) = opts.get("imagealpha") {
         tint[3] = number(value)?.clamp(0., 255.) as u8;
@@ -29,9 +28,17 @@ pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
             row[i] = f32::from(tint[i]) / 255.;
         }
     }
-    if !grey && !custom && tint == [255; 4] {
+    Ok((custom || tint != [255; 4]).then_some(matrix))
+}
+
+pub(super) fn adjust(pixels: &mut RgbaImage, opts: &Options) -> Result<()> {
+    let grey = crate::section::enabled(opts, "greyscale");
+    let matrix = matrix(opts)?;
+    if !grey && matrix.is_none() {
         return Ok(());
     }
+    let matrix = matrix
+        .unwrap_or_else(|| std::array::from_fn(|i| std::array::from_fn(|j| f32::from(i == j))));
     for pixel in pixels.pixels_mut() {
         let [mut r, mut g, mut b, a] = pixel.0.map(f32::from);
         if grey {

@@ -49,8 +49,7 @@ pub fn load(path: &Path, opts: &Options) -> Result<RgbaImage> {
 }
 
 pub(crate) fn process(pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
-    let mut pixels = geometry::crop(pixels, opts)?;
-    color::adjust(&mut pixels, opts)?;
+    let pixels = geometry::crop(pixels, opts)?;
     geometry::transform(pixels, opts)
 }
 
@@ -90,7 +89,7 @@ pub fn tile(pixels: RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
     }))
 }
 
-pub fn stretch(pixels: RgbaImage, w: u32, h: u32, margins: [u32; 4]) -> Result<RgbaImage> {
+pub fn stretch(pixels: &RgbaImage, w: u32, h: u32, margins: [u32; 4]) -> Result<RgbaImage> {
     check_size(w, h)?;
     let [left, top, right, bottom] = margins;
     let (sw, sh) = pixels.dimensions();
@@ -99,7 +98,7 @@ pub fn stretch(pixels: RgbaImage, w: u32, h: u32, margins: [u32; 4]) -> Result<R
         "invalid image margins"
     );
     if (w, h) == (sw, sh) {
-        return Ok(pixels);
+        return Ok(pixels.clone());
     }
     let mut output = RgbaImage::new(w, h);
     for (sx, width, dx, dw) in spans(sw, w, left, right) {
@@ -107,7 +106,7 @@ pub fn stretch(pixels: RgbaImage, w: u32, h: u32, margins: [u32; 4]) -> Result<R
             if dw == 0 || dh == 0 {
                 continue;
             }
-            let part = imageops::crop_imm(&pixels, sx, sy, width, height);
+            let part = imageops::crop_imm(pixels, sx, sy, width, height);
             if (dw, dh) == (width, height) {
                 imageops::replace(&mut output, &*part, dx.into(), dy.into());
             } else {
@@ -148,10 +147,10 @@ mod tests {
         let data = RgbaImage::from_fn(3, 3, |x, y| Rgba([x as u8, y as u8, 21, 255]));
         let repeated = tile(data.clone(), 5, 7)?;
         assert_eq!(repeated[(4, 6)], data[(1, 0)]);
-        let expanded = stretch(data.clone(), 5, 7, [1; 4])?;
+        let expanded = stretch(&data, 5, 7, [1; 4])?;
         assert_eq!(expanded[(4, 6)], data[(2, 2)]);
         assert_eq!(expanded[(3, 5)], data[(1, 1)]);
-        assert!(stretch(data.clone(), 5, 7, [2; 4]).is_err());
+        assert!(stretch(&data, 5, 7, [2; 4]).is_err());
         assert!(tile(data, u32::MAX, 1024).is_err());
         Ok(())
     }

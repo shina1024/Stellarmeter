@@ -2,6 +2,94 @@ use super::*;
 use crate::meter::Fit;
 use gpui::RenderImage;
 
+pub(crate) fn rotate_image(
+    pixels: &RgbaImage,
+    degrees: f32,
+    [horizontal, vertical]: [bool; 2],
+    grey: bool,
+    tint: Option<[[f32; 4]; 5]>,
+) -> Result<RgbaImage> {
+    let (w, h) = (pixels.width() as f32, pixels.height() as f32);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let width = (w * cos).abs() + (h * sin).abs();
+    let height = (w * sin).abs() + (h * cos).abs();
+    Devices::current().get()?.with_canvas(1., |canvas| {
+        let mut bytes = pixels.as_raw().clone();
+        for pixel in bytes.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let input = canvas.upload_straight(pixels.width(), pixels.height(), bytes)?;
+        let dc = canvas.dc;
+        let mut rotation = Matrix3x2::identity();
+        unsafe {
+            let mut source: ID2D1Image = input.cast()?;
+            let grayscale = [
+                [0.299, 0.299, 0.299, 0.],
+                [0.587, 0.587, 0.587, 0.],
+                [0.114, 0.114, 0.114, 0.],
+                [0., 0., 0., 1.],
+                [0.; 4],
+            ];
+            for matrix in [grey.then_some(grayscale), tint].into_iter().flatten() {
+                let effect = dc.CreateEffect(&CLSID_D2D1ColorMatrix)?;
+                effect.SetInput(0, &source, true);
+                let bytes = matrix.map(|row| row.map(f32::to_ne_bytes));
+                effect.SetValue(
+                    D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32,
+                    D2D1_PROPERTY_TYPE_MATRIX_5X4,
+                    bytes.as_flattened().as_flattened(),
+                )?;
+                source = effect.GetOutput()?;
+            }
+            let flip = Matrix3x2 {
+                m11: if horizontal { -1. } else { 1. },
+                m22: if vertical { -1. } else { 1. },
+                m31: if horizontal { w } else { 0. },
+                m32: if vertical { h } else { 0. },
+                ..Matrix3x2::identity()
+            };
+            D2D1MakeRotateMatrix(
+                degrees,
+                Vector2 {
+                    x: w * 0.5,
+                    y: h * 0.5,
+                },
+                &mut rotation,
+            );
+            let rotation = rotation * Matrix3x2::translation((width - w) * 0.5, (height - h) * 0.5);
+            for m in [flip, rotation] {
+                let effect = dc.CreateEffect(&CLSID_D2D12DAffineTransform)?;
+                effect.SetInput(0, &source, true);
+                let elements = [m.m11, m.m12, m.m21, m.m22, m.m31, m.m32].map(f32::to_ne_bytes);
+                effect.SetValue(
+                    D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX.0 as u32,
+                    D2D1_PROPERTY_TYPE_MATRIX_3X2,
+                    elements.as_flattened(),
+                )?;
+                source = effect.GetOutput()?;
+            }
+            let bounds = dc.GetImageLocalBounds(&source)?;
+            let size = D2D_SIZE_U {
+                width: bounds.right as u32,
+                height: bounds.bottom as u32,
+            };
+            canvas.render_to_image(size, |_| {
+                dc.BeginDraw();
+                dc.Clear(None);
+                dc.DrawImage(
+                    &source,
+                    None,
+                    None,
+                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                );
+                dc.EndDraw(None, None)?;
+                Ok(())
+            })
+        }
+    })
+}
+
 impl Canvas<'_> {
     fn mapping(
         image: &RenderImage,
@@ -54,7 +142,11 @@ impl Canvas<'_> {
     fn bitmap(&self, image: &RenderImage) -> Result<ID2D1Bitmap1> {
         let size = image.size(0);
         let (width, height) = (size.width.0 as u32, size.height.0 as u32);
-        let mut bytes = image.as_bytes(0).context("missing bitmap pixels")?.to_vec();
+        let bytes = image.as_bytes(0).context("missing bitmap pixels")?.to_vec();
+        self.upload_straight(width, height, bytes)
+    }
+
+    fn upload_straight(&self, width: u32, height: u32, mut bytes: Vec<u8>) -> Result<ID2D1Bitmap1> {
         for pixel in bytes.as_chunks_mut::<4>().0 {
             let alpha = u16::from(pixel[3]);
             if alpha != 255 {
@@ -121,6 +213,43 @@ impl Canvas<'_> {
                 None,
             );
         }
+    }
+
+    pub(super) fn margin_image(
+        &self,
+        image: &RenderImage,
+        [x, y, w, h]: [f32; 4],
+        margins: [u32; 4],
+    ) -> Result<()> {
+        let bitmap = self.bitmap(image)?;
+        let size = image.size(0);
+        let [l, t, r, b] = margins.map(|v| v as f32);
+        let snap = |v: f32| (v * self.scale).round() / self.scale;
+        let dx = [x, x + l, x + w - r, x + w].map(snap);
+        let dy = [y, y + t, y + h - b, y + h].map(snap);
+        let (iw, ih) = (size.width.0 as f32, size.height.0 as f32);
+        let sx = [0., l, iw - r, iw];
+        let sy = [0., t, ih - b, ih];
+        for j in 0..3 {
+            for i in 0..3 {
+                let dw = dx[i + 1] - dx[i];
+                let dh = dy[j + 1] - dy[j];
+                if dw <= 0. || dh <= 0. {
+                    continue;
+                }
+                self.draw_bitmap(
+                    &bitmap,
+                    [dx[i], dy[j], dw, dh],
+                    D2D_RECT_F {
+                        left: sx[i],
+                        top: sy[j],
+                        right: sx[i + 1],
+                        bottom: sy[j + 1],
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn masked_image(

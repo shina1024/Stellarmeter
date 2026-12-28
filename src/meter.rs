@@ -9,6 +9,7 @@ mod rotation;
 mod roundline;
 mod shape;
 mod strip;
+pub(crate) use picture::ImageSource;
 pub use picture::{Fit, Picture};
 mod numeric;
 mod svg;
