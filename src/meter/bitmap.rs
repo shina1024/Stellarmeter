@@ -15,7 +15,8 @@ struct Transition {
 }
 
 pub struct Bitmap {
-    strip: Strip,
+    pub(crate) strip: Strip,
+    displayed: Vec<u32>,
     key: String,
     stride: u32,
     zero: bool,
@@ -80,6 +81,7 @@ impl Bitmap {
         ensure!(*w <= 16384. && *h <= 16384., "invalid bitmap size");
         Ok(Self {
             strip,
+            displayed: Vec::new(),
             key,
             stride: (transitions + 1) as u32,
             zero,
@@ -98,7 +100,8 @@ impl Bitmap {
         let count = self.strip.count / self.stride;
         if !self.extend {
             let scale = if self.zero { count - 1 } else { count };
-            return vec![(value.clamp(0., 1.) * f64::from(scale)) as u32 * self.stride];
+            let frame = (value.clamp(0., 1.) * f64::from(scale)) as u32;
+            return vec![frame.min(count - 1) * self.stride];
         }
         let mut number = (value as i64).max(0) as u64;
         let mut result = Vec::new();
@@ -169,6 +172,17 @@ impl Bitmap {
         Ok(!final_frame)
     }
 
+    pub(crate) fn positions(&self) -> impl Iterator<Item = (f32, u32)> + '_ {
+        let advance = self.strip.w as i32 + self.separation;
+        let end = advance * (self.displayed.len() as i32 - 1);
+        self.displayed.iter().enumerate().map(move |(i, &frame)| {
+            (
+                self.offset + (end.max(0) - i as i32 * advance) as f32,
+                frame,
+            )
+        })
+    }
+
     fn paint(&mut self, frames: &[u32]) -> Result<()> {
         let advance = self.strip.w as i32 + self.separation;
         let len = frames.len() as i32;
@@ -185,13 +199,19 @@ impl Bitmap {
         self.offset = (start + end.min(0)) as f32;
         let width = self.strip.w + end.unsigned_abs();
         raster::check_size(width, self.strip.h)?;
+        self.displayed.clear();
+        self.displayed.extend_from_slice(frames);
         let pixels = if frames.len() == 1 {
             self.strip.frame(frames[0])
         } else {
             let mut pixels = RgbaImage::new(width, self.strip.h);
-            for (i, &frame) in frames.iter().enumerate() {
-                let offset = (len - i as i32 - 1) * advance - end.min(0);
-                imageops::overlay(&mut pixels, &self.strip.frame(frame), offset.into(), 0);
+            for (x, frame) in self.positions() {
+                imageops::overlay(
+                    &mut pixels,
+                    &self.strip.frame(frame),
+                    (x - self.offset) as i64,
+                    0,
+                );
             }
             pixels
         };

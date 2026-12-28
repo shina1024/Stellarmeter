@@ -1,7 +1,7 @@
 mod color;
 mod geometry;
 pub(crate) mod system_image;
-pub use geometry::{mask, rotated};
+pub use geometry::{RotationFrame, mask, rotation_frame};
 
 use crate::ini::Options;
 use anyhow::{Context, Result, ensure};

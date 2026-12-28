@@ -2,7 +2,10 @@ use crate::{formula::number, ini::Options, measure::Readings, raster};
 use anyhow::{Context, Result, ensure};
 use gpui::RenderImage;
 use image::RgbaImage;
-use std::{f64::consts::TAU, sync::Arc};
+use std::{
+    f64::consts::TAU,
+    sync::{Arc, OnceLock},
+};
 
 pub struct Rotation {
     key: Option<String>,
@@ -55,50 +58,55 @@ impl Rotation {
 }
 
 pub struct Rotator {
-    pixels: RgbaImage,
-    pivot: (f64, f64),
+    pub(crate) pixels: RgbaImage,
+    pub(crate) pivot: (f64, f64),
     rotation: Rotation,
-    angle: Option<f64>,
-    pub offset: (f32, f32),
-    pub image: Option<Arc<RenderImage>>,
+    pub(crate) angle: Option<f64>,
+    pub(crate) frame: Option<raster::RotationFrame>,
+    pub(crate) image: OnceLock<Arc<RenderImage>>,
 }
 
 impl Rotator {
-    pub fn parse(opts: &Options, values: &Readings, w: &mut f32, h: &mut f32) -> Result<Self> {
+    pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
         let name = opts
             .get("imagename")
             .context("Rotator requires ImageName")?;
         let pixels = raster::load(&super::picture::path(opts, name), opts)?;
         let rotation = Rotation::parse(opts, values)?;
         ensure!(rotation.key.is_some(), "Rotator requires MeasureName");
-        if *w == 0. {
-            *w = pixels.width() as f32;
-        }
-        if *h == 0. {
-            *h = pixels.height() as f32;
-        }
         Ok(Self {
             pixels,
             pivot: (option(opts, "offsetx", 0.)?, option(opts, "offsety", 0.)?),
             rotation,
             angle: None,
-            offset: (0., 0.),
-            image: None,
+            frame: None,
+            image: OnceLock::new(),
         })
     }
 
     pub fn update(&mut self, readings: &Readings, (w, h): (f32, f32)) -> Result<bool> {
-        let angle = (self.rotation.start + self.rotation.sweep * self.rotation.fraction(readings))
-            .rem_euclid(TAU);
+        let angle = self.rotation.start + self.rotation.sweep * self.rotation.fraction(readings);
         if self.angle == Some(angle) {
             return Ok(false);
         }
         let target = (f64::from(w) / 2., f64::from(h) / 2.);
-        let (pixels, offset) = raster::rotated(&self.pixels, self.pivot, target, angle)?;
-        self.offset = offset;
-        self.image = Some(raster::render(pixels));
+        self.frame = Some(raster::rotation_frame(
+            &self.pixels,
+            self.pivot,
+            target,
+            angle.rem_euclid(TAU),
+        )?);
+        self.image.take();
         self.angle = Some(angle);
         Ok(true)
+    }
+
+    pub(crate) fn fallback(&self) -> Option<(&Arc<RenderImage>, (f32, f32))> {
+        let frame = self.frame.as_ref()?;
+        let image = self
+            .image
+            .get_or_init(|| raster::render(frame.render(&self.pixels)));
+        Some((image, frame.offset))
     }
 }
 
@@ -121,20 +129,23 @@ mod tests {
             ("offsety".into(), "1".into()),
         ]);
         let mut readings = Readings::from([("seconds".into(), Reading::default())]);
-        let mut hand = Rotator::parse(&opts, &readings, &mut 40., &mut 30.)?;
+        let mut hand = Rotator::parse(&opts, &readings)?;
         assert!(hand.update(&readings, (40., 30.))?);
-        assert_eq!(hand.offset, (19., 14.));
+        assert_eq!(hand.frame.as_ref().unwrap().offset, (19., 14.));
         readings.get_mut("seconds").unwrap().value = 15.;
         assert!(hand.update(&readings, (40., 30.))?);
-        assert_eq!(hand.offset, (19., 14.));
-        let frame = hand.image.as_ref().unwrap().clone();
+        assert!(hand.image.get().is_none());
+        let (image, offset) = hand.fallback().unwrap();
+        assert_eq!(offset, (19., 14.));
+        let frame = image.clone();
         assert_eq!(&frame.as_bytes(0).unwrap()[..4], &[17, 1, 0, 255]);
         readings.get_mut("seconds").unwrap().value = 75.;
         assert!(!hand.update(&readings, (40., 30.))?);
-        assert!(Arc::ptr_eq(hand.image.as_ref().unwrap(), &frame));
+        assert!(Arc::ptr_eq(hand.fallback().unwrap().0, &frame));
         readings.get_mut("seconds").unwrap().value = 30.;
         assert!(hand.update(&readings, (40., 30.))?);
-        assert_eq!(hand.offset, (15., 14.));
+        assert!(hand.image.get().is_none());
+        assert_eq!(hand.fallback().unwrap().1, (15., 14.));
         Ok(())
     }
 }

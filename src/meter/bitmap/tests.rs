@@ -39,7 +39,7 @@ fn normal_and_zero_based_percentages_match_both_orientations() -> Result<()> {
         assert!(!bitmap.update(&values)?);
         values.get_mut("test").unwrap().fraction = 1.;
         bitmap.update(&values)?;
-        assert_eq!(bitmap.image.as_ref().unwrap().as_bytes(0).unwrap()[3], 0);
+        assert_eq!(index(&bitmap, 0), 9);
         bitmap.zero = true;
         bitmap.update(&values)?;
         assert_eq!(index(&bitmap, 0), 9);

@@ -91,12 +91,26 @@ pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaIma
     }
 }
 
-pub fn rotated(
+pub struct RotationFrame {
+    pub offset: (f32, f32),
+    pub size: (u32, u32),
+    pivot: (f64, f64),
+    center: (f64, f64),
+    radians: f64,
+}
+
+impl RotationFrame {
+    pub fn render(&self, pixels: &RgbaImage) -> RgbaImage {
+        rotate(pixels, self.size, self.pivot, self.center, self.radians)
+    }
+}
+
+pub fn rotation_frame(
     pixels: &RgbaImage,
     pivot: (f64, f64),
     target: (f64, f64),
     radians: f64,
-) -> Result<(RgbaImage, (f32, f32))> {
+) -> Result<RotationFrame> {
     let (sin, cos) = radians.sin_cos();
     let (w, h) = (
         f64::from(pixels.width()) * 0.5,
@@ -112,8 +126,13 @@ pub fn rotated(
     let height = ((cy + half_h - 1e-7).ceil() - top) as u32;
     check_size(width, height)?;
     let center = (target.0 - left, target.1 - top);
-    let image = rotate(pixels, (width, height), pivot, center, radians);
-    Ok((image, (left as f32, top as f32)))
+    Ok(RotationFrame {
+        offset: (left as f32, top as f32),
+        size: (width, height),
+        pivot,
+        center,
+        radians,
+    })
 }
 
 fn rotate(

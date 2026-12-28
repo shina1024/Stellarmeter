@@ -4,6 +4,7 @@ mod bitmap;
 mod button;
 pub use bevel::Bevel;
 pub use button::ButtonEvent;
+pub(crate) use strip::Strip;
 mod picture;
 mod rotation;
 mod roundline;
@@ -146,9 +147,7 @@ impl Meter {
             "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse(
                 opts, values, &mut w, &mut h,
             )?)),
-            "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(
-                opts, values, &mut w, &mut h,
-            )?)),
+            "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(opts, values)?)),
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(
                 opts, &mut w, &mut h, matrix,
             )?)),
@@ -177,7 +176,7 @@ impl Meter {
         if dynamic_layout
             || matches!(
                 kind,
-                Kind::Solid | Kind::Shape(_) | Kind::Bar(_) | Kind::Image(_)
+                Kind::Solid | Kind::Shape(_) | Kind::Bar(_) | Kind::Image(_) | Kind::Rotator(_)
             )
         {
             ensure!(

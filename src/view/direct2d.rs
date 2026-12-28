@@ -499,6 +499,48 @@ impl Canvas<'_> {
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
+            Kind::Button(button) => self.strip(
+                &button.strip,
+                [rect[0], rect[1], m.w, m.h],
+                [(0., button.index())],
+            )?,
+            Kind::Bitmap(bitmap) => {
+                let strip = &bitmap.strip;
+                self.strip(
+                    strip,
+                    [rect[0], rect[1], strip.w as f32, strip.h as f32],
+                    bitmap.positions(),
+                )?;
+            }
+            Kind::Rotator(hand) => {
+                if let Some(angle) = hand.angle {
+                    let mut rotation = Matrix3x2::identity();
+                    unsafe {
+                        D2D1MakeRotateMatrix(
+                            angle.to_degrees() as f32,
+                            Vector2::default(),
+                            &mut rotation,
+                        );
+                        let transform =
+                            Matrix3x2::translation(-hand.pivot.0 as f32, -hand.pivot.1 as f32)
+                                * rotation
+                                * Matrix3x2::translation(rect[0] + m.w * 0.5, rect[1] + m.h * 0.5)
+                                * matrix;
+                        self.target.SetTransform(&transform);
+                    }
+                    let (w, h) = hand.pixels.dimensions();
+                    self.draw_bitmap(
+                        &self.rgba_bitmap(&hand.pixels)?,
+                        [0., 0., w as f32, h as f32],
+                        D2D_RECT_F {
+                            left: 0.,
+                            top: 0.,
+                            right: w as f32,
+                            bottom: h as f32,
+                        },
+                    );
+                }
+            }
             Kind::Image(pic) => match &pic.source {
                 Some(ImageSource::Masked(image, mask)) => self.masked_image(image, mask, rect)?,
                 Some(ImageSource::Margins(image, margins)) => {
@@ -618,7 +660,13 @@ pub(super) fn supported(layer: &Layer) -> bool {
     layer.hidden
         || (layer.meter.bevel.is_none()
             && match &layer.meter.kind {
-                Kind::Solid | Kind::Shape(_) | Kind::Image(_) | Kind::Bar(_) => true,
+                Kind::Solid
+                | Kind::Shape(_)
+                | Kind::Image(_)
+                | Kind::Bar(_)
+                | Kind::Button(_)
+                | Kind::Bitmap(_)
+                | Kind::Rotator(_) => true,
                 Kind::String(label) => !label.editable,
                 _ => false,
             })
@@ -694,6 +742,97 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn button_states_bitmap_maximum_and_rotator_share_a_strip() -> Result<()> {
+        use crate::meter::ButtonEvent;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("frames.png");
+        let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+        RgbaImage::from_fn(12, 4, |x, _| image::Rgba(colors[(x / 4) as usize])).save(&path)?;
+        let ini = Ini::parse(
+            format!(
+                r#"
+[Rainmeter]
+[Value]
+Measure=Calc
+Formula=100
+MaxValue=100
+[Button]
+Meter=Button
+ButtonImage={0}
+[Digit]
+Meter=Bitmap
+MeasureName=Value
+BitmapImage={0}
+BitmapFrames=3
+X=8
+[Hand]
+Meter=Rotator
+ImageName={0}
+MeasureName=Value
+W=32
+H=32
+RotationAngle=(PI/2)
+OffsetX=4
+OffsetY=2
+[NoSize]
+Meter=Rotator
+ImageName={0}
+MeasureName=Value
+X=1
+Y=26
+RotationAngle=0
+[Marker]
+Meter=Image
+X=0R
+Y=0R
+W=1
+H=1
+SolidColor=FFFFFF
+"#,
+                path.display()
+            )
+            .as_bytes(),
+        )?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        skin.tick(crate::measure::Clock {
+            now: chrono::Local::now(),
+            locale: chrono::Locale::en_US,
+        })?;
+        assert_eq!(prefix(&skin.layers), 5);
+        let devices = Devices::default();
+        for (event, expected) in [
+            (ButtonEvent::Leave, 0),
+            (ButtonEvent::Move, 2),
+            (ButtonEvent::Down, 1),
+            (ButtonEvent::Up, 2),
+        ] {
+            let Kind::Button(button) = &mut skin.layers[0].meter.kind else {
+                panic!("expected button")
+            };
+            button.pointer(event, 2., 2.);
+            let image = render(
+                &devices,
+                Scene {
+                    viewport: [32., 32.],
+                    fill: skin.fill,
+                    layers: &skin.layers,
+                    scale: 1.,
+                    accurate: true,
+                    background: None,
+                },
+            )?;
+            assert_eq!(image[(2, 2)].0, colors[expected]);
+            assert_eq!(image[(10, 2)].0, colors[2]);
+            assert_eq!(image[(1, 26)].0, [255; 4]);
+            assert_eq!(image[(2, 27)].0, colors[0]);
+            for (i, color) in colors.iter().enumerate() {
+                assert_eq!(image[(16, 14 + i as u32 * 4)].0, *color);
+            }
+        }
+        Ok(())
     }
 
     #[test]

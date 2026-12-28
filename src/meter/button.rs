@@ -2,7 +2,7 @@ use super::strip::Strip;
 use crate::{ini::Options, raster};
 use anyhow::Result;
 use gpui::RenderImage;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -21,9 +21,8 @@ pub enum ButtonEvent {
 }
 
 pub struct Button {
-    frames: [Arc<RenderImage>; 3],
-    width: u32,
-    height: u32,
+    pub(crate) strip: Strip,
+    frames: [OnceLock<Arc<RenderImage>>; 3],
     captured: bool,
     state: State,
 }
@@ -38,16 +37,20 @@ impl Button {
 
     fn new(strip: Strip) -> Self {
         Self {
-            frames: [0, 1, 2].map(|i| raster::render(strip.frame(i))),
-            width: strip.w,
-            height: strip.h,
+            frames: Default::default(),
+            strip,
             captured: false,
             state: State::Normal,
         }
     }
 
     pub fn image(&self) -> &Arc<RenderImage> {
-        &self.frames[self.state as usize]
+        self.frames[self.state as usize]
+            .get_or_init(|| raster::render(self.strip.frame(self.index())))
+    }
+
+    pub(crate) fn index(&self) -> u32 {
+        self.state as u32
     }
 
     pub fn inherit_input(&mut self, previous: &Self) {
@@ -56,14 +59,10 @@ impl Button {
     }
 
     fn hit(&self, x: f32, y: f32) -> bool {
-        if !(0.0..self.width as f32).contains(&x) || !(0.0..self.height as f32).contains(&y) {
+        if !(0.0..self.strip.w as f32).contains(&x) || !(0.0..self.strip.h as f32).contains(&y) {
             return false;
         }
-        let offset = ((y as u32 * self.width + x as u32) * 4 + 3) as usize;
-        self.frames[0]
-            .as_bytes(0)
-            .and_then(|data| data.get(offset))
-            .is_some_and(|a| *a != 0)
+        self.strip.pixels[(x as u32, y as u32)][3] != 0
     }
 
     pub fn pointer(&mut self, event: ButtonEvent, x: f32, y: f32) -> (bool, bool) {

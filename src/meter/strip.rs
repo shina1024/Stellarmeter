@@ -2,8 +2,8 @@ use crate::{ini::Options, raster};
 use anyhow::{Context, Result, ensure};
 use image::{RgbaImage, imageops};
 
-pub(super) struct Strip {
-    pixels: RgbaImage,
+pub(crate) struct Strip {
+    pub(crate) pixels: RgbaImage,
     pub count: u32,
     pub w: u32,
     pub h: u32,
@@ -44,15 +44,19 @@ impl Strip {
         })
     }
 
+    pub(crate) fn origin(&self, index: u32) -> (u32, u32) {
+        if self.vertical {
+            (0, index * self.h)
+        } else {
+            (index * self.w, 0)
+        }
+    }
+
     pub fn frame(&self, index: u32) -> RgbaImage {
         if index >= self.count {
             return RgbaImage::new(self.w, self.h);
         }
-        let (x, y) = if self.vertical {
-            (0, index * self.h)
-        } else {
-            (index * self.w, 0)
-        };
+        let (x, y) = self.origin(index);
         imageops::crop_imm(&self.pixels, x, y, self.w, self.h).to_image()
     }
 }

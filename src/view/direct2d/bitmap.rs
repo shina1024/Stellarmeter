@@ -14,11 +14,7 @@ pub(crate) fn rotate_image(
     let width = (w * cos).abs() + (h * sin).abs();
     let height = (w * sin).abs() + (h * cos).abs();
     Devices::current().get()?.with_canvas(1., |canvas| {
-        let mut bytes = pixels.as_raw().clone();
-        for pixel in bytes.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        let input = canvas.upload_straight(pixels.width(), pixels.height(), bytes)?;
+        let input = canvas.rgba_bitmap(pixels)?;
         let dc = canvas.dc;
         let mut rotation = Matrix3x2::identity();
         unsafe {
@@ -91,6 +87,37 @@ pub(crate) fn rotate_image(
 }
 
 impl Canvas<'_> {
+    pub(super) fn rgba_bitmap(&self, pixels: &RgbaImage) -> Result<ID2D1Bitmap1> {
+        let mut bytes = pixels.as_raw().clone();
+        for pixel in bytes.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        self.upload_straight(pixels.width(), pixels.height(), bytes)
+    }
+
+    pub(super) fn strip(
+        &self,
+        strip: &crate::meter::Strip,
+        [x, y, w, h]: [f32; 4],
+        frames: impl IntoIterator<Item = (f32, u32)>,
+    ) -> Result<()> {
+        let bitmap = self.rgba_bitmap(&strip.pixels)?;
+        for (offset, index) in frames {
+            let (sx, sy) = strip.origin(index);
+            self.draw_bitmap(
+                &bitmap,
+                [x + offset, y, w, h],
+                D2D_RECT_F {
+                    left: sx as f32,
+                    top: sy as f32,
+                    right: (sx + strip.w) as f32,
+                    bottom: (sy + strip.h) as f32,
+                },
+            );
+        }
+        Ok(())
+    }
+
     fn mapping(
         image: &RenderImage,
         [mut x, mut y, mut w, mut h]: [f32; 4],

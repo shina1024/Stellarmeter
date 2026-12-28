@@ -204,14 +204,8 @@ impl Painter<'_> {
                 }
             }
             Kind::Rotator(r) => {
-                if let Some(frame) = &r.image {
-                    image(
-                        target,
-                        frame,
-                        [x + r.offset.0, y + r.offset.1, w, h],
-                        None,
-                        matrix,
-                    )?;
+                if let Some((frame, (dx, dy))) = r.fallback() {
+                    image(target, frame, [x + dx, y + dy, w, h], None, matrix)?;
                 }
             }
             Kind::Bitmap(b) => {

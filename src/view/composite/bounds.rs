@@ -5,7 +5,7 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
     let m = &layer.meter;
     let (x, y) = (m.x + m.padding[0], m.y + m.padding[1]);
     let (w, h) = m.content_size();
-    let base = Rect::from_xywh(m.x, m.y, m.w, m.h)?.transform(m.matrix)?;
+    let base = Rect::from_xywh(m.x, m.y, m.w, m.h).and_then(|r| r.transform(m.matrix));
     let content = match &m.kind {
         Kind::Shape(drawing) => {
             let (mut left, mut top) = (x, y);
@@ -32,13 +32,13 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
             });
             Rect::from_xywh(x, y, w, h)?.outset(dx, dy)?
         }
-        Kind::Rotator(hand) if hand.image.is_some() => {
-            let size = hand.image.as_ref()?.size(0);
+        Kind::Rotator(hand) if hand.frame.is_some() => {
+            let frame = hand.frame.as_ref()?;
             Rect::from_xywh(
-                x + hand.offset.0,
-                y + hand.offset.1,
-                size.width.0 as f32,
-                size.height.0 as f32,
+                x + frame.offset.0,
+                y + frame.offset.1,
+                frame.size.0 as f32,
+                frame.size.1 as f32,
             )?
         }
         Kind::Bitmap(bitmap) if bitmap.image.is_some() => {
@@ -52,7 +52,11 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
         }
         _ => Rect::from_xywh(x, y, w, h)?,
     };
-    let visual = base.join(&content.transform(m.content_matrix())?)?;
+    let content = content.transform(m.content_matrix())?;
+    let visual = match base {
+        Some(base) => base.join(&content)?,
+        None => content,
+    };
     let viewport = Rect::from_xywh(0., 0., window[0], window[1])?;
     visual.outset(1., 1.)?.intersect(&viewport)?.round_out()
 }

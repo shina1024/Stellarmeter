@@ -128,7 +128,7 @@ impl Widget {
                         Kind::Shape(shape) => shape.texture.as_ref().map(|t| &t.image),
                         Kind::Roundline(line) => line.drawing.texture.as_ref().map(|t| &t.image),
                         Kind::Graph(graph) => graph.drawing.texture.as_ref().map(|t| &t.image),
-                        Kind::Rotator(hand) => hand.image.as_ref(),
+                        Kind::Rotator(hand) => hand.image.get(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
                         Kind::Button(button) => Some(button.image()),
                         Kind::Svg(svg) => svg.image.as_ref(),
@@ -340,13 +340,8 @@ impl Widget {
                     }
                 }
                 Kind::Rotator(hand) => {
-                    if let Some(image) = &hand.image {
-                        layer = layer.child(
-                            img(image.clone())
-                                .absolute()
-                                .left(px(hand.offset.0))
-                                .top(px(hand.offset.1)),
-                        );
+                    if let Some((image, (x, y))) = hand.fallback() {
+                        layer = layer.child(img(image.clone()).absolute().left(px(x)).top(px(y)));
                     }
                 }
                 Kind::Shape(drawing) => {
