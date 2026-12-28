@@ -22,6 +22,38 @@ fn measure(_: &Label, text: &str, _: Option<f32>) -> Result<(f32, f32)> {
 }
 
 #[test]
+fn date_highlight_waits_for_a_valid_dynamic_meter_index() -> Result<()> {
+    let mut skin = skin(
+        r#"
+[Index]
+Measure=Calc
+Formula=-6
+[Day1]
+Meter=Image
+X=32
+Y=48
+W=16
+H=16
+[Highlight]
+Meter=Shape
+DynamicVariables=1
+X=([Day[&Index]:X]+8)
+Y=([Day[&Index]:Y])
+Shape=Rectangle ([Day[&Index]:X]),([Day[&Index]:Y]),16,16
+Hidden=1
+"#,
+    )?;
+    assert_eq!(&skin.ini.meters["highlight"][..2], &[0, 0]);
+    skin.execute(
+        "[!SetOption Index Formula 1][!Update]",
+        "highlight",
+        clock(),
+    )?;
+    assert_eq!(&skin.ini.meters["highlight"][..2], &[40, 48]);
+    Ok(())
+}
+
+#[test]
 fn nested_and_deferred_variables_size_both_window_and_meters() -> Result<()> {
     let skin = skin(
         r#"

@@ -69,6 +69,19 @@ pub enum Kind {
     Shape(std::sync::Arc<crate::vector::Drawing>),
 }
 
+fn pending_geometry(value: &str) -> bool {
+    value.split('[').skip(1).any(|part| {
+        part.split_once(']')
+            .and_then(|(name, _)| name.split_once(':'))
+            .is_some_and(|(_, field)| {
+                matches!(
+                    field.to_ascii_lowercase().as_str(),
+                    "x" | "y" | "w" | "h" | "xw" | "yh"
+                )
+            })
+    })
+}
+
 fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<f32> {
     let (offset, origin) = if let Some(n) = value.strip_suffix('r') {
         (n, previous)
@@ -77,7 +90,12 @@ fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<
     } else {
         (value, absolute)
     };
-    let result = integer(offset)? as f32 + origin;
+    let result = if pending_geometry(offset) {
+        0
+    } else {
+        integer(offset)?
+    } as f32
+        + origin;
     ensure!(result.is_finite(), "invalid coordinate {value}");
     Ok(result)
 }

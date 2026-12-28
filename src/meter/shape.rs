@@ -28,6 +28,9 @@ fn split(raw: &str) -> Result<(String, &str)> {
 }
 
 fn value(raw: &str) -> Result<f32> {
+    if super::pending_geometry(raw) {
+        return Ok(0.);
+    }
     let n = if raw.starts_with('(') {
         number(raw)?
     } else {
