@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, ffi::OsString, path::PathBuf};
 
 pub const USAGE: &str =
-    "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [--allow-script] [--allow-write] [skin.ini ...]
+    "Stellarmeter [--desktop] [--click-through] [--allow-web] [--allow-launch] [--allow-script] [--allow-write] [--allow-clipboard] [skin.ini ...]
 Stellarmeter --manage [folder]\nStellarmeter --check [skin.ini | folder]";
 
 #[derive(Clone, Copy, Default)]
@@ -13,6 +13,7 @@ pub struct Flags {
     pub allow_launch: bool,
     pub allow_script: bool,
     pub allow_write: bool,
+    pub allow_clipboard: bool,
 }
 
 pub enum Command {
@@ -37,6 +38,7 @@ impl Command {
                 Some("--allow-launch") => flags.allow_launch = true,
                 Some("--allow-script") => flags.allow_script = true,
                 Some("--allow-write") => flags.allow_write = true,
+                Some("--allow-clipboard") => flags.allow_clipboard = true,
                 Some("--check") => check = true,
                 Some("--manage") => manage = true,
                 Some(value) if value.starts_with("--") => bail!("unexpected argument {arg:?}"),
@@ -102,6 +104,7 @@ mod tests {
             ]
         );
         assert!(flags.desktop);
+        assert!(!flags.allow_clipboard);
         assert!(
             !flags.allow_web && !flags.allow_launch && !flags.allow_script && !flags.allow_write
         );
@@ -126,11 +129,13 @@ mod tests {
             "--allow-web",
             "--allow-script",
             "--allow-write",
+            "--allow-clipboard",
         ];
         let Command::Manage(Some(root), flags) = Command::parse(args.map(OsString::from))? else {
             bail!("expected manager")
         };
         assert_eq!(root, PathBuf::from("examples"));
+        assert!(flags.allow_clipboard);
         assert!(flags.desktop && flags.allow_web && flags.allow_script && flags.allow_write);
         assert!(!flags.through && !flags.allow_launch);
         assert!(Command::parse(["--manage", "--check"].map(OsString::from)).is_err());

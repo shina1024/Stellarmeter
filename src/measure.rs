@@ -87,6 +87,7 @@ enum Source {
     AudioLevel(audio_level::AudioLevel),
     CoreTemp(coretemp::CoreTemp),
     ConfigActive(config_active::ConfigActive),
+    Clipboard(String),
     CursorColor(cursor_color::CursorColor),
     HotKey(hotkey::HotKey),
     CpuInfo(crate::metrics::CpuInfo),
@@ -215,7 +216,7 @@ pub fn measure_type(opts: &Options) -> Result<String> {
         "wifistatus" | "wifistatusplugin" => Ok("wifistatus".to_owned()),
         "win7audio" | "win7audioplugin" => Ok("audio".to_owned()),
         "audiolevel" | "audiolevelplugin" => Ok("audiolevel".to_owned()),
-        "folderinfo" | "fileview" | "configactive" => Ok(name),
+        "folderinfo" | "fileview" | "configactive" | "pluginclipboard" => Ok(name),
         "nowplaying" | "nowplayingplugin" => Ok("nowplaying".to_owned()),
         "inputtext" | "sysinfo" | "webparser" | "recyclemanager" | "actiontimer" | "process"
         | "mediakey" | "mouse" => Ok(name.to_owned()),
@@ -287,6 +288,7 @@ impl Measure {
             }
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
+            "pluginclipboard" => Source::Clipboard(String::new()),
             "dragdrop" => Source::DragDrop(dragdrop::DragDrop::parse(opts)?),
             "actiontimer" => Source::ActionTimer,
             "mediakey" => Source::MediaKey,
@@ -489,7 +491,7 @@ impl Measure {
                 text = Some(formatted);
                 (value, 1.)
             }
-            Source::Input(value) => {
+            Source::Input(value) | Source::Clipboard(value) => {
                 text = Some(value.clone());
                 (
                     value

@@ -87,6 +87,11 @@ impl Widget {
             return;
         }
         let clock = self.clock();
+        self.skin
+            .measures
+            .sample_clipboard(self.flags.allow_clipboard, || {
+                cx.read_from_clipboard().and_then(|item| item.text())
+            });
         let result = {
             let measure = |label: &meter::Label,
                            text: &str,
@@ -157,6 +162,12 @@ impl Widget {
         skin.measures.allow_writes = self.flags.allow_write;
         skin.measures.allow_web = self.flags.allow_web;
         skin.measures.allow_launch = self.flags.allow_launch;
+        if self.flags.allow_clipboard {
+            skin.measures.restore_clipboard(&self.skin.measures);
+            skin.measures.sample_clipboard(true, || {
+                cx.read_from_clipboard().and_then(|item| item.text())
+            });
+        }
         let mut effects = {
             let measure = |label: &meter::Label,
                            text: &str,

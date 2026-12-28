@@ -1,4 +1,5 @@
 mod audio;
+mod clipboard;
 mod dragdrop;
 mod files;
 pub use files::FileCommand;
@@ -41,6 +42,7 @@ pub struct Measures {
     entries: Vec<(Section, Measure)>,
     plugins: HashMap<String, PluginHandle>,
     scripts: bool,
+    last_clip: Option<String>,
     pub background_files: bool,
     pub allow_writes: bool,
     pub allow_web: bool,
@@ -105,6 +107,7 @@ impl Measures {
             entries: Vec::new(),
             plugins,
             scripts: false,
+            last_clip: None,
             background_files: false,
             allow_writes: false,
             allow_web: false,
@@ -645,7 +648,8 @@ impl Measures {
                 new.events.inherit(&measure.events);
                 new.average.inherit(&mut measure.average);
                 match (&mut new.source, &mut measure.source) {
-                    (Source::Input(next), Source::Input(previous)) => {
+                    (Source::Input(next), Source::Input(previous))
+                    | (Source::Clipboard(next), Source::Clipboard(previous)) => {
                         *next = std::mem::take(previous)
                     }
                     (Source::AdvancedCPU(next), Source::AdvancedCPU(previous)) => {

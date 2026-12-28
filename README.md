@@ -92,6 +92,7 @@ Rainmeter 本体の起動は不要です。illustro は同梱していません�
 - `--click-through` はウィンドウ全体のクリックを背後に通します。位置の調整はこのオプションを外して行います。
 - `--allow-write` は `!WriteKeyValue` による設定ファイルの更新、`!SetWallpaper` と `!LoadLayout` の `Wallpaper.bmp` によるデスクトップ背景の変更、FileView の `IconPath` へのアイコン保存、DragDrop の Move・Copy・Delete・Shortcut、Lua の `SKIN:WriteTextFile` と `io.open` による書き込み、`os.rename` によるスキンのルート内の名前変更を許可します。信頼できるスキンだけに指定してください。プレビューと `--check` では無効です。
 - `--allow-script` は表示するスキンの Lua 実行を許可します。信頼できるスキンだけに指定してください。`--manage --allow-script` でもプレビュー中の Lua は実行しません。
+- `--allow-clipboard` は `PluginClipboard` を使うスキンにクリップボードのテキストを渡します。機密情報も読み取れるため、信頼できるスキンだけに指定してください。更新時に取得した履歴はメジャーの数だけメモリ上に保持し、スキンを閉じると破棄します。
 
 終了するには起動した端末で Ctrl+C を押します。通常表示では Alt+F4 も使えます。
 

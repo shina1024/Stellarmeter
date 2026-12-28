@@ -2,6 +2,51 @@ use super::*;
 use std::time::{Duration, Instant};
 
 #[test]
+fn clipboard_history_is_opt_in_and_survives_dynamic_updates_and_refresh() -> Result<()> {
+    let load = || {
+        let ini = crate::ini::Ini::parse(
+            br#"
+[First]
+Measure=Plugin
+Plugin=PluginClipboard
+DynamicVariables=1
+[Second]
+Measure=Plugin
+Plugin=PluginClipboard.dll
+DynamicVariables=1
+[Label]
+Meter=String
+MeasureName=First
+MeasureName2=Second
+Text=%1/%2
+"#,
+        )?;
+        Skin::from_ini(ini, Path::new("."))
+    };
+    let mut skin = load()?;
+    skin.measures
+        .sample_clipboard(false, || panic!("clipboard read without permission"));
+    skin.tick(morning())?;
+    assert_eq!(layer(&skin, "label").text, "/");
+    for text in ["old", "one", "two", "two"] {
+        skin.measures.sample_clipboard(true, || Some(text.into()));
+        skin.tick(morning())?;
+    }
+    assert_eq!(layer(&skin, "label").text, "two/one");
+    let effects = skin.execute("!CommandMeasure Second Set", "label", morning())?;
+    assert_eq!(effects.clipboard.as_deref(), Some("one"));
+    skin.execute("!CommandMeasure First Delete", "label", morning())?;
+    let mut refreshed = load()?;
+    refreshed.measures.restore_clipboard(&skin.measures);
+    refreshed
+        .measures
+        .sample_clipboard(true, || Some("two".into()));
+    refreshed.tick(morning())?;
+    assert_eq!(layer(&refreshed, "label").text, "one/");
+    Ok(())
+}
+
+#[test]
 fn set_update_changes_only_the_visible_interval() -> Result<()> {
     let ini = crate::ini::Ini::parse(
         br#"

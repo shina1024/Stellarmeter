@@ -343,6 +343,12 @@ impl Skin {
         clock: crate::measure::Clock,
         measure: Option<&crate::measure::TextMeasure<'_>>,
     ) -> Result<bool> {
+        if self
+            .measures
+            .clipboard_command(name, action, &mut work.effects.clipboard)
+        {
+            return Ok(true);
+        }
         if let Some(result) = self.measures.file_command(&self.ini, name, action)? {
             match result {
                 crate::measure::FileCommand::Open(path) => work.effects.open.push(vec![path]),
