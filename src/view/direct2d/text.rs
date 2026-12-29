@@ -144,14 +144,14 @@ fn vertical_offset(label: &Label, gap: f32, extra: f32) -> f32 {
     }
 }
 
-fn format(
-    factory: &IDWriteFactory,
-    label: &Label,
-    text: &str,
-    width: f32,
-    height: f32,
-    emulate_gdi: bool,
-) -> Result<Formatted> {
+struct ResolvedFont {
+    format: IDWriteTextFormat,
+    font: Option<IDWriteFont>,
+    system: IDWriteFontCollection,
+    local: Option<IDWriteFontCollection>,
+}
+
+fn resolve_font(factory: &IDWriteFactory, label: &Label) -> Result<ResolvedFont> {
     let mut family = HSTRING::from(&label.face);
     let mut weight = if label.bold {
         DWRITE_FONT_WEIGHT_BOLD
@@ -164,7 +164,6 @@ fn format(
         DWRITE_FONT_STYLE_NORMAL
     };
     let mut stretch = DWRITE_FONT_STRETCH_NORMAL;
-    let utf16: Vec<_> = text.encode_utf16().collect();
     unsafe {
         let mut system = None;
         factory.GetSystemFontCollection(&mut system, false)?;
@@ -197,10 +196,55 @@ fn format(
         }
         let format =
             factory.CreateTextFormat(&family, fonts, weight, style, stretch, label.size, w!(""))?;
-        let (gap, extra) = if let Some(index) = family_index(fonts, &family)? {
-            let font = fonts
-                .GetFontFamily(index)?
-                .GetFirstMatchingFont(weight, stretch, style)?;
+        let font = if let Some(index) = family_index(fonts, &family)? {
+            Some(
+                fonts
+                    .GetFontFamily(index)?
+                    .GetFirstMatchingFont(weight, stretch, style)?,
+            )
+        } else {
+            None
+        };
+        Ok(ResolvedFont {
+            format,
+            font,
+            system,
+            local,
+        })
+    }
+}
+
+pub(crate) fn password_glyph(label: &Label) -> char {
+    let font = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }
+        .ok()
+        .and_then(|factory| resolve_font(&factory, label).ok()?.font);
+    if let Some(font) = font {
+        for glyph in ['●', '•'] {
+            if unsafe { font.HasCharacter(glyph as u32) }.is_ok_and(|found| found.as_bool()) {
+                return glyph;
+            }
+        }
+    }
+    '*'
+}
+
+fn format(
+    factory: &IDWriteFactory,
+    label: &Label,
+    text: &str,
+    width: f32,
+    height: f32,
+    emulate_gdi: bool,
+) -> Result<Formatted> {
+    let utf16: Vec<_> = text.encode_utf16().collect();
+    let ResolvedFont {
+        format,
+        font,
+        system,
+        local,
+    } = resolve_font(factory, label)?;
+    unsafe {
+        let (gap, extra) = if let Some(font) = font {
             let mut metrics = DWRITE_FONT_METRICS::default();
             font.GetMetrics(&mut metrics);
             let unit = label.size / f32::from(metrics.designUnitsPerEm);

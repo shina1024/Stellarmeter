@@ -156,6 +156,7 @@ impl Widget {
         self.presentation.position_vars(area, &mut skin.ini);
         skin.ini.window_settings = Some(self.window_settings());
         skin.finish_loading()?;
+        fonts::load(&mut skin, cx);
         skin.measures.counter = self.skin.measures.counter;
         skin.measures.background_files = true;
         skin.measures.allow_scripts(self.flags.allow_script);
@@ -186,7 +187,6 @@ impl Widget {
                 "Ignored a second !Refresh while reloading the skin",
             );
         }
-        fonts::load(&skin, cx);
         skin.layout(window)?;
         let image = background::load(&skin)?;
         let (width, height) = (skin.width * zoom, skin.height * zoom);

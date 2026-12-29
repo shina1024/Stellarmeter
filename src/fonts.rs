@@ -18,10 +18,14 @@ struct Loaded(HashSet<PathBuf>);
 
 impl Global for Loaded {}
 
-pub fn load(skin: &Skin, cx: &mut App) {
+pub fn load(skin: &mut Skin, cx: &mut App) {
     let system = cx.text_system().clone();
     let loaded = cx.default_global::<Loaded>();
-    for path in files(skin) {
+    let files = files(skin);
+    if files.is_empty() {
+        return;
+    }
+    for path in files {
         if let Err(error) = loaded.register(&path, |bytes| {
             if let Err(error) = direct_write::add(&bytes) {
                 eprintln!("DirectWrite font {}: {error:#}", path.display());
@@ -29,6 +33,13 @@ pub fn load(skin: &Skin, cx: &mut App) {
             system.add_fonts(vec![Cow::Owned(bytes)])
         }) {
             eprintln!("Font {}: {error:#}", path.display());
+        }
+    }
+    for layer in &mut skin.layers {
+        if let Some(field) = &mut layer.meter.edit
+            && let crate::meter::Kind::String(label) = &layer.meter.kind
+        {
+            field.update_password_glyph(label);
         }
     }
 }

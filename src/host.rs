@@ -424,7 +424,7 @@ impl Widget {
             return;
         }
         self.skin.ini.set_zoom_factor(self.presentation.zoom);
-        crate::fonts::load(&self.skin, cx);
+        crate::fonts::load(&mut self.skin, cx);
         let bounds = Bounds::new(origin, self.window_size());
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

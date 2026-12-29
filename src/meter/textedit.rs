@@ -33,6 +33,7 @@ pub struct Field {
     pub submit_on_enter: bool,
     pub read_only: bool,
     pub password: bool,
+    password_glyph: char,
     pub caret_color: u32,
     pub selection_color: u32,
     pub border_color: u32,
@@ -149,6 +150,7 @@ impl Field {
             submit_on_enter: crate::section::enabled_or(opts, "submitonenter", !multiline),
             read_only: crate::section::enabled(opts, "readonly"),
             password: crate::section::enabled(opts, "password"),
+            password_glyph: '*',
             caret_color: color(opts, "caretcolor", label.color)?,
             selection_color: color(opts, "selectioncolor", system_selection_color())?,
             border_color,
@@ -165,8 +167,19 @@ impl Field {
                 case => case,
             },
         };
+        field.update_password_glyph(label);
         field.reset();
         Ok(field)
+    }
+
+    pub fn update_password_glyph(&mut self, label: &Label) {
+        if self.password {
+            self.password_glyph = crate::view::password_glyph(label);
+        }
+    }
+
+    pub fn masked(&self, text: &str) -> String {
+        std::iter::repeat_n(self.password_glyph, text.encode_utf16().count()).collect()
     }
 
     pub fn placeholder(&self) -> Option<&Label> {
@@ -186,14 +199,14 @@ impl Field {
                 .unwrap_or_default();
         }
         if self.password {
-            return "●".repeat(text.encode_utf16().count());
+            return self.masked(text);
         }
         text.clone()
     }
 
     pub fn display_index(&self, byte: usize) -> usize {
         if self.password {
-            self.state.buffer.text[..byte].encode_utf16().count() * '●'.len_utf8()
+            self.state.buffer.text[..byte].encode_utf16().count() * self.password_glyph.len_utf8()
         } else {
             byte
         }
@@ -201,7 +214,7 @@ impl Field {
 
     pub fn buffer_index(&self, byte: usize) -> usize {
         if self.password {
-            let units = byte / '●'.len_utf8();
+            let units = byte / self.password_glyph.len_utf8();
             self.state.buffer.bytes(units..units).start
         } else {
             self.state

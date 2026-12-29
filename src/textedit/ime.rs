@@ -47,11 +47,12 @@ impl EntityInputHandler for Widget {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let b = self.input_buffer()?;
+        let field = self.active_field()?;
+        let b = &field.state.buffer;
         let bytes = b.bytes(range);
         *adjusted = Some(b.utf16(bytes.clone()));
-        if self.active_field().is_some_and(|field| field.password) {
-            return Some("●".repeat(b.text[bytes].encode_utf16().count()));
+        if field.password {
+            return Some(field.masked(&b.text[bytes]));
         }
         Some(b.text[bytes].to_string())
     }

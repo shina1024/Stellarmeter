@@ -1,5 +1,6 @@
 mod composite;
 mod direct2d;
+pub(crate) use direct2d::text::password_glyph;
 pub(crate) use direct2d::{Devices, image_effects, stroke_bounds};
 mod label;
 mod zoom;

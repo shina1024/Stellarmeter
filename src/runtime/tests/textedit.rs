@@ -25,6 +25,26 @@ fn accurate_text_formula_enables_edit_actions_in_the_skin_and_ini() -> Result<()
 }
 
 #[test]
+fn password_mask_follows_font_changes_and_preserves_utf16_offsets() -> Result<()> {
+    let mut skin = fixture("InitialText=A𠮷B\nPassword=1\nFontFace=Stellarmeter Missing Face")?;
+    assert_eq!(skin.layers[0].text, "****");
+    let f = entry(&mut skin);
+    assert_eq!(f.display_index("A𠮷".len()), 3);
+    assert_eq!(f.buffer_index(3), "A𠮷".len());
+    skin.execute(
+        "[!SetOption Entry FontFace Arial][!UpdateMeter Entry]",
+        "entry",
+        morning(),
+    )?;
+    assert_eq!(skin.layers[0].text, "●●●●");
+    let f = entry(&mut skin);
+    assert_eq!(f.display_index("A𠮷".len()), "●●●".len());
+    assert_eq!(f.buffer_index("●●●".len()), "A𠮷".len());
+    assert_eq!(f.state.buffer.text, "A𠮷B");
+    Ok(())
+}
+
+#[test]
 fn numeric_edit_flags_control_masking_and_enter_defaults() -> Result<()> {
     let mut skin = fixture("InitialText=test\nPassword=(2-1)\nReadOnly=-1\nMultiline=(3>2)")?;
     let f = entry(&mut skin);

@@ -518,7 +518,7 @@ impl Manager {
         };
         let result = Widget::load(entry.path.clone(), self.flags).and_then(|mut widget| {
             widget.finish_loading()?;
-            crate::fonts::load(&widget.skin, cx);
+            crate::fonts::load(&mut widget.skin, cx);
             render_preview(&mut widget, window, cx)?;
             Ok(widget)
         });
