@@ -1,5 +1,6 @@
 mod bitmap;
 mod graph;
+mod svg;
 pub(crate) use bitmap::image_effects;
 pub(super) mod text;
 use crate::{
@@ -209,6 +210,38 @@ fn affine(t: lyon::math::Transform) -> Matrix3x2 {
 }
 
 impl Canvas<'_> {
+    fn clipped(&self, bounds: Option<D2D_RECT_F>, draw: impl FnOnce()) {
+        let Some(bounds) = bounds else { return draw() };
+        unsafe {
+            let mut matrix = Matrix3x2::identity();
+            self.target.GetTransform(&mut matrix);
+            let axis_aligned = (matrix.m11 == matrix.m22 && matrix.m12 == -matrix.m21)
+                && ((matrix.m11.abs() == 1. && matrix.m12 == 0.)
+                    || (matrix.m11 == 0. && matrix.m12.abs() == 1.));
+            if axis_aligned {
+                self.target
+                    .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_ALIASED);
+            } else {
+                self.dc.PushLayer(
+                    &D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: bounds,
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: 1.,
+                        ..Default::default()
+                    },
+                    None,
+                );
+            }
+            draw();
+            if axis_aligned {
+                self.target.PopAxisAlignedClip();
+            } else {
+                self.target.PopLayer();
+            }
+        }
+    }
+
     fn primitive(&self, primitive: &Primitive) -> Result<ID2D1Geometry> {
         unsafe {
             match primitive {
@@ -628,6 +661,14 @@ impl Canvas<'_> {
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
+            Kind::Svg(svg) => {
+                if let Some(document) = svg.document()
+                    && self.svg(document, rect, matrix).is_err()
+                    && let Some(image) = &svg.image
+                {
+                    self.image(image, None, rect, crate::meter::Fit::Fill)?;
+                }
+            }
             Kind::Graph(graph) => self.graph(graph, rect)?,
             Kind::Roundline(line) => {
                 self.roundline(line.path(), m.x + m.w * 0.5, m.y + m.h * 0.5)?
@@ -848,9 +889,9 @@ pub(super) fn supported(layer: &Layer) -> bool {
             | Kind::Bitmap(_)
             | Kind::Roundline(_)
             | Kind::Graph(_)
+            | Kind::Svg(_)
             | Kind::Rotator(_) => true,
             Kind::String(label) => !label.editable,
-            _ => false,
         }
 }
 
@@ -926,6 +967,42 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn svg_overflow_is_visible_except_when_cover_crops_the_document() -> Result<()> {
+        let image = render_skin(
+            r##"
+[Source]
+SVGImage=<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect id="box" width="30" height="10" fill="red"/></svg>
+[Plain]
+Meter=SVG
+MeterStyle=Source
+X=10
+Y=10
+Attribute=box | fill | #00FF00
+[Cropped]
+Meter=SVG
+MeterStyle=Source
+X=10
+Y=40
+W=20
+H=20
+PreserveAspectRatio=2
+[After]
+Meter=Image
+X=60
+Y=40
+W=10
+H=10
+SolidColor=0000FF
+"##,
+        )?;
+        assert_eq!(image[(35, 15)].0, [0, 255, 0, 255]);
+        assert_eq!(image[(15, 45)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(35, 45)].0, [19, 35, 51, 255]);
+        assert_eq!(image[(65, 45)].0, [0, 0, 255, 255]);
+        Ok(())
     }
 
     #[test]

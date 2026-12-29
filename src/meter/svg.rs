@@ -22,6 +22,13 @@ struct Attribute {
 struct Rendered {
     size: (f32, f32),
     modified: Option<SystemTime>,
+    document: SvgDocument,
+}
+
+pub(crate) struct SvgDocument {
+    pub xml: String,
+    pub intrinsic: (f32, f32),
+    pub fit: Fit,
 }
 
 pub struct Svg {
@@ -57,8 +64,13 @@ impl Svg {
         } else {
             Source::File(PathBuf::from(raw))
         };
-        let (tree, modified) = load(&source, &attributes)?;
-        let (w, h, pixels) = render_tree(&tree, (*width, *height), fit)?;
+        let (tree, modified, document) = load(&source, &attributes, fit)?;
+        let (w, h, pixels) = render_tree(
+            &tree,
+            (*width, *height),
+            &document,
+            super::fill::padding(opts)?,
+        )?;
         *width = w;
         *height = h;
         Ok(Self {
@@ -68,9 +80,14 @@ impl Svg {
             rendered: Some(Rendered {
                 size: (w, h),
                 modified,
+                document,
             }),
             image: Some(raster::render(pixels)),
         })
+    }
+
+    pub(crate) fn document(&self) -> Option<&SvgDocument> {
+        self.rendered.as_ref().map(|rendered| &rendered.document)
     }
 
     pub fn update(&mut self, opts: &Options, size: (f32, f32)) -> Result<bool> {
@@ -79,6 +96,7 @@ impl Svg {
             .get("svgimage")
             .is_none_or(|value| value.trim().is_empty())
         {
+            self.rendered = None;
             return Ok(self.image.take().is_some());
         }
         let modified = match &self.source {
@@ -94,11 +112,12 @@ impl Svg {
         {
             return Ok(false);
         }
-        let (tree, modified) = load(&self.source, &self.attributes)?;
-        let (w, h, pixels) = render_tree(&tree, size, self.fit)?;
+        let (tree, modified, document) = load(&self.source, &self.attributes, self.fit)?;
+        let (w, h, pixels) = render_tree(&tree, size, &document, super::fill::padding(opts)?)?;
         self.rendered = Some(Rendered {
             size: (w, h),
             modified,
+            document,
         });
         self.image = Some(raster::render(pixels));
         Ok(true)
@@ -137,7 +156,8 @@ fn parse_attributes(opts: &Options) -> Result<Vec<Attribute>> {
 fn load(
     source: &Source,
     attributes: &[Attribute],
-) -> Result<(resvg::usvg::Tree, Option<SystemTime>)> {
+    fit: Fit,
+) -> Result<(resvg::usvg::Tree, Option<SystemTime>, SvgDocument)> {
     let (raw, modified) = match source {
         Source::Inline(raw) => (raw.clone(), None),
         Source::File(path) => {
@@ -155,20 +175,70 @@ fn load(
     let resolvers = resvg::usvg::Resolvers { image_href: href };
     let tree = resvg::usvg::Tree::from_str(&raw, &resvg::usvg::Options::default(), &resolvers)
         .context("invalid SVG image")?;
-    Ok((tree, modified))
+    let intrinsic = intrinsic_size(&raw)?;
+    Ok((
+        tree,
+        modified,
+        SvgDocument {
+            xml: raw,
+            intrinsic,
+            fit,
+        },
+    ))
+}
+
+fn intrinsic_size(xml: &str) -> Result<(f32, f32)> {
+    let document = roxmltree::Document::parse(xml)?;
+    let root = document.root_element();
+    let length = |name: &str| {
+        let raw = root.attribute(name)?.trim();
+        raw.strip_suffix("px")
+            .unwrap_or(raw)
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.)
+    };
+    let (w, h) = (length("width"), length("height"));
+    let view_box = root.attribute("viewBox").and_then(|raw| {
+        let mut fields = raw
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty());
+        let width = fields.nth(2)?.parse::<f32>().ok()?;
+        let height = fields.next()?.parse::<f32>().ok()?;
+        (width > 0. && height > 0. && width.is_finite() && height.is_finite())
+            .then_some((width, height))
+    });
+    Ok(match (w, h, view_box) {
+        (None, None, Some(size)) => size,
+        (Some(w), None, Some((vw, vh))) => (w, w * vh / vw),
+        (None, Some(h), Some((vw, vh))) => (h * vw / vh, h),
+        _ => (w.unwrap_or(300.), h.unwrap_or(150.)),
+    })
 }
 
 fn render_tree(
     tree: &resvg::usvg::Tree,
     requested: (f32, f32),
-    fit: Fit,
+    document: &SvgDocument,
+    [left, top, right, bottom]: [i32; 4],
 ) -> Result<(f32, f32, RgbaImage)> {
-    let (natural_w, natural_h) = (tree.size().width(), tree.size().height());
+    let (natural_w, natural_h) = document.intrinsic;
+    let (natural_w, natural_h) = (natural_w.trunc(), natural_h.trunc());
+    ensure!(natural_w >= 1. && natural_h >= 1., "invalid SVG dimensions");
     let (mut w, mut h) = requested;
     match (w > 0., h > 0.) {
         (false, false) => (w, h) = (natural_w, natural_h),
-        (true, false) => h = (w * natural_h / natural_w).round().max(1.),
-        (false, true) => w = (h * natural_w / natural_h).round().max(1.),
+        (true, false) => {
+            h = ((w + (left + right) as f32) * natural_h / natural_w)
+                .trunc()
+                .max(1.)
+        }
+        (false, true) => {
+            w = ((h + (top + bottom) as f32) * natural_w / natural_h)
+                .trunc()
+                .max(1.)
+        }
         (true, true) => {}
     }
     ensure!(
@@ -178,7 +248,8 @@ fn render_tree(
     let (pixel_w, pixel_h) = (w.ceil() as u32, h.ceil() as u32);
     raster::check_size(pixel_w, pixel_h)?;
     let mut pixmap = Pixmap::new(pixel_w, pixel_h).context("invalid SVG surface size")?;
-    let transform = match fit {
+    let (natural_w, natural_h) = (tree.size().width(), tree.size().height());
+    let transform = match document.fit {
         Fit::Fill => Transform::from_scale(w / natural_w, h / natural_h),
         Fit::Contain => {
             let scale = (w / natural_w).min(h / natural_h);
@@ -221,50 +292,39 @@ fn apply_attributes(source: &str, attributes: &[Attribute]) -> Result<String> {
 }
 
 fn strip_unsupported(source: &str) -> Result<String> {
-    let mut current = source.to_owned();
-    loop {
-        let document = roxmltree::Document::parse(&current).context("invalid SVG XML")?;
-        let unsupported = document.descendants().find(|node| {
-            node.is_element()
-                && unsupported_element(node)
-                && !node
-                    .ancestors()
-                    .skip(1)
-                    .any(|parent| parent.is_element() && unsupported_element(&parent))
-        });
-        let Some(node) = unsupported else {
-            break;
-        };
-        current.replace_range(node.range(), "");
+    let document = roxmltree::Document::parse(source).context("invalid SVG XML")?;
+    let mut result = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for node in document.descendants().filter(|node| node.is_element()) {
+        let range = node.range();
+        if range.start < cursor {
+            continue;
+        }
+        let tag = node.tag_name().name();
+        if matches!(tag, "filter" | "mask" | "script" | "text" | "foreignObject") {
+            result.push_str(&source[cursor..range.start]);
+            cursor = range.end;
+            continue;
+        }
+        for attribute in node.attributes() {
+            let name = attribute.name();
+            let value = attribute.value().trim();
+            let external = name == "href" && !value.starts_with('#') && !value.starts_with("data:");
+            if external || name.eq_ignore_ascii_case("filter") || name.eq_ignore_ascii_case("mask")
+            {
+                let range = attribute.range();
+                result.push_str(&source[cursor..range.start]);
+                cursor = range.end;
+            }
+        }
     }
-    let document = roxmltree::Document::parse(&current).context("invalid SVG XML")?;
-    let mut attributes: Vec<Range<usize>> = document
-        .descendants()
-        .filter(|node| node.is_element())
-        .flat_map(|node| node.attributes())
-        .filter(|attribute| {
-            attribute.name().eq_ignore_ascii_case("filter")
-                || attribute.name().eq_ignore_ascii_case("mask")
-        })
-        .map(|attribute| attribute.range())
-        .collect();
-    attributes.sort_by_key(|range| std::cmp::Reverse(range.start));
-    for range in attributes {
-        current.replace_range(range, "");
-    }
-    Ok(current)
-}
-
-fn unsupported_element(node: &roxmltree::Node<'_, '_>) -> bool {
-    matches!(
-        node.tag_name().name().to_ascii_lowercase().as_str(),
-        "filter" | "mask"
-    )
+    result.push_str(&source[cursor..]);
+    Ok(result)
 }
 
 fn apply_attribute(source: &str, attribute: &Attribute) -> Result<String> {
     let document = roxmltree::Document::parse(source).context("invalid SVG XML")?;
-    let nodes: Vec<_> = if attribute.selector == "svg" {
+    let nodes: Vec<_> = if attribute.selector.eq_ignore_ascii_case("svg") {
         vec![document.root_element()]
     } else if attribute.selector == "*" {
         document
@@ -448,6 +508,40 @@ mod tests {
             )?;
             assert_eq!(pixel(&image, 1, 0)[3], alpha);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn intrinsic_dimensions_use_viewbox_and_default_viewport() -> Result<()> {
+        for (attrs, expected) in [
+            ("", (300., 150.)),
+            ("width='80%' height='20%' viewBox='0 0 75 41'", (75., 41.)),
+            ("width='90px' viewBox='0,0,3,2'", (90., 60.)),
+            ("height='30' viewBox='0 0 3 2'", (45., 30.)),
+        ] {
+            assert_eq!(intrinsic_size(&format!("<svg {attrs}/>"))?, expected);
+        }
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 75 41"><rect width="75" height="41"/></svg>"#;
+        let (_, w, h) = parse(svg, &[("w", "90"), ("padding", "5,7,9,1")])?;
+        assert_eq!((w, h), (90., 56.));
+        let (_, w, h) = parse(svg, &[("h", "51"), ("padding", "3,4,2,6")])?;
+        assert_eq!((w, h), (111., 51.));
+        Ok(())
+    }
+
+    #[test]
+    fn native_svg_stream_omits_external_references_and_keeps_local_ids() -> Result<()> {
+        let xml = strip_unsupported(
+            r##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><mask><rect mask="url(#m)"/></mask><image xlink:href="file:///outside.png"/><use href="#icon"/><rect id="icon" filter="url(#f)"/></svg>"##,
+        )?;
+        let doc = roxmltree::Document::parse(&xml)?;
+        assert!(!xml.contains("outside.png"));
+        assert!(!xml.contains("mask"));
+        assert!(!xml.contains("filter"));
+        assert!(
+            doc.descendants()
+                .any(|node| node.attribute("href") == Some("#icon"))
+        );
         Ok(())
     }
 

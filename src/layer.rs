@@ -70,7 +70,7 @@ impl Layer {
             Some(field) => label.inline.format(field.display())?,
             None => label
                 .inline
-                .format(label.text_with_template(self.string_text.as_deref(), values)?)?,
+                .format(label.layout_text(self.string_text.as_deref(), values)?)?,
         };
         let changed = restyled || text != self.text;
         if changed {

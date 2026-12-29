@@ -15,6 +15,7 @@ pub(crate) use picture::ImageSource;
 pub use picture::{Fit, Picture};
 mod numeric;
 mod svg;
+pub(crate) use svg::SvgDocument;
 pub mod tooltip;
 use crate::{formula::integer, ini::Options, measure::Readings};
 use anyhow::{Result, bail, ensure};
@@ -306,10 +307,7 @@ pub fn preview_string(
         let text = label.inline.format(field.display())?.0;
         return preview_label(&label, text, opts, old_size, accurate, measure);
     }
-    let text = label
-        .inline
-        .format(label.text_with_template(None, values)?)?
-        .0;
+    let text = label.inline.format(label.layout_text(None, values)?)?.0;
     preview_label(&label, text, opts, old_size, accurate, measure)
 }
 

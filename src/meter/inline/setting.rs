@@ -51,7 +51,7 @@ impl Setting {
             "size" => {
                 let size = number(value)? as f32;
                 ensure!(size > 0. && size <= 12288., "invalid inline font size");
-                Self::Size(size * 4. / 3.)
+                Self::Size(size * (4. / 3.))
             }
             "face" => Self::Face(value.into()),
             "weight" => {
@@ -76,7 +76,7 @@ impl Setting {
                     if !matches!(s, "" | "*") {
                         let n = number(s)? as f32;
                         ensure!(n.abs() <= 16384., "invalid inline character spacing");
-                        *slot = Some(n * 4. / 3.);
+                        *slot = Some(n * (4. / 3.));
                     }
                 }
                 ensure!(spacing[2].is_none_or(|n| n >= 0.), "negative advance width");

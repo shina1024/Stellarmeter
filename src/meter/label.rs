@@ -89,6 +89,24 @@ impl Label {
         if accurate { 0. } else { self.size / 6. }
     }
 
+    pub(crate) fn layout_text(&self, template: Option<&str>, values: &Readings) -> Result<String> {
+        let mut text = self.text_with_template(template, values)?;
+        if text.contains(['\u{00a0}', '\u{205f}']) {
+            let mut marked = String::with_capacity(text.len());
+            for ch in text.chars() {
+                marked.push(ch);
+                if matches!(ch, '\u{00a0}' | '\u{205f}') {
+                    marked.push('\u{200b}');
+                }
+            }
+            text = marked;
+        }
+        if self.trailing_spaces {
+            text.push('\u{200b}');
+        }
+        Ok(text)
+    }
+
     pub fn line_height(&self) -> f32 {
         (self.size * 1.17).round().max(1.)
     }
@@ -159,7 +177,7 @@ impl Label {
                 .get("fontface")
                 .cloned()
                 .unwrap_or_else(|| "Arial".into()),
-            size: size * 96. / 72.,
+            size: size * (4. / 3.),
             weight,
             color: color(opts, "fontcolor", 0xff)?,
             effect,
@@ -239,6 +257,11 @@ mod tests {
         assert_eq!(label.weight, 350);
         assert_eq!(label.effect, TextEffect::Border(0x12345678));
         assert_eq!(label.text(&values)?, "  12  ");
+        assert_eq!(label.layout_text(None, &values)?, "  12  \u{200b}");
+        assert_eq!(
+            label.layout_text(Some("a\u{a0}b\u{205f}"), &values)?,
+            "a\u{a0}\u{200b}b\u{205f}\u{200b}\u{200b}"
+        );
         Ok(())
     }
 }
