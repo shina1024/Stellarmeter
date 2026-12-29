@@ -1,4 +1,6 @@
 mod bitmap;
+mod geometry;
+pub(crate) use geometry::stroke_bounds;
 mod graph;
 mod svg;
 pub(crate) use bitmap::image_effects;
@@ -7,7 +9,7 @@ use crate::{
     layer::Layer,
     meter::{Bevel, Fill, ImageSource, Kind, RoundlinePath},
     raster,
-    vector::{Brush, Cap, GradientGeometry, Mesh, Primitive, ShapeStroke},
+    vector::{Brush, Cap, GradientGeometry, Mesh, PathCommand, Primitive, ShapeStroke},
 };
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
@@ -241,109 +243,9 @@ impl Canvas<'_> {
             }
         }
     }
+}
 
-    fn primitive(&self, primitive: &Primitive) -> Result<ID2D1Geometry> {
-        unsafe {
-            match primitive {
-                Primitive::Line { from, to } => {
-                    let path = self.factory.CreatePathGeometry()?;
-                    let sink = path.Open()?;
-                    sink.BeginFigure(
-                        Vector2 {
-                            x: from.x,
-                            y: from.y,
-                        },
-                        D2D1_FIGURE_BEGIN_FILLED,
-                    );
-                    sink.AddLine(Vector2 { x: to.x, y: to.y });
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    sink.Close()?;
-                    Ok(path.cast()?)
-                }
-                Primitive::Rectangle { bounds: b, radii } => {
-                    let rect = D2D_RECT_F {
-                        left: b.min.x,
-                        top: b.min.y,
-                        right: b.max.x,
-                        bottom: b.max.y,
-                    };
-                    if radii.x == 0. || radii.y == 0. {
-                        return Ok(self.factory.CreateRectangleGeometry(&rect)?.cast()?);
-                    }
-                    Ok(self
-                        .factory
-                        .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
-                            rect,
-                            radiusX: radii.x,
-                            radiusY: radii.y,
-                        })?
-                        .cast()?)
-                }
-                Primitive::Ellipse { center, radii } => Ok(self
-                    .factory
-                    .CreateEllipseGeometry(&D2D1_ELLIPSE {
-                        point: Vector2 {
-                            x: center.x,
-                            y: center.y,
-                        },
-                        radiusX: radii.x,
-                        radiusY: radii.y,
-                    })?
-                    .cast()?),
-                Primitive::Combined(operands) => {
-                    use i_overlay::core::overlay_rule::OverlayRule;
-                    let mut result: ID2D1Geometry = self
-                        .factory
-                        .CreateRectangleGeometry(&D2D_RECT_F::default())?
-                        .cast()?;
-                    for operand in operands.iter() {
-                        let mode = match operand.operation {
-                            OverlayRule::Union => D2D1_COMBINE_MODE_UNION,
-                            OverlayRule::Intersect => D2D1_COMBINE_MODE_INTERSECT,
-                            OverlayRule::Difference => D2D1_COMBINE_MODE_EXCLUDE,
-                            OverlayRule::Xor => D2D1_COMBINE_MODE_XOR,
-                            _ => bail!("unsupported geometry operation"),
-                        };
-                        let next = self.factory.CreatePathGeometry()?;
-                        let sink = next.Open()?;
-                        result.CombineWithGeometry(
-                            &self.primitive(&operand.primitive)?,
-                            mode,
-                            Some(&affine(operand.transform)),
-                            D2D1_DEFAULT_FLATTENING_TOLERANCE,
-                            &sink,
-                        )?;
-                        sink.Close()?;
-                        result = next.cast()?;
-                    }
-                    Ok(result)
-                }
-            }
-        }
-    }
-
-    fn geometry(&self, mesh: &Mesh) -> Result<ID2D1Geometry> {
-        if let Some(shape) = &mesh.shape {
-            return self.primitive(&shape.primitive);
-        }
-        unsafe {
-            let path = self.factory.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
-            for triangle in mesh.geometry.indices.as_chunks::<3>().0 {
-                let [a, mut b, mut c] = triangle.map(|i| mesh.geometry.vertices[i as usize]);
-                if (b - a).cross(c - a) < 0. {
-                    std::mem::swap(&mut b, &mut c);
-                }
-                sink.BeginFigure(Vector2 { x: a.x, y: a.y }, D2D1_FIGURE_BEGIN_FILLED);
-                sink.AddLines(&[Vector2 { x: b.x, y: b.y }, Vector2 { x: c.x, y: c.y }]);
-                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            }
-            sink.Close()?;
-            Ok(path.cast()?)
-        }
-    }
-
+impl Canvas<'_> {
     fn gradient(
         &self,
         rect: D2D_RECT_F,
@@ -593,7 +495,7 @@ impl Canvas<'_> {
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 sink.Close()?;
                 self.target
-                    .DrawGeometry(&path, &brush, width, &self.fixed_stroke(None)?);
+                    .DrawGeometry(&path, &brush, width, &fixed_stroke(self.factory, None)?);
             } else {
                 let degrees = line.sweep_degrees;
                 let clockwise = degrees > 0. || degrees < -359.935;
@@ -820,7 +722,7 @@ impl Canvas<'_> {
                         &geometry,
                         &brush,
                         stroke.width,
-                        &self.fixed_stroke(Some(stroke))?,
+                        &fixed_stroke(self.factory, Some(stroke))?,
                     );
                 } else {
                     self.target.FillGeometry(&geometry, &brush, None);
@@ -841,31 +743,32 @@ fn line_join(join: lyon::tessellation::LineJoin) -> D2D1_LINE_JOIN {
     }
 }
 
-impl Canvas<'_> {
-    fn fixed_stroke(&self, stroke: Option<&ShapeStroke>) -> Result<ID2D1StrokeStyle1> {
-        let mut props = D2D1_STROKE_STYLE_PROPERTIES1 {
-            transformType: D2D1_STROKE_TRANSFORM_TYPE_FIXED,
-            miterLimit: 10.,
-            ..Default::default()
-        };
-        let mut dashes = None;
-        if let Some(stroke) = stroke {
-            [props.startCap, props.endCap, props.dashCap] = stroke.caps.map(|cap| match cap {
-                Cap::Flat => D2D1_CAP_STYLE_FLAT,
-                Cap::Round => D2D1_CAP_STYLE_ROUND,
-                Cap::Square => D2D1_CAP_STYLE_SQUARE,
-                Cap::Triangle => D2D1_CAP_STYLE_TRIANGLE,
-            });
-            props.lineJoin = line_join(stroke.join);
-            props.miterLimit = stroke.limit;
-            if !stroke.dashes.is_empty() {
-                props.dashStyle = D2D1_DASH_STYLE_CUSTOM;
-                props.dashOffset = stroke.offset;
-                dashes = Some(stroke.dashes.as_slice());
-            }
+fn fixed_stroke(
+    factory: &ID2D1Factory1,
+    stroke: Option<&ShapeStroke>,
+) -> Result<ID2D1StrokeStyle1> {
+    let mut props = D2D1_STROKE_STYLE_PROPERTIES1 {
+        transformType: D2D1_STROKE_TRANSFORM_TYPE_FIXED,
+        miterLimit: 10.,
+        ..Default::default()
+    };
+    let mut dashes = None;
+    if let Some(stroke) = stroke {
+        [props.startCap, props.endCap, props.dashCap] = stroke.caps.map(|cap| match cap {
+            Cap::Flat => D2D1_CAP_STYLE_FLAT,
+            Cap::Round => D2D1_CAP_STYLE_ROUND,
+            Cap::Square => D2D1_CAP_STYLE_SQUARE,
+            Cap::Triangle => D2D1_CAP_STYLE_TRIANGLE,
+        });
+        props.lineJoin = line_join(stroke.join);
+        props.miterLimit = stroke.limit;
+        if !stroke.dashes.is_empty() {
+            props.dashStyle = D2D1_DASH_STYLE_CUSTOM;
+            props.dashOffset = stroke.offset;
+            dashes = Some(stroke.dashes.as_slice());
         }
-        unsafe { Ok(self.factory.CreateStrokeStyle(&props, dashes)?) }
     }
+    unsafe { Ok(factory.CreateStrokeStyle(&props, dashes)?) }
 }
 
 pub(super) struct Scene<'a> {
@@ -967,6 +870,50 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn combined_curves_rotate_about_the_widened_intersection() -> Result<()> {
+        let image = render_skin(
+            r#"
+[Badge]
+Meter=Shape
+X=100
+Y=200
+W=100
+H=100
+Blob=8,42 | CurveTo 84,42,6,-3,94,-8 | ArcTo 8,42,38,45 | ClosePath 1
+Face=0,0 | 00DCAC ; 0 | CC5A74 ; 1
+Shape=Path Blob | StrokeWidth 3.5 | Fill RadialGradient Face | Stroke Color EEDDBB
+Shape2=Curve 16,31,78,67,27,91,56,-2,1 | Rotate 35
+Shape3=Combine Shape | Intersect Shape2 | Rotate 34
+"#,
+        )?;
+        assert_eq!(image[(150, 221)].0, [238, 221, 187, 255]);
+        assert_eq!(image[(150, 239)].0, [139, 136, 125, 255]);
+        assert_eq!(image[(150, 250)].0, [39, 194, 161, 255]);
+        assert_eq!(image[(165, 249)].0, [19, 35, 51, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn path_segment_flags_preserve_fill_and_reset_before_the_next_edge() -> Result<()> {
+        let image = render_skin(
+            r#"
+[Path]
+Meter=Shape
+W=90
+H=90
+Shape=Path1 Outline | StrokeWidth 8 | Stroke Color FF6633 | Fill Color 254060
+Outline=10,10 | LineTo 70,10 | SetNoStroke 1 | LineTo 70,60 | SetNoStroke 0 | SetRoundJoin 1 | LineTo 10,60 | ClosePath 1
+"#,
+        )?;
+        assert_eq!(image[(68, 30)].0, [37, 64, 96, 255]);
+        assert_eq!(image[(71, 30)].0, [19, 35, 51, 255]);
+        assert_eq!(image[(40, 60)].0, [255, 102, 51, 255]);
+        assert_eq!(image[(7, 63)].0, [49, 44, 51, 255]);
+        assert_eq!(image[(6, 63)].0, [19, 35, 51, 255]);
+        Ok(())
     }
 
     #[test]

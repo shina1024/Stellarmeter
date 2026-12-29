@@ -57,8 +57,32 @@ impl Brush {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum PathCommand {
+    Line(Point),
+    Quadratic(Point, Point),
+    Cubic(Point, Point, Point),
+    Arc {
+        to: Point,
+        radii: Vector,
+        rotation: f32,
+        clockwise: bool,
+        large: bool,
+    },
+    Flags {
+        hidden: bool,
+        round: bool,
+    },
+}
+
 #[derive(Clone)]
 pub enum Primitive {
+    Path {
+        start: Point,
+        commands: std::sync::Arc<[PathCommand]>,
+        closed: bool,
+        winding: bool,
+    },
     Line {
         from: Point,
         to: Point,

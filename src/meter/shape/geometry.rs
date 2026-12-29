@@ -1,5 +1,9 @@
 use super::{named, numbers, segments::Flags, split, value};
-use crate::{ini::Options, meter::fill::components, vector::Primitive};
+use crate::{
+    ini::Options,
+    meter::fill::components,
+    vector::{PathCommand, Primitive},
+};
 use anyhow::{Result, bail, ensure};
 use lyon::{
     math::{Angle, point, vector},
@@ -18,20 +22,23 @@ pub(super) fn build(
     match kind {
         "rectangle" => rectangle(&numbers(args)?, primitive),
         "ellipse" => ellipse(&numbers(args)?, primitive),
-        "path" | "path1" => path(named(opts, args)?, controls),
+        "path" | "path1" => path(named(opts, args)?, controls, primitive, kind == "path1"),
         "arc" | "line" | "curve" => {
             let fields: Vec<_> = components(args).collect();
             ensure!(fields.len() >= 4, "missing {kind} coordinates");
             let mut builder = Path::builder().with_svg();
             let from = point(value(fields[0])?, value(fields[1])?);
             builder.move_to(from);
-            let closed = segment(&mut builder, kind, &fields[2..], true)?;
-            if kind == "line" {
-                *primitive = Some(Primitive::Line {
-                    from,
-                    to: builder.current_position(),
-                });
-            }
+            let (command, closed) = segment(&mut builder, kind, &fields[2..], true)?;
+            *primitive = Some(match command {
+                PathCommand::Line(to) => Primitive::Line { from, to },
+                _ => Primitive::Path {
+                    start: from,
+                    commands: [command].into(),
+                    closed,
+                    winding: false,
+                },
+            });
             if closed {
                 builder.close();
             }
@@ -110,7 +117,12 @@ fn ellipse(fields: &[f32], primitive: &mut Option<Primitive>) -> Result<(Path, b
     Ok((builder.build(), true))
 }
 
-fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
+fn path(
+    raw: &str,
+    controls: &mut Vec<Flags>,
+    primitive: &mut Option<Primitive>,
+    winding: bool,
+) -> Result<(Path, bool)> {
     let mut parts = super::parts(raw);
     let coords = numbers(parts.next().unwrap_or_default())?;
     let [x, y] = coords.as_slice() else {
@@ -120,6 +132,7 @@ fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
     builder.move_to(point(*x, *y));
     let mut closed = false;
     let mut segments = 0;
+    let mut commands = Vec::new();
     let mut flags = Flags::default();
     let mut runs = Vec::new();
     for part in parts {
@@ -139,14 +152,25 @@ fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
             } else {
                 flags.round = enabled;
             }
+            commands.push(PathCommand::Flags {
+                hidden: flags.hidden,
+                round: flags.round,
+            });
             continue;
         }
         let kind = name.strip_suffix("to").unwrap_or_default();
         let fields: Vec<_> = components(args).collect();
-        segment(&mut builder, kind, &fields, false)?;
+        let (command, _) = segment(&mut builder, kind, &fields, false)?;
+        commands.push(command);
         segments += 1;
     }
     ensure!(segments > 0, "empty path");
+    *primitive = Some(Primitive::Path {
+        start: point(*x, *y),
+        commands: commands.into(),
+        closed,
+        winding,
+    });
     if runs.is_empty() {
         if closed {
             builder.close();
@@ -169,7 +193,7 @@ fn path(raw: &str, controls: &mut Vec<Flags>) -> Result<(Path, bool)> {
     Ok((full.build(), closed))
 }
 
-fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<bool> {
+fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<(PathCommand, bool)> {
     ensure!(f.len() >= 2, "expected end point");
     let to = point(value(f[0])?, value(f[1])?);
     let optional = |index: usize, default: f32| -> Result<f32> {
@@ -181,31 +205,45 @@ fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<bool
     match kind {
         "line" if f.len() == 2 => {
             b.line_to(to);
+            Ok((PathCommand::Line(to), false))
         }
         "arc" if f.len() <= 7 + usize::from(ending) => {
             let rx = optional(2, (to - b.current_position()).length() / 2.)?;
             let ry = optional(3, rx)?;
-            ensure!(rx >= 0. && ry >= 0., "negative arc radius");
+            let radii = vector(rx.max(0.), ry.max(0.));
+            let rotation = optional(4, 0.)?;
             let flags = ArcFlags {
                 sweep: optional(5, 0.)? == 0.,
                 large_arc: optional(6, 0.)? != 0.,
             };
-            b.arc_to(vector(rx, ry), Angle::degrees(optional(4, 0.)?), flags, to);
-            return Ok(ending && optional(7, 0.)? != 0.);
+            b.arc_to(radii, Angle::degrees(rotation), flags, to);
+            Ok((
+                PathCommand::Arc {
+                    to,
+                    radii,
+                    rotation,
+                    clockwise: flags.sweep,
+                    large: flags.large_arc,
+                },
+                ending && optional(7, 0.)? != 0.,
+            ))
         }
         "curve" if (4..=7).contains(&f.len()) => {
             let ctrl = point(value(f[2])?, value(f[3])?);
-            if f.len() >= 6 {
-                b.cubic_bezier_to(ctrl, point(value(f[4])?, value(f[5])?), to);
+            let command = if f.len() >= 6 {
+                let ctrl2 = point(value(f[4])?, value(f[5])?);
+                b.cubic_bezier_to(ctrl, ctrl2, to);
+                PathCommand::Cubic(ctrl, ctrl2, to)
             } else {
                 b.quadratic_bezier_to(ctrl, to);
-            }
+                PathCommand::Quadratic(ctrl, to)
+            };
             if f.len() % 2 == 1 {
                 ensure!(ending, "use ClosePath to close a path");
-                return Ok(optional(f.len() - 1, 0.)? != 0.);
+                return Ok((command, optional(f.len() - 1, 0.)? != 0.));
             }
+            Ok((command, false))
         }
         _ => bail!("invalid path segment or arguments: {kind}"),
     }
-    Ok(false)
 }

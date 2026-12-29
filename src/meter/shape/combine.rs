@@ -125,7 +125,7 @@ pub(super) fn build<'a>(
             .flatten()
             .collect();
     }
-    let transform = modifiers(opts, transforms.into_iter())?;
+    let mut transform = modifiers(opts, transforms.into_iter())?;
     for key in transform.keys() {
         ensure!(
             matches!(
@@ -135,9 +135,13 @@ pub(super) fn build<'a>(
             "unknown Combine modifier {key}"
         );
     }
-    let (path, space) = transform::apply(path(result), &transform, None)?;
+    if let Some(&width) = attrs.get("strokewidth") {
+        transform.insert("strokewidth".into(), width);
+    }
+    let primitive = operands.map(|ops| Primitive::Combined(ops.into()));
+    let (path, space) = transform::apply(path(result), &transform, primitive.as_ref())?;
     Ok(Shape {
-        primitive: operands.map(|ops| Primitive::Combined(ops.into())),
+        primitive,
         path,
         space,
         controls: Vec::new(),

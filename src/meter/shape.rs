@@ -193,6 +193,24 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     } = shape;
     let stroke = stroke(&attrs)?;
     let mut options = stroke.options;
+    let pattern = attrs
+        .get("strokedashes")
+        .filter(|_| options.line_width > 0.);
+    let native_stroke = crate::vector::ShapeStroke {
+        width: options.line_width,
+        caps: [stroke.start, stroke.end, stroke.dash],
+        join: options.line_join,
+        limit: options.miter_limit,
+        dashes: pattern
+            .map(|list| numbers(list))
+            .transpose()?
+            .unwrap_or_default(),
+        offset: attrs
+            .get("strokedashoffset")
+            .filter(|_| pattern.is_some())
+            .map_or(Ok(0.), |raw| value(raw))?
+            .max(0.),
+    };
     let half = options.line_width / 2.;
     let bounds = match primitive {
         Some(crate::vector::Primitive::Rectangle { bounds, .. }) => bounds,
@@ -202,6 +220,20 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         _ => space.bounds,
     };
     space.bounds = bounds.inflate(half, half);
+    if let Some(shape) = &primitive
+        && ["fill", "stroke"]
+            .iter()
+            .filter_map(|key| attrs.get(*key))
+            .any(|raw| {
+                raw.split_whitespace()
+                    .next()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("gradient"))
+            })
+        && let Ok(bounds) =
+            crate::view::stroke_bounds(shape, options.line_width, Some(&native_stroke))
+    {
+        space.bounds = bounds;
+    }
     let fill = space.brush(opts, attrs.get("fill"), if closed { 0xffffffff } else { 0 })?;
     let fill_index = drawing.meshes.len();
     drawing.fill(&path, fill, rule)?;
@@ -218,17 +250,13 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let (path, joins) =
         segments::outline(path, &controls, closed, attrs.contains_key("strokedashes"));
     let index = drawing.meshes.len();
-    let mut dashes = Vec::new();
-    let mut offset = 0.;
-    if let Some(list) = attrs.get("strokedashes")
-        && options.line_width > 0.
-    {
-        offset = attrs
-            .get("strokedashoffset")
-            .map_or(Ok(0.), |raw| value(raw))?
-            .max(0.);
-        dashes = numbers(list)?;
-        let dashed = dashes::cut(&path, &dashes, options.line_width, offset)?;
+    if pattern.is_some() {
+        let dashed = dashes::cut(
+            &path,
+            &native_stroke.dashes,
+            options.line_width,
+            native_stroke.offset,
+        )?;
         let joins = segments::dashed_joins(&path, &joins, &dashed.path);
         options = options.with_line_cap(stroke.dash.line());
         drawing.stroke_with_joins(&dashed.path, outline, &options, &joins, false)?;
@@ -259,14 +287,7 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         mesh.shape = Some(crate::vector::ShapeGeometry {
             primitive,
             transform: space.transform,
-            stroke: Some(crate::vector::ShapeStroke {
-                width: options.line_width,
-                caps: [stroke.start, stroke.end, stroke.dash],
-                join: options.line_join,
-                limit: options.miter_limit,
-                dashes,
-                offset,
-            }),
+            stroke: Some(native_stroke),
         });
         for cap in caps {
             cap.fallback_only = true;

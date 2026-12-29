@@ -23,18 +23,13 @@ pub(super) fn apply(
             },
         ));
     }
-    let half = attrs
+    let width = attrs
         .get("strokewidth")
         .map_or(Ok(1.), |raw| value(raw))?
-        .max(0.)
-        * 0.5;
-    let inset = match primitive {
-        Some(Primitive::Line { from, to }) if from != to => {
-            let dir = (*to - *from).normalize();
-            vector(dir.y.abs(), dir.x.abs()) * half
-        }
-        _ => vector(half, half),
-    };
+        .max(0.);
+    let anchor_bounds = primitive
+        .and_then(|shape| crate::view::stroke_bounds(shape, width, None).ok())
+        .unwrap_or_else(|| bounds.inflate(width * 0.5, width * 0.5));
     let mut order = Vec::new();
     if let Some(list) = attrs.get("transformorder") {
         for key in components(list).filter(|key| !key.is_empty()) {
@@ -72,8 +67,8 @@ pub(super) fn apply(
             }
         };
         let center = match anchor {
-            [x, y, ..] => bounds.min - inset + vector(*x, *y),
-            _ => bounds.center(),
+            [x, y, ..] => anchor_bounds.min + vector(*x, *y),
+            _ => anchor_bounds.center(),
         };
         let pivot = windows_numerics::Vector2 {
             x: center.x,
