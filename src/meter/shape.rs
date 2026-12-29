@@ -180,7 +180,12 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     })
 }
 
-fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()> {
+fn append(
+    drawing: &mut Drawing,
+    opts: &Options,
+    shape: Shape<'_>,
+    auto_size: &mut Option<(f32, f32)>,
+) -> Result<()> {
     let Shape {
         primitive,
         path,
@@ -230,7 +235,7 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
                     .is_some_and(|s| s.to_ascii_lowercase().contains("gradient"))
             })
         && let Ok(bounds) =
-            crate::view::stroke_bounds(shape, options.line_width, Some(&native_stroke))
+            crate::view::stroke_bounds(shape, options.line_width, Some(&native_stroke), None)
     {
         space.bounds = bounds;
     }
@@ -279,6 +284,33 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         if start == caps::Cap::Triangle || end == caps::Cap::Triangle {
             let brush = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
             caps::path_caps(&mut *drawing, &path, start, end, options.line_width, brush)?;
+        }
+    }
+    // Direct2D strokes a collapsed rectangle even when Lyon emits no triangles.
+    if drawing.meshes.len() == index
+        && native_stroke.width > 0.
+        && matches!(&primitive, Some(crate::vector::Primitive::Rectangle { bounds, .. }) if bounds.is_empty())
+    {
+        drawing.meshes.push(crate::vector::Mesh {
+            fallback_only: false,
+            shape: None,
+            geometry: lyon::tessellation::VertexBuffers::new(),
+            brush: space.brush(opts, attrs.get("stroke"), 0x000000ff)?,
+        });
+    }
+    if let Some((w, h)) = auto_size {
+        if let Some(shape) = &primitive
+            && let Ok(bounds) = crate::view::stroke_bounds(
+                shape,
+                native_stroke.width,
+                Some(&native_stroke),
+                Some(space.transform),
+            )
+        {
+            *w = w.max(bounds.max.x.ceil());
+            *h = h.max(bounds.max.y.ceil());
+        } else {
+            *auto_size = None;
         }
     }
     if let Some(primitive) = primitive
@@ -332,16 +364,15 @@ pub fn parse(
     }
     let mut drawing = Drawing::shape(crate::input::interactive(opts));
     drawing.anti_alias = crate::section::enabled(opts, "antialias");
+    let measure = !opts.contains_key("w") || !opts.contains_key("h");
+    let mut auto_size = measure.then_some((0., 0.));
     for (index, shape) in shapes.into_iter().enumerate() {
         if let Some(shape) = shape.filter(|s| !s.consumed) {
-            append(&mut drawing, opts, shape).with_context(|| key(index))?;
+            append(&mut drawing, opts, shape, &mut auto_size).with_context(|| key(index))?;
         }
     }
-    if !opts.contains_key("w") {
-        *w = drawing.width;
-    }
-    if !opts.contains_key("h") {
-        *h = drawing.height;
+    if measure {
+        (*w, *h) = auto_size.unwrap_or((drawing.width, drawing.height));
     }
     drawing.cache_hitboxes(matrix)?;
     drawing.cache_texture()?;

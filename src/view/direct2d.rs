@@ -873,6 +873,20 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_rectangle_still_paints_and_offsets_the_next_meter() -> Result<()> {
+        let image = render_skin(
+            "[Source]\nMeter=Shape\nX=10\nY=10\nShape=Rectangle 0,0,0,0\n[Marker]\nMeter=Image\nX=0R\nY=0R\nW=10\nH=10\nSolidColor=FF0000",
+        )?;
+        for x in 9..=10 {
+            for y in 9..=10 {
+                assert_eq!(image[(x, y)].0, [14, 26, 38, 255]);
+            }
+        }
+        assert_eq!(image[(11, 11)].0, [255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
     fn combined_curves_rotate_about_the_widened_intersection() -> Result<()> {
         let image = render_skin(
             r#"

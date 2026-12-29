@@ -28,7 +28,7 @@ pub(super) fn apply(
         .map_or(Ok(1.), |raw| value(raw))?
         .max(0.);
     let anchor_bounds = primitive
-        .and_then(|shape| crate::view::stroke_bounds(shape, width, None).ok())
+        .and_then(|shape| crate::view::stroke_bounds(shape, width, None, None).ok())
         .unwrap_or_else(|| bounds.inflate(width * 0.5, width * 0.5));
     let mut order = Vec::new();
     if let Some(list) = attrs.get("transformorder") {

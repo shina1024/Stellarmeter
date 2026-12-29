@@ -8,6 +8,37 @@ fn draw(options: &str) -> Result<Drawing> {
 }
 
 #[test]
+fn missing_either_dimension_recalculates_both_from_the_shape_bounds() -> Result<()> {
+    for (dimensions, shape, expected) in [
+        ("W=99", "Rectangle 10,10,43,32 | StrokeWidth 3", (55., 44.)),
+        ("H=98", "Rectangle 10,12,42,42 | StrokeWidth 3", (54., 56.)),
+        ("W=99\nH=98", "Rectangle 10,12,42,42", (99., 98.)),
+        (
+            "",
+            "Ellipse 42,36,30,12 | Rotate 32 | StrokeWidth 5",
+            (71., 58.),
+        ),
+        (
+            "",
+            "Rectangle 10,10,55,50 | StrokeWidth 8 | Stroke Color 00000000",
+            (69., 64.),
+        ),
+        (
+            "",
+            "Path Test | StrokeWidth 7\nTest=10,10 | LineTo 88,10 | SetNoStroke 1 | LineTo 55,85 | ClosePath 1",
+            (88., 85.),
+        ),
+    ] {
+        let ini = Ini::parse(format!("[Test]\n{dimensions}\nShape={shape}").as_bytes())?;
+        let opts = ini.section("test")?;
+        let (mut w, mut h) = (99., 98.);
+        parse(opts, &mut w, &mut h, crate::meter::matrix::parse(opts)?)?;
+        assert_eq!((w, h), expected, "{dimensions} {shape}");
+    }
+    Ok(())
+}
+
+#[test]
 fn logical_or_inside_a_shape_formula_preserves_later_modifiers() -> Result<()> {
     let drawing = draw(
         "Shape=Rectangle 0,0,10,5 | Extend Colors | StrokeWidth 0 | Offset 2,1\nColors=Fill Color 10,20,30,((0 || 1) ? 177 : 0)",

@@ -19,21 +19,24 @@ pub(crate) fn stroke_bounds(
     primitive: &Primitive,
     width: f32,
     stroke: Option<&ShapeStroke>,
+    transform: Option<lyon::math::Transform>,
 ) -> Result<lyon::math::Box2D> {
     let devices = Devices::current();
     let factory = &devices.get()?.factory;
     let geometry = Geometry::new(factory).primitive(primitive)?;
     let style = stroke.map(|s| fixed_stroke(factory, Some(s))).transpose()?;
+    let matrix = transform.map(affine);
+    let matrix = matrix.as_ref().map(std::ptr::from_ref);
     let mut bounds = unsafe {
         geometry.GetWidenedBounds(
             width,
             style.as_deref(),
-            None,
+            matrix,
             D2D1_DEFAULT_FLATTENING_TOLERANCE,
         )?
     };
     if stroke.is_some() {
-        let fill = unsafe { geometry.GetBounds(None)? };
+        let fill = unsafe { geometry.GetBounds(matrix)? };
         bounds.left = bounds.left.min(fill.left);
         bounds.top = bounds.top.min(fill.top);
         bounds.right = bounds.right.max(fill.right);

@@ -450,7 +450,7 @@ fn container_hit_bounds_are_clipped_without_moving_the_mouse_origin() -> Result<
 #[test]
 fn a_zero_size_container_keeps_its_children_available_for_measurement() -> Result<()> {
     let mut skin = skin(
-        "[Source]\nMeter=Shape\nShape=Rectangle 0,0,0,0\n[Text]\nMeter=String\nContainer=Source\nText=abc",
+        "[Source]\nMeter=Shape\nShape=Rectangle 0,0,0,0 | StrokeWidth 0\n[Text]\nMeter=String\nContainer=Source\nText=abc",
     )?;
     skin.reflow(measure)?;
     assert_eq!(skin.ini.meters["text"][2], 30);
