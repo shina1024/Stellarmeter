@@ -13,6 +13,7 @@ use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
 #[derive(PartialEq)]
 struct Stamp {
+    focused: Option<usize>,
     dpi: u32,
     accurate: bool,
     zoom: u32,
@@ -26,6 +27,7 @@ struct Stamp {
 impl Stamp {
     fn new(widget: &Widget, zoom: f32, dpi: f32) -> Self {
         Self {
+            focused: widget.skin.focused,
             dpi: dpi.to_bits(),
             accurate: widget.skin.accurate_text(),
             zoom: zoom.to_bits(),
@@ -173,7 +175,9 @@ impl Widget {
             fonts: cx.global::<Fonts>().0.as_ref(),
             accurate: self.skin.accurate_text(),
         };
-        let native = if self.skin.layers.iter().all(super::direct2d::supported) {
+        let native = if super::direct2d::prefix(&self.skin.layers, stamp.focused)
+            == self.skin.layers.len()
+        {
             super::direct2d::render(
                 cx.global::<super::Devices>(),
                 super::direct2d::Scene {

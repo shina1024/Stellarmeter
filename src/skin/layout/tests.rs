@@ -186,6 +186,30 @@ fn resize_after_update_respects_each_fixed_dimension() -> Result<()> {
 }
 
 #[test]
+fn edit_fields_measure_blank_lines_without_changing_the_display_text() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Edit.ini");
+    std::fs::write(
+        &path,
+        "[Rainmeter]\nAccurateText=1\n[Empty]\nMeter=TextEdit\n[Hint]\nMeter=TextEdit\nPlaceholderText=Hello\n[End]\nMeter=TextEdit\nMultiLine=1\nInitialText=Line#CRLF#\n[Clip]\nMeter=TextEdit\nW=80\nMultiLine=1\nClipString=1\nInitialText=Fixed",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.tick(clock())?;
+    skin.reflow(|_, text, wrap| {
+        assert!(wrap.is_none());
+        assert!(
+            matches!(text, "." | "Hello" | "Line\n." | "Line\r\n." | "Fixed"),
+            "{text:?}"
+        );
+        Ok((10., 15.))
+    })?;
+    assert!(skin.layers[0].text.is_empty());
+    assert_eq!(skin.layers[1].text, "Hello");
+    assert!(skin.layers[2].text.ends_with('\n'));
+    Ok(())
+}
+
+#[test]
 fn auto_wrap_limits_only_apply_to_omitted_axes() -> Result<()> {
     let mut skin = skin(
         "[A]\nMeter=String\nText=ABCD\nClipString=2\nClipStringW=12\nClipStringH=29\n[B]\nMeter=String\nText=ABC\nClipString=2\nClipStringW=12\nW=30\nY=1R\n[C]\nMeter=String\nX=55\nY=90\nH=12\nText=DEF\nStringAlign=RightBottom",

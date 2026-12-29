@@ -212,7 +212,7 @@ fn affine(t: lyon::math::Transform) -> Matrix3x2 {
 }
 
 impl Canvas<'_> {
-    fn clipped(&self, bounds: Option<D2D_RECT_F>, draw: impl FnOnce()) {
+    fn clipped<T>(&self, bounds: Option<D2D_RECT_F>, draw: impl FnOnce() -> T) -> T {
         let Some(bounds) = bounds else { return draw() };
         unsafe {
             let mut matrix = Matrix3x2::identity();
@@ -235,12 +235,13 @@ impl Canvas<'_> {
                     None,
                 );
             }
-            draw();
+            let result = draw();
             if axis_aligned {
                 self.target.PopAxisAlignedClip();
             } else {
                 self.target.PopLayer();
             }
+            result
         }
     }
 }
@@ -631,6 +632,7 @@ impl Canvas<'_> {
                 }
             }
             Kind::String(label) => {
+                let label = m.display_label(label);
                 if label.angle != 0. {
                     let x = rect[0]
                         + match label.align {
@@ -648,7 +650,15 @@ impl Canvas<'_> {
                         self.target.SetTransform(&(rotation * matrix));
                     }
                 }
-                self.label(label, &layer.text, rect, aa, accurate)?;
+                let clip = (label.editable
+                    && (!label.auto_width || !label.auto_height || label.wrap))
+                    .then_some(D2D_RECT_F {
+                        left: rect[0],
+                        top: rect[1],
+                        right: rect[0] + w,
+                        bottom: rect[1] + h,
+                    });
+                self.clipped(clip, || self.label(label, &layer.text, rect, aa, accurate))?;
             }
             Kind::Bar(bar) => {
                 if let Some(image) = bar.image() {
@@ -781,25 +791,21 @@ pub(super) struct Scene<'a> {
     pub background: Option<&'a crate::background::Background>,
 }
 
-pub(super) fn supported(layer: &Layer) -> bool {
+fn supported(layer: &Layer) -> bool {
     layer.hidden
-        || match &layer.meter.kind {
-            Kind::Solid
-            | Kind::Shape(_)
-            | Kind::Image(_)
-            | Kind::Bar(_)
-            | Kind::Button(_)
-            | Kind::Bitmap(_)
-            | Kind::Roundline(_)
-            | Kind::Graph(_)
-            | Kind::Svg(_)
-            | Kind::Rotator(_) => true,
-            Kind::String(label) => !label.editable,
-        }
+        || layer
+            .meter
+            .edit
+            .as_ref()
+            .is_none_or(|field| field.state.scroll_x == 0. && field.state.scroll_lines == 0)
 }
 
-pub(super) fn prefix(layers: &[Layer]) -> usize {
-    let mut end = layers.iter().take_while(|layer| supported(layer)).count();
+pub(super) fn prefix(layers: &[Layer], focused: Option<usize>) -> usize {
+    let mut end = layers
+        .iter()
+        .enumerate()
+        .take_while(|(i, layer)| Some(*i) != focused && supported(layer))
+        .count();
     for (i, layer) in layers[..end].iter().enumerate().rev() {
         if layer.children.iter().any(|&child| child >= end) {
             end = i;
@@ -1206,7 +1212,7 @@ SolidColor=FFFFFF
             now: chrono::Local::now(),
             locale: chrono::Locale::en_US,
         })?;
-        assert_eq!(prefix(&skin.layers), 5);
+        assert_eq!(prefix(&skin.layers, None), 5);
         let devices = Devices::default();
         for (event, expected) in [
             (ButtonEvent::Leave, 0),
@@ -1361,10 +1367,22 @@ SolidColor=0000FF
     }
 
     #[test]
+    fn unfocused_edit_fields_clip_text_and_use_placeholder_style() -> Result<()> {
+        let image = render_skin(
+            "[Field]\nMeter=TextEdit\nW=60\nH=32\nInitialText=WWWWWWWW\nFontSize=18\nFontColor=FF0000\n[Hint]\nMeter=TextEdit\nY=45\nW=180\nH=32\nPlaceholderText=Hint\nPlaceholderFontColor=00FF00\nFontSize=18",
+        )?;
+        assert!(image.pixels().any(|p| p.0 == [255, 0, 0, 255]));
+        assert!(image.pixels().any(|p| p.0 == [0, 255, 0, 255]));
+        assert!((0..32).all(|y| (60..256).all(|x| image[(x, y)].0 == [19, 35, 51, 255])));
+        Ok(())
+    }
+
+    #[test]
     fn fallback_never_splits_a_mask_from_its_children() -> Result<()> {
         let ini=Ini::parse(b"[Rainmeter]\n[Base]\nMeter=Image\nW=10\nH=10\n[Mask]\nMeter=Image\nW=12\nH=12\n[Editor]\nMeter=TextEdit\nW=70\nH=18\n[Child]\nMeter=Image\nContainer=Mask\nW=12\nH=12")?;
         let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
-        assert_eq!(prefix(&skin.layers), 1);
+        assert_eq!(prefix(&skin.layers, None), 4);
+        assert_eq!(prefix(&skin.layers, Some(2)), 1);
         Ok(())
     }
 

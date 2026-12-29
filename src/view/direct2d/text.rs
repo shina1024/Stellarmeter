@@ -215,7 +215,7 @@ fn format(
         } else {
             DWRITE_WORD_WRAPPING_NO_WRAP
         })?;
-        if label.wrap {
+        if label.wrap && !label.editable {
             let ellipsis = factory.CreateEllipsisTrimmingSign(&format)?;
             format.SetTrimming(
                 &DWRITE_TRIMMING {
@@ -269,10 +269,17 @@ fn format(
     }
 }
 
-pub(in crate::view) fn measure(label: &Label, text: &str, accurate: bool) -> Result<(f32, f32)> {
+pub(in crate::view) fn measure(
+    label: &Label,
+    text: &str,
+    wrap: Option<f32>,
+    accurate: bool,
+) -> Result<(f32, f32)> {
     let multiline = text.contains('\n');
     let text = if text.ends_with('\n') && text.encode_utf16().count() > 2 {
-        text.strip_suffix('\n').unwrap_or(text)
+        text.strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix('\n'))
+            .unwrap_or(text)
     } else {
         text
     };
@@ -281,11 +288,33 @@ pub(in crate::view) fn measure(label: &Label, text: &str, accurate: bool) -> Res
     let mut metrics = DWRITE_TEXT_METRICS::default();
     unsafe {
         formatted.layout.GetMetrics(&mut metrics)?;
-    }
-    if metrics.width <= 0. {
-        return Ok((0., 0.));
+        if metrics.width <= 0. {
+            return Ok((0., 0.));
+        }
+        if let Some(width) = wrap {
+            let inset = 2. * label.inset(accurate);
+            let available = width + inset;
+            let natural = if accurate {
+                metrics.width.ceil()
+            } else {
+                metrics.width + inset
+            };
+            let limit = if label.auto_width {
+                available.min(natural)
+            } else {
+                available
+            };
+            if limit > 0. {
+                formatted.layout.SetMaxWidth(limit)?;
+                formatted.layout.GetMetrics(&mut metrics)?;
+                metrics.width = (limit - inset).max(0.);
+            }
+        }
     }
     let gap = if multiline { 0. } else { formatted.gap };
+    if wrap.is_some() {
+        metrics.height += 1.;
+    }
     if accurate {
         Ok((metrics.width.ceil(), (metrics.height.ceil() - gap).trunc()))
     } else {

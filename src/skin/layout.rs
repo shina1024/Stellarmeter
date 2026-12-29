@@ -117,11 +117,8 @@ impl Skin {
             && let Kind::String(label) = &meter.kind
             && (label.auto_width || label.auto_height)
         {
-            let label = meter
-                .edit
-                .as_ref()
-                .and_then(|e| e.placeholder())
-                .unwrap_or(label);
+            let placeholder = meter.edit.as_ref().and_then(|e| e.placeholder());
+            let label = placeholder.unwrap_or(label);
             let [left, top, right, bottom] = meter.padding;
             let inset = 2. * label.inset(accurate);
             let width = if label.auto_width {
@@ -129,8 +126,20 @@ impl Skin {
             } else {
                 Some(meter.content_size().0)
             };
-            let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
-            let (w, h) = measured(label, &layer.text, wrap, accurate)
+            let wrap = width
+                .filter(|_| label.wrap && label.auto_clip)
+                .map(|w| (w - inset).max(1.));
+            let padded;
+            let text = if label.editable
+                && placeholder.is_none()
+                && (layer.text.is_empty() || layer.text.ends_with('\n'))
+            {
+                padded = format!("{}.", layer.text);
+                padded.as_str()
+            } else {
+                &layer.text
+            };
+            let (w, h) = measured(label, text, wrap, accurate)
                 .with_context(|| format!("measuring [{}]", layer.section.name))?;
             let extent = |value: f32| {
                 if accurate {

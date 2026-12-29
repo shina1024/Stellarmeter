@@ -33,6 +33,7 @@ pub struct Label {
     case: String,
     pub italic: bool,
     pub wrap: bool,
+    pub auto_clip: bool,
     pub editable: bool,
     pub align: Align,
     pub angle: f32,
@@ -163,6 +164,7 @@ impl Label {
             italic: style.contains("italic"),
             editable: get("meter").eq_ignore_ascii_case("textedit"),
             wrap: matches!(get("clipstring"), "1" | "2"),
+            auto_clip: get("clipstring") == "2",
             align,
             angle: opts
                 .get("angle")

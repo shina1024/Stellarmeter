@@ -113,7 +113,7 @@ impl Widget {
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
         let fill = self.skin.fill;
-        let count = super::direct2d::prefix(layers);
+        let count = super::direct2d::prefix(layers, self.skin.focused);
         let background = self.background.as_ref().map(|bg| bg.image.id);
         let accurate = self.skin.accurate_text();
         let scale = window.scale_factor();
