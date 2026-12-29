@@ -54,6 +54,45 @@ pub struct Label {
 }
 
 impl Label {
+    pub(crate) fn measured_size(
+        &self,
+        text: &str,
+        placeholder: bool,
+        content_width: f32,
+        accurate: bool,
+        measure: &super::TextMeasure<'_>,
+    ) -> Result<(f32, f32)> {
+        let inset = 2. * self.inset(accurate);
+        let width = if self.auto_width {
+            self.max_width
+        } else {
+            Some(content_width)
+        };
+        let wrap = width
+            .filter(|_| self.wrap && self.auto_clip)
+            .map(|w| (w - inset).max(1.));
+        let padded;
+        let text = if self.editable && !placeholder && (text.is_empty() || text.ends_with('\n')) {
+            padded = format!("{text}.");
+            &padded
+        } else {
+            text
+        };
+        let (w, h) = measure(self, text, wrap, accurate)?;
+        let extent = |value: f32, limit: Option<f32>| {
+            let rounded = if accurate {
+                value.ceil()
+            } else {
+                value.floor()
+            };
+            rounded.max(1.).min(limit.unwrap_or(f32::MAX))
+        };
+        Ok((
+            extent(w + inset, self.max_width),
+            extent(h, self.max_height),
+        ))
+    }
+
     #[cfg(test)]
     pub fn text(&self, values: &Readings) -> Result<String> {
         self.text_with_template(None, values)

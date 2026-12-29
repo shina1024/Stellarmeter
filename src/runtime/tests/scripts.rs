@@ -1582,6 +1582,11 @@ function Initialize()
   SKIN:SetOption('Edit', 'InitialText', '')
   SKIN:Bang('!UpdateMeter', 'Edit')
   SKIN:SetVariable('Placeholder', edit:GetW() .. ',' .. edit:GetH())
+  SKIN:SetOption('Edit', 'PlaceholderText', '')
+  SKIN:Bang('!UpdateMeter', 'Edit')
+  SKIN:SetVariable('EmptyField', edit:GetW() .. ',' .. edit:GetH())
+  SKIN:SetOption('Edit', 'PlaceholderText', 'Hi')
+  SKIN:Bang('!UpdateMeter', 'Edit')
 end
 function Update() return 0 end
 "#,
@@ -1622,6 +1627,7 @@ InitialText=
     assert_eq!(skin.ini.variable("before"), Some("1,16"));
     assert_eq!(skin.ini.variable("initial"), Some("50,20"));
     assert_eq!(skin.ini.variable("placeholder"), Some("20,20"));
+    assert_eq!(skin.ini.variable("emptyfield"), Some("10,20"));
     let edit = layer(&skin, "edit");
     assert!(!edit.section.options.contains_key("initialtext"));
     assert_eq!(edit.text, "Hi");

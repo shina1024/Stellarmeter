@@ -120,44 +120,20 @@ impl Skin {
             let placeholder = meter.edit.as_ref().and_then(|e| e.placeholder());
             let label = placeholder.unwrap_or(label);
             let [left, top, right, bottom] = meter.padding;
-            let inset = 2. * label.inset(accurate);
-            let width = if label.auto_width {
-                label.max_width
-            } else {
-                Some(meter.content_size().0)
-            };
-            let wrap = width
-                .filter(|_| label.wrap && label.auto_clip)
-                .map(|w| (w - inset).max(1.));
-            let padded;
-            let text = if label.editable
-                && placeholder.is_none()
-                && (layer.text.is_empty() || layer.text.ends_with('\n'))
-            {
-                padded = format!("{}.", layer.text);
-                padded.as_str()
-            } else {
-                &layer.text
-            };
-            let (w, h) = measured(label, text, wrap, accurate)
+            let (w, h) = label
+                .measured_size(
+                    &layer.text,
+                    placeholder.is_some(),
+                    meter.content_size().0,
+                    accurate,
+                    measured,
+                )
                 .with_context(|| format!("measuring [{}]", layer.section.name))?;
-            let extent = |value: f32| {
-                if accurate {
-                    value.ceil()
-                } else {
-                    value.floor()
-                }
-            };
             if label.auto_width {
-                meter.w = extent(w + inset)
-                    .max(1.)
-                    .min(label.max_width.unwrap_or(f32::MAX))
-                    + left
-                    + right;
+                meter.w = w + left + right;
             }
             if label.auto_height {
-                meter.h =
-                    extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom;
+                meter.h = h + top + bottom;
             }
         }
         layer.needs_layout = false;

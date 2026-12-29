@@ -298,6 +298,7 @@ pub fn preview_string(
             return preview_label(
                 placeholder,
                 field.display(),
+                true,
                 opts,
                 old_size,
                 accurate,
@@ -305,15 +306,16 @@ pub fn preview_string(
             );
         }
         let text = label.inline.format(field.display())?.0;
-        return preview_label(&label, text, opts, old_size, accurate, measure);
+        return preview_label(&label, text, false, opts, old_size, accurate, measure);
     }
     let text = label.inline.format(label.layout_text(None, values)?)?.0;
-    preview_label(&label, text, opts, old_size, accurate, measure)
+    preview_label(&label, text, false, opts, old_size, accurate, measure)
 }
 
 fn preview_label(
     label: &Label,
     text: String,
+    placeholder: bool,
     opts: &Options,
     old_size: [i32; 2],
     accurate: bool,
@@ -323,32 +325,14 @@ fn preview_label(
         return Ok(None);
     }
     let [left, top, right, bottom] = padding(opts)?.map(|value| value as f32);
-    let inset = 2. * label.inset(accurate);
-    let width = if label.auto_width {
-        label.max_width
-    } else {
-        Some(integer(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32)
-    };
-    let wrap = width.filter(|_| label.wrap).map(|w| (w - inset).max(1.));
-    let (w, h) = measure(label, &text, wrap, accurate)?;
-    let extent = |value: f32| {
-        if accurate {
-            value.ceil()
-        } else {
-            value.floor()
-        }
-    };
+    let width = integer(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32;
+    let (w, h) = label.measured_size(&text, placeholder, width, accurate, measure)?;
     let mut size = old_size;
     if label.auto_width {
-        size[0] = (extent(w + inset)
-            .max(1.)
-            .min(label.max_width.unwrap_or(f32::MAX))
-            + left
-            + right) as i32;
+        size[0] = (w + left + right) as i32;
     }
     if label.auto_height {
-        size[1] =
-            (extent(h).max(1.).min(label.max_height.unwrap_or(f32::MAX)) + top + bottom) as i32;
+        size[1] = (h + top + bottom) as i32;
     }
     Ok(Some(size))
 }
