@@ -39,6 +39,12 @@ impl TextLayout {
         let w = f32::from(rect.size.width);
         let h = f32::from(rect.size.height);
         let scroll = field.state.take_scroll();
+        let input = if field.state.buffer.text.is_empty() {
+            ""
+        } else {
+            text
+        };
+        let native = EditLayout::new(label, input, field, w, h, &scroll).ok();
         let label = field.placeholder().unwrap_or(label);
         let make = |effect| {
             Layout {
@@ -77,7 +83,7 @@ impl TextLayout {
         };
         let align = label.align;
         let mut output = Self {
-            native: EditLayout::new(label, text, field, w, h, &scroll).ok(),
+            native,
             rect,
             outer: [0.; 4],
             revision: 0,
@@ -183,7 +189,16 @@ impl TextLayout {
         self.pass.rows.last().map_or(0, Row::end)
     }
 
-    pub fn bounds(&self, range: Range<usize>) -> Bounds<Pixels> {
+    pub fn input_bounds(&self, field: &Field, span: Range<usize>) -> Bounds<Pixels> {
+        if let Some(native) = &self.native
+            && let Ok([x, y, w, h]) = native.bounds(field, span.clone())
+        {
+            return Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        }
+        self.bounds(field.display_index(span.start)..field.display_index(span.end))
+    }
+
+    fn bounds(&self, range: Range<usize>) -> Bounds<Pixels> {
         let i = self.row_at(range.start);
         let row = &self.pass.rows[i];
         let top = self.pass.rows[..i].iter().map(Row::height).sum::<f32>();

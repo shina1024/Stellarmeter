@@ -12,34 +12,51 @@ pub(super) struct Overlay<'a> {
 impl Overlay<'_> {
     pub fn selection(&self, canvas: &Canvas<'_>) -> Result<()> {
         let buffer = &self.field.state.buffer;
-        let range = buffer.utf16(buffer.selection());
+        self.paint_range(canvas, buffer.selection(), false)
+    }
+
+    pub fn composition(&self, canvas: &Canvas<'_>) -> Result<()> {
+        if let Some(range) = self.field.state.buffer.marked.clone() {
+            self.paint_range(canvas, range, true)?;
+        }
+        Ok(())
+    }
+
+    fn paint_range(
+        &self,
+        canvas: &Canvas<'_>,
+        bytes: std::ops::Range<usize>,
+        underline: bool,
+    ) -> Result<()> {
+        let range = self.field.state.buffer.utf16(bytes);
         if range.is_empty() {
             return Ok(());
         }
         let [x, y] = self.origin;
-        let hit = |out: Option<&mut [DWRITE_HIT_TEST_METRICS]>, count: &mut u32| unsafe {
-            self.layout
-                .HitTestTextRange(range.start as u32, range.len() as u32, x, y, out, count)
-        };
-        let mut count = 0;
-        let result = hit(None, &mut count);
-        if count == 0 {
-            return Ok(result?);
-        }
-        let mut boxes = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
-        hit(Some(&mut boxes), &mut count)?;
-        for rect in boxes.into_iter().take(count as usize) {
+        let boxes = effects::hits(
+            self.layout,
+            DWRITE_TEXT_RANGE {
+                startPosition: range.start as u32,
+                length: range.len() as u32,
+            },
+        )?;
+        for rect in boxes {
             let h = if rect.height > self.gap {
                 rect.height - self.gap
             } else {
                 rect.height
             };
+            let (color, top, height) = if underline {
+                (self.field.caret_color, rect.top + h - 1., 1.)
+            } else {
+                (self.field.selection_color, rect.top, h)
+            };
             canvas.rectangle(
-                Fill::solid(self.field.selection_color),
-                rect.left,
-                rect.top,
+                Fill::solid(color),
+                x + rect.left,
+                y + top,
                 rect.width,
-                h,
+                height,
             )?;
         }
         Ok(())
@@ -98,6 +115,8 @@ impl Overlay<'_> {
 pub(in crate::view) struct EditLayout {
     layout: IDWriteTextLayout,
     origin: [f32; 2],
+    gap: f32,
+    font_size: f32,
     pub offset: [f32; 2],
 }
 
@@ -114,11 +133,18 @@ impl EditLayout {
         let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let formatted = format(&factory, label, text, w, h, false)?;
         let top = vertical_offset(label, formatted.gap, formatted.extra);
+        let gap = if text.contains('\n') {
+            0.
+        } else {
+            formatted.gap
+        };
         if state.buffer.text.is_empty()
             || (!state.reveal && scroll.is_empty() && state.scroll_x == 0. && state.scroll_y == 0.)
         {
             return Ok(Self {
                 layout: formatted.layout,
+                gap,
+                font_size: label.size,
                 origin: [0., top],
                 offset: [0., 0.],
             });
@@ -127,11 +153,7 @@ impl EditLayout {
             field,
             layout: &formatted.layout,
             origin: [0., top],
-            gap: if text.contains('\n') {
-                0.
-            } else {
-                formatted.gap
-            },
+            gap,
         };
         let mut dx = state.scroll_x;
         let mut dy = state.scroll_y;
@@ -152,9 +174,41 @@ impl EditLayout {
         dy = dy.clamp(0., max_y);
         Ok(Self {
             layout: formatted.layout,
+            gap,
+            font_size: label.size,
             origin: [-dx, top - dy],
             offset: [dx, dy],
         })
+    }
+
+    pub(in crate::view) fn bounds(
+        &self,
+        field: &Field,
+        span: std::ops::Range<usize>,
+    ) -> Result<[f32; 4]> {
+        if !span.is_empty() {
+            let units = field.state.buffer.utf16(span.clone());
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: units.start as u32,
+                length: units.len() as u32,
+            };
+            if let Some(hit) = effects::hits(&self.layout, range)?.first() {
+                return Ok([
+                    self.origin[0] + hit.left,
+                    self.origin[1] + hit.top,
+                    hit.width.max(1.),
+                    (hit.height - self.gap).max(1.),
+                ]);
+            }
+        }
+        let overlay = Overlay {
+            field,
+            layout: &self.layout,
+            origin: self.origin,
+            gap: self.gap,
+        };
+        let [x, y, height] = overlay.position(span.start, self.font_size)?;
+        Ok([x, y, 1., height])
     }
 
     pub(in crate::view) fn hit(&self, x: f32, y: f32) -> Result<usize> {
@@ -231,6 +285,13 @@ mod tests {
         let layout = EditLayout::new(label, &text, field, 110., 45., &[])?;
         assert!(layout.offset[0] > 0.);
         assert_eq!(layout.hit(109., 10.)?, text.encode_utf16().count());
+        let [x, y, _, h] = layout.bounds(field, text.len()..text.len())?;
+        assert!((x - 109.).abs() < 0.001);
+        assert!(y <= 0. && h > 20.);
+        let end_word = text.find("end.").unwrap();
+        let [left, top, width, height] = layout.bounds(field, end_word..text.len())?;
+        assert!((left + width - x).abs() < 0.001);
+        assert_eq!((top, height), (y, h));
         field.state.scroll_x = layout.offset[0];
         field.state.select(0, 0);
         let start = EditLayout::new(label, &text, field, 110., 45., &[])?;

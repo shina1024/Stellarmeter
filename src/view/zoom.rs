@@ -173,24 +173,20 @@ impl Widget {
             fonts: cx.global::<Fonts>().0.as_ref(),
             accurate: self.skin.accurate_text(),
         };
-        let native = if super::direct2d::prefix(&self.skin.layers) == self.skin.layers.len() {
-            super::direct2d::render(
-                cx.global::<super::Devices>(),
-                super::direct2d::Scene {
-                    viewport: stamp.viewport,
-                    fill: stamp.fill,
-                    bevel: stamp.bevel,
-                    layers: &self.skin.layers,
-                    scale: zoom * window.scale_factor(),
-                    accurate: stamp.accurate,
-                    background: self.background.as_ref(),
-                },
-            )
-            .ok()
-            .map(raster::render)
-        } else {
-            None
-        };
+        let native = super::direct2d::render(
+            cx.global::<super::Devices>(),
+            super::direct2d::Scene {
+                viewport: stamp.viewport,
+                fill: stamp.fill,
+                bevel: stamp.bevel,
+                layers: &self.skin.layers,
+                scale: zoom * window.scale_factor(),
+                accurate: stamp.accurate,
+                background: self.background.as_ref(),
+            },
+        )
+        .ok()
+        .map(raster::render);
         let image = match native.map_or_else(
             || render_skin(self, &painter, zoom),
             |image| Ok(Some(image)),

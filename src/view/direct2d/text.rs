@@ -409,6 +409,7 @@ impl Canvas<'_> {
             self.effects(&layout, label, &ranges, [x, y, width, height])?;
             draw(0., 0., label.color)?;
             if let Some(edit) = &edit {
+                edit.composition(self)?;
                 edit.caret(self, label.size)?;
             }
             Ok(())

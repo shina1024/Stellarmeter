@@ -106,14 +106,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(layout) = self.field_layout() else {
+        let Some(byte) = self.field_byte_at(at) else {
             return;
         };
-        let at = self.logical_point(at);
-        let Some(field) = self.active_field() else {
-            return;
-        };
-        let byte = layout.hit(at, field);
         if let Some(field) = self.active_field_mut() {
             field.state.buffer.move_caret(byte, extend);
             field.state.moved();

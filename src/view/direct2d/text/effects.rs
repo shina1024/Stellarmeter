@@ -1,7 +1,7 @@
 use super::*;
 use crate::meter::inline::Shadow;
 
-fn hits(
+pub(super) fn hits(
     layout: &IDWriteTextLayout,
     range: DWRITE_TEXT_RANGE,
 ) -> Result<Vec<DWRITE_HIT_TEST_METRICS>> {

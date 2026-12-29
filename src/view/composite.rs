@@ -115,7 +115,6 @@ impl Widget {
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
         let fill = self.skin.fill;
-        let count = super::direct2d::prefix(layers);
         let background = self.background.as_ref().map(|bg| bg.image.id);
         let accurate = self.skin.accurate_text();
         let scale = window.scale_factor();
@@ -123,11 +122,11 @@ impl Widget {
         if bevel.is_none()
             && background.is_none()
             && fill.start == fill.end
-            && !layers[..count].iter().any(|l| !l.hidden)
+            && !layers.iter().any(|l| !l.hidden)
         {
             self.composites.base = None;
         } else {
-            let stamps = layers[..count]
+            let stamps = layers
                 .iter()
                 .enumerate()
                 .map(|(i, l)| Stamp::new(i, l))
@@ -147,7 +146,7 @@ impl Widget {
                         viewport,
                         fill,
                         bevel,
-                        layers: &layers[..count],
+                        layers,
                         accurate,
                         scale,
                         background: self.background.as_ref(),

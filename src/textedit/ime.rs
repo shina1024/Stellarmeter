@@ -1,8 +1,39 @@
 use crate::Widget;
-use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window};
+use gpui::{
+    Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point, px, size,
+};
 use std::ops::Range;
 
+fn window_bounds(rect: Bounds<Pixels>, matrix: tiny_skia::Transform) -> Option<Bounds<Pixels>> {
+    let transformed = tiny_skia::Rect::from_xywh(
+        rect.origin.x.into(),
+        rect.origin.y.into(),
+        rect.size.width.into(),
+        rect.size.height.into(),
+    )?
+    .transform(matrix)?;
+    Some(Bounds::new(
+        point(px(transformed.x()), px(transformed.y())),
+        size(px(transformed.width()), px(transformed.height())),
+    ))
+}
+
 impl Widget {
+    fn field_transform(&self) -> Option<tiny_skia::Transform> {
+        let meter = &self.skin.layers.get(self.skin.focused?)?.meter;
+        let zoom = self.presentation.zoom;
+        Some(meter.content_matrix().post_scale(zoom, zoom))
+    }
+
+    pub(super) fn field_byte_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let mut local = tiny_skia::Point::from_xy(position.x.into(), position.y.into());
+        self.field_transform()?.invert()?.map_point(&mut local);
+        Some(
+            self.field_layout()?
+                .hit(point(px(local.x), px(local.y)), self.active_field()?),
+        )
+    }
+
     fn input_buffer(&self) -> Option<&crate::editor::Buffer> {
         self.active_field().map(|field| &field.state.buffer)
     }
@@ -81,10 +112,9 @@ impl EntityInputHandler for Widget {
         let field = self.active_field()?;
         let span = field.state.buffer.bytes(range);
         let layout = self.field_layout()?;
-        let mut rect =
-            layout.bounds(field.display_index(span.start)..field.display_index(span.end));
+        let mut rect = layout.input_bounds(field, span);
         rect.origin += layout.rect.origin;
-        Some(rect)
+        window_bounds(rect, self.field_transform()?)
     }
 
     fn character_index_for_point(
@@ -94,7 +124,21 @@ impl EntityInputHandler for Widget {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let field = self.active_field()?;
-        let byte = self.field_layout()?.hit(position, field);
+        let byte = self.field_byte_at(position)?;
         Some(field.state.buffer.utf16(0..byte).end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ime_bounds_rotate_about_the_meter_before_zoom() {
+        let rect = Bounds::new(point(px(20.), px(12.)), size(px(1.), px(24.)));
+        let matrix = tiny_skia::Transform::from_row(0., 1., -1., 0., 80., 4.).post_scale(1.5, 1.5);
+        let actual = window_bounds(rect, matrix).unwrap();
+        assert_eq!(actual.origin, point(px(66.), px(36.)));
+        assert_eq!(actual.size, size(px(36.), px(1.5)));
     }
 }

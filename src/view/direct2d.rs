@@ -819,25 +819,6 @@ pub(super) struct Scene<'a> {
     pub background: Option<&'a crate::background::Background>,
 }
 
-fn supported(layer: &Layer) -> bool {
-    layer.hidden
-        || layer
-            .meter
-            .edit
-            .as_ref()
-            .is_none_or(|field| field.state.buffer.marked.is_none())
-}
-
-pub(super) fn prefix(layers: &[Layer]) -> usize {
-    let mut end = layers.iter().take_while(|layer| supported(layer)).count();
-    for (i, layer) in layers[..end].iter().enumerate().rev() {
-        if layer.children.iter().any(|&child| child >= end) {
-            end = i;
-        }
-    }
-    end
-}
-
 pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
     let [width, height] = scene.viewport.map(|v| (v * scene.scale).round() as u32);
     devices.get()?.with_canvas(scene.scale, |canvas| {
@@ -892,7 +873,6 @@ mod tests {
             locale: chrono::Locale::en_US,
         })?;
         prepare(&mut skin);
-        assert!(skin.layers.iter().all(supported));
         render(
             &Devices::default(),
             Scene {
@@ -1241,7 +1221,7 @@ SolidColor=FFFFFF
             now: chrono::Local::now(),
             locale: chrono::Locale::en_US,
         })?;
-        assert_eq!(prefix(&skin.layers), 5);
+        assert_eq!(skin.layers.len(), 5);
         let devices = Devices::default();
         for (event, expected) in [
             (ButtonEvent::Leave, 0),
@@ -1439,15 +1419,25 @@ SolidColor=0000FF
     }
 
     #[test]
-    fn fallback_never_splits_a_mask_from_its_children() -> Result<()> {
-        let ini=Ini::parse(b"[Rainmeter]\n[Base]\nMeter=Image\nW=10\nH=10\n[Mask]\nMeter=Image\nW=12\nH=12\n[Editor]\nMeter=TextEdit\nW=70\nH=18\n[Child]\nMeter=Image\nContainer=Mask\nW=12\nH=12")?;
-        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
-        assert_eq!(prefix(&skin.layers), 4);
-        skin.layers[2].meter.edit.as_mut().unwrap().state.scroll_x = 1.;
-        assert_eq!(prefix(&skin.layers), 4);
-        let field = skin.layers[2].meter.edit.as_mut().unwrap();
-        field.state.buffer.marked = Some(0..0);
-        assert_eq!(prefix(&skin.layers), 1);
+    fn composition_underlines_only_the_marked_run_and_preserves_masked_siblings() -> Result<()> {
+        let meters = "[Mask]\nMeter=Image\nY=90\nW=80\nH=24\nSolidColor=FFFFFF\n[Editor]\nMeter=TextEdit\nW=220\nH=56\nFontFace=Segoe UI\nFontSize=18\nInitialText=AB日本CD\nFontColor=FFFFFF\nCaretColor=00FF00\n[Child]\nMeter=Image\nContainer=Mask\nW=120\nH=24\nSolidColor=FF0000";
+        let plain = render_skin(meters)?;
+        let marked = render_with_fields(meters, |skin| {
+            let field = skin.layers[1].meter.edit.as_mut().unwrap();
+            field.focused_caret = Some(false);
+            field.state.buffer.marked = Some(2.."AB日本".len());
+        })?;
+        let mut changed = 0;
+        for (x, y, pixel) in marked.enumerate_pixels() {
+            if *pixel != plain[(x, y)] {
+                assert!((28..90).contains(&x) && y < 56, "{x},{y}");
+                assert!(pixel.0[1] > pixel.0[0]);
+                changed += 1;
+            }
+        }
+        assert!(changed > 15);
+        assert_eq!(marked[(79, 100)].0, [255, 0, 0, 255]);
+        assert_eq!(marked[(80, 100)].0, [19, 35, 51, 255]);
         Ok(())
     }
 
@@ -1466,7 +1456,6 @@ SolidColor=0000FF
             now: chrono::Local::now(),
             locale: chrono::Locale::en_US,
         })?;
-        assert!(skin.layers.iter().all(supported));
         render(
             &Devices::default(),
             Scene {
@@ -1544,7 +1533,6 @@ ClipString=1
             image::Rgba([200, 30, 10, 255]),
         )));
         skin.layers[1].text = "Long text with ellipsis".into();
-        assert!(skin.layers.iter().all(supported));
         let devices = Devices::default();
         for scale in [1., 1.5, 2.] {
             let image = render(
