@@ -16,8 +16,9 @@ pub struct State {
     pub buffer: Buffer,
     pub tracking: bool,
     pub submitted: bool,
-    pub scroll_lines: usize,
+    pending_scroll: Vec<i32>,
     pub scroll_x: f32,
+    pub scroll_y: f32,
     pub reveal: bool,
     undo: VecDeque<Buffer>,
     redo: VecDeque<Buffer>,
@@ -57,12 +58,26 @@ impl State {
 
     pub fn scroll(&mut self, lines: Option<i32>) {
         if let Some(delta) = lines {
-            self.scroll_lines = self.scroll_lines.saturating_add_signed(delta as isize);
+            if delta == 0 {
+                return;
+            }
+            if let Some(last) = self.pending_scroll.last_mut()
+                && last.signum() == delta.signum()
+            {
+                *last = last.saturating_add(delta);
+            } else {
+                self.pending_scroll.push(delta);
+            }
         } else {
             self.scroll_x = 0.;
-            self.scroll_lines = 0;
+            self.scroll_y = 0.;
+            self.pending_scroll.clear();
         }
         self.reveal = false;
+    }
+
+    pub fn take_scroll(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.pending_scroll)
     }
 
     pub fn select(&mut self, start: usize, len: usize) {

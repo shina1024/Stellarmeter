@@ -147,7 +147,7 @@ impl Widget {
             if let Kind::String(label) = &meter.kind
                 && let Some(field) = &mut meter.edit
             {
-                let old = (field.state.scroll_x, field.state.scroll_lines);
+                let old = (field.state.scroll_x, field.state.scroll_y);
                 let rect = Bounds::new(
                     point(
                         px(meter.x + meter.padding[0]),
@@ -182,7 +182,7 @@ impl Widget {
                 layout.outer = outer;
                 layout.focused = focused;
                 layout.caret_on = caret_on;
-                if old != (field.state.scroll_x, field.state.scroll_lines) {
+                if old != (field.state.scroll_x, field.state.scroll_y) {
                     layer.revision = layer.revision.wrapping_add(1);
                 }
                 layout.revision = layer.revision;

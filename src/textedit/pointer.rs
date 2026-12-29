@@ -110,9 +110,11 @@ impl Widget {
             return;
         };
         let at = self.logical_point(at);
-        let index = layout.hit(at);
+        let Some(field) = self.active_field() else {
+            return;
+        };
+        let byte = layout.hit(at, field);
         if let Some(field) = self.active_field_mut() {
-            let byte = field.buffer_index(index);
             field.state.buffer.move_caret(byte, extend);
             field.state.moved();
         }

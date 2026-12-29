@@ -650,8 +650,15 @@ impl Canvas<'_> {
                         self.target.SetTransform(&(rotation * matrix));
                     }
                 }
+                let [dx, dy] = m.edit.as_ref().map_or([0., 0.], |field| {
+                    [field.state.scroll_x, field.state.scroll_y]
+                });
                 let clip = (label.editable
-                    && (!label.auto_width || !label.auto_height || label.wrap))
+                    && (!label.auto_width
+                        || !label.auto_height
+                        || label.wrap
+                        || dx != 0.
+                        || dy != 0.))
                     .then_some(D2D_RECT_F {
                         left: rect[0],
                         top: rect[1],
@@ -659,6 +666,7 @@ impl Canvas<'_> {
                         bottom: rect[1] + h,
                     });
                 let focused = m.edit.as_deref().filter(|f| f.focused_caret.is_some());
+                let rect = [rect[0] - dx, rect[1] - dy, w, h];
                 self.clipped(clip, || {
                     if focused.is_some_and(|field| field.placeholder().is_some()) {
                         self.label(label, &layer.text, rect, aa, accurate, None)?;
@@ -813,11 +821,11 @@ pub(super) struct Scene<'a> {
 
 fn supported(layer: &Layer) -> bool {
     layer.hidden
-        || layer.meter.edit.as_ref().is_none_or(|field| {
-            field.state.scroll_x == 0.
-                && field.state.scroll_lines == 0
-                && field.state.buffer.marked.is_none()
-        })
+        || layer
+            .meter
+            .edit
+            .as_ref()
+            .is_none_or(|field| field.state.buffer.marked.is_none())
 }
 
 pub(super) fn prefix(layers: &[Layer]) -> usize {
@@ -1436,6 +1444,9 @@ SolidColor=0000FF
         let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
         assert_eq!(prefix(&skin.layers), 4);
         skin.layers[2].meter.edit.as_mut().unwrap().state.scroll_x = 1.;
+        assert_eq!(prefix(&skin.layers), 4);
+        let field = skin.layers[2].meter.edit.as_mut().unwrap();
+        field.state.buffer.marked = Some(0..0);
         assert_eq!(prefix(&skin.layers), 1);
         Ok(())
     }

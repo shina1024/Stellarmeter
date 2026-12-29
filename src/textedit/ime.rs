@@ -94,7 +94,7 @@ impl EntityInputHandler for Widget {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let field = self.active_field()?;
-        let byte = field.buffer_index(self.field_layout()?.hit(position));
+        let byte = self.field_layout()?.hit(position, field);
         Some(field.state.buffer.utf16(0..byte).end)
     }
 }

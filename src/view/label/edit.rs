@@ -1,10 +1,12 @@
 mod paint;
 use super::{Pass, Row, row::Layout};
 use crate::meter::{Align, Label, Vertical, textedit::Field};
+use crate::view::direct2d::text::EditLayout;
 use gpui::{Bounds, Pixels, Point, Window, point, px, size};
 use std::ops::Range;
 
 pub(crate) struct TextLayout {
+    native: Option<EditLayout>,
     pub rect: Bounds<Pixels>,
     pub outer: [f32; 4],
     pub revision: u64,
@@ -36,6 +38,7 @@ impl TextLayout {
     ) -> Self {
         let w = f32::from(rect.size.width);
         let h = f32::from(rect.size.height);
+        let scroll = field.state.take_scroll();
         let label = field.placeholder().unwrap_or(label);
         let make = |effect| {
             Layout {
@@ -74,6 +77,7 @@ impl TextLayout {
         };
         let align = label.align;
         let mut output = Self {
+            native: EditLayout::new(label, text, field, w, h, &scroll).ok(),
             rect,
             outer: [0.; 4],
             revision: 0,
@@ -93,35 +97,30 @@ impl TextLayout {
         let caret_index = field.display_index(field.state.buffer.caret);
         let caret_row = output.row_at(caret_index);
         let rows = &output.pass.rows;
-        let state = &mut field.state;
-        state.scroll_lines = state.scroll_lines.min(rows.len().saturating_sub(1));
-        if state.reveal {
-            state.scroll_lines = state.scroll_lines.min(caret_row);
-            let mut visible = rows[state.scroll_lines..=caret_row]
-                .iter()
-                .map(Row::height)
-                .sum::<f32>();
-            while state.scroll_lines < caret_row && visible > h {
-                visible -= rows[state.scroll_lines].height();
-                state.scroll_lines += 1;
-            }
-            let caret = rows[caret_row].x(caret_index) + aligned(&rows[caret_row], align, w);
-            let right = (w - 1.).max(0.);
-            state.scroll_x = (caret - right).max(state.scroll_x.min(caret));
-            state.reveal = false;
-        }
-        if rows.iter().all(|row| row.width < w) {
-            state.scroll_x = 0.;
-        }
-        if height <= h {
-            state.scroll_lines = 0;
-        }
-        let scroll_y = rows[..state.scroll_lines]
-            .iter()
-            .map(Row::height)
-            .sum::<f32>()
-            .min((height - h).max(0.));
-        output.pass.origin += point(px(-state.scroll_x), px(-scroll_y));
+        let [dx, dy] = output
+            .native
+            .as_ref()
+            .map(|layout| layout.offset)
+            .unwrap_or_else(|| {
+                let state = &field.state;
+                let mut x = state.scroll_x;
+                let mut y = state.scroll_y;
+                for &lines in &scroll {
+                    y = (y + rows[0].height() * lines as f32).clamp(0., (height - h).max(0.));
+                }
+                if state.reveal {
+                    let row = &rows[caret_row];
+                    let caret = row.x(caret_index) + aligned(row, align, w);
+                    let top = rows[..caret_row].iter().map(Row::height).sum::<f32>();
+                    x = x.min(caret).max(caret + 1. - w);
+                    y = y.min(top).max(top + row.height() - h);
+                }
+                [x.max(0.), y.min(height - h).max(0.)]
+            });
+        field.state.scroll_x = dx;
+        field.state.scroll_y = dy;
+        field.state.reveal = false;
+        output.pass.origin += point(px(-dx), px(-dy));
         for effect in &mut output.effects {
             effect.origin += output.pass.origin;
         }
@@ -162,7 +161,17 @@ impl TextLayout {
         next.closest(x)
     }
 
-    pub fn hit(&self, point: Point<Pixels>) -> usize {
+    pub fn hit(&self, point: Point<Pixels>, field: &Field) -> usize {
+        let local = point - self.rect.origin;
+        if let Some(layout) = &self.native
+            && let Ok(units) = layout.hit(local.x.into(), local.y.into())
+        {
+            return field.state.buffer.bytes(units..units).start;
+        }
+        field.buffer_index(self.fallback_hit(point))
+    }
+
+    fn fallback_hit(&self, point: Point<Pixels>) -> usize {
         let at = point - self.rect.origin - self.pass.origin;
         let mut top = 0.;
         for row in &self.pass.rows {

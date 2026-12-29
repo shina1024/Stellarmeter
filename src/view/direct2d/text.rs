@@ -1,4 +1,5 @@
 mod edit;
+pub(in crate::view) use edit::EditLayout;
 mod effects;
 use super::*;
 use crate::meter::inline::{Inline, Slant};
@@ -133,6 +134,14 @@ struct Formatted {
     ranges: Vec<DWRITE_TEXT_RANGE>,
     gap: f32,
     extra: f32,
+}
+
+fn vertical_offset(label: &Label, gap: f32, extra: f32) -> f32 {
+    -gap - match label.vertical {
+        Vertical::Top => 0.,
+        Vertical::Center => extra * 0.5,
+        Vertical::Bottom => extra,
+    }
 }
 
 fn format(
@@ -357,13 +366,7 @@ impl Canvas<'_> {
                 Align::Right => -label.inset(accurate),
                 Align::Center => 0.,
             };
-            let y = y
-                - gap
-                - match label.vertical {
-                    Vertical::Top => 0.,
-                    Vertical::Center => extra * 0.5,
-                    Vertical::Bottom => extra,
-                };
+            let y = y + vertical_offset(label, gap, extra);
             let edit = field.map(|field| edit::Overlay {
                 field,
                 layout: &layout,
@@ -375,7 +378,7 @@ impl Canvas<'_> {
             }
             let draw = |dx: f32, dy: f32, rgba: u32| -> Result<()> {
                 let brush = self.target.CreateSolidColorBrush(&color(rgba), None)?;
-                let bounds = label.wrap.then_some(D2D_RECT_F {
+                let bounds = (label.wrap && !label.editable).then_some(D2D_RECT_F {
                     left: left + dx,
                     top: top + dy,
                     right: left + width + dx,
