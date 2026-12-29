@@ -228,17 +228,17 @@ impl Graph {
             .then_some(matrix.pre_translate(origin.0, origin.1));
         match &self.kind {
             GraphKind::Lines { stroke, markers } => {
-                if let Some(ink) = markers {
-                    draw::grid(&mut drawing, w, h, hi, *ink, transform)?;
-                }
                 for series in &mut self.series {
                     series.min = lo;
                     series.max = hi;
                 }
+                if let Some(ink) = markers {
+                    self.grid(&mut drawing, w, h, *ink, transform)?;
+                }
                 self.lines(&mut drawing, w, h, stroke, transform)?;
             }
-            GraphKind::Histogram { overlap, images } => {
-                self.histogram(&mut drawing, w, h, *overlap, images)?;
+            GraphKind::Histogram { .. } => {
+                self.histogram(&mut drawing, w, h)?;
             }
         }
         drawing.cache_texture()?;
@@ -248,15 +248,18 @@ impl Graph {
 }
 
 impl Trace {
-    fn fraction(&self, age: usize) -> f32 {
+    fn bar_length(&self, age: usize, extent: f32) -> f32 {
         let v = self.history.get(age).copied().unwrap_or(0.);
         if self.max == self.min {
-            return 1.;
+            return extent;
         }
         if self.max < self.min {
             return 0.;
         }
-        (((v - self.min) * self.scale) / (self.max - self.min)).clamp(0., 1.) as f32
+        let fraction = (v - self.min) / (self.max - self.min);
+        (f64::from(extent) * fraction)
+            .clamp(0., f64::from(extent))
+            .trunc() as f32
     }
 }
 

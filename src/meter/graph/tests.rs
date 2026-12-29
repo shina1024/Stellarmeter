@@ -32,6 +32,45 @@ fn bounds(mesh: &crate::vector::Mesh) -> [f32; 4] {
 }
 
 #[test]
+fn reversed_traces_start_on_the_far_edge_and_end_on_the_newest_sample() -> Result<()> {
+    for (options, horizontal) in [
+        ("GraphStart=Left", false),
+        ("GraphOrientation=Horizontal\nFlip=1", true),
+    ] {
+        let (mut lines, mut values) = graph(false, options)?;
+        for sample in [2., 5., 9.] {
+            values.get_mut("one").unwrap().value = sample;
+            lines.update(&values, (3., 3.))?;
+        }
+        lines.line_paths(3., 3., |_, start, points| {
+            let position = |p: lyon::math::Point| if horizontal { p.y } else { p.x };
+            let level = |p: lyon::math::Point| if horizontal { p.x } else { p.y };
+            assert_eq!(position(start), 3.);
+            assert_eq!(level(start), level(points[0]));
+            assert_eq!(
+                points.iter().copied().map(position).collect::<Vec<_>>(),
+                [2., 1., 0.]
+            );
+            assert!((level(points[2]) - 0.65).abs() < 0.0001);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn histogram_truncates_after_scaling_in_double_precision() -> Result<()> {
+    let (mut hist, mut values) = graph(true, "")?;
+    values.get_mut("one").unwrap().value = 5.99999999;
+    hist.update(&values, (4., 20.))?;
+    assert_eq!(
+        hist.bars(4., 20.).collect::<Vec<_>>(),
+        [(2, [3., 15., 4., 20.]), (0, [3., 9., 4., 15.]),]
+    );
+    Ok(())
+}
+
+#[test]
 fn graph_peaks_use_clipped_miters_unless_bevel_is_requested() -> Result<()> {
     for (join, expected) in [("Miter", -1.55), ("MiterOrBevel", 0.45)] {
         let (mut lines, mut values) = graph(

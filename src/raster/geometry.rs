@@ -50,23 +50,32 @@ pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaIma
     };
     let angle = opts.get("imagerotate").map_or(Ok(0.), |raw| number(raw))?;
     let degrees = angle.rem_euclid(360.);
-    if degrees % 90. != 0.
-        && let Ok(rotated) = crate::view::rotate_image(
+    let grey = crate::section::enabled(opts, "greyscale");
+    let tint = super::color::matrix(opts)?;
+    let arbitrary = degrees % 90. != 0.;
+    if (arbitrary || grey || tint.is_some())
+        && let Ok(filtered) = crate::view::image_effects(
             &pixels,
-            angle as f32,
+            if arbitrary { angle as f32 } else { 0. },
             flip,
-            crate::section::enabled(opts, "greyscale"),
-            super::color::matrix(opts)?,
+            grey,
+            tint,
         )
     {
-        return Ok(rotated);
-    }
-    super::color::adjust(&mut pixels, opts)?;
-    match flip {
-        [true, false] => imageops::flip_horizontal_in_place(&mut pixels),
-        [false, true] => imageops::flip_vertical_in_place(&mut pixels),
-        [true, true] => imageops::rotate180_in_place(&mut pixels),
-        _ => {}
+        if arbitrary {
+            return Ok(filtered);
+        }
+        pixels = filtered;
+    } else {
+        if grey || tint.is_some() {
+            super::color::adjust(&mut pixels, opts)?;
+        }
+        match flip {
+            [true, false] => imageops::flip_horizontal_in_place(&mut pixels),
+            [false, true] => imageops::flip_vertical_in_place(&mut pixels),
+            [true, true] => imageops::rotate180_in_place(&mut pixels),
+            _ => {}
+        }
     }
     match degrees {
         0. => Ok(pixels),

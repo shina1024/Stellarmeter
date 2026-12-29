@@ -1,5 +1,6 @@
 mod bitmap;
-pub(crate) use bitmap::rotate_image;
+mod graph;
+pub(crate) use bitmap::image_effects;
 pub(super) mod text;
 use crate::{
     layer::Layer,
@@ -571,6 +572,7 @@ impl Canvas<'_> {
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
+            Kind::Graph(graph) => self.graph(graph, rect)?,
             Kind::Roundline(line) => {
                 self.roundline(line.path(), m.x + m.w * 0.5, m.y + m.h * 0.5)?
             }
@@ -730,9 +732,18 @@ impl Canvas<'_> {
     }
 }
 
+fn line_join(join: lyon::tessellation::LineJoin) -> D2D1_LINE_JOIN {
+    use lyon::tessellation::LineJoin;
+    match join {
+        LineJoin::MiterClip => D2D1_LINE_JOIN_MITER,
+        LineJoin::Miter => D2D1_LINE_JOIN_MITER_OR_BEVEL,
+        LineJoin::Bevel => D2D1_LINE_JOIN_BEVEL,
+        LineJoin::Round => D2D1_LINE_JOIN_ROUND,
+    }
+}
+
 impl Canvas<'_> {
     fn fixed_stroke(&self, stroke: Option<&ShapeStroke>) -> Result<ID2D1StrokeStyle1> {
-        use lyon::tessellation::LineJoin;
         let mut props = D2D1_STROKE_STYLE_PROPERTIES1 {
             transformType: D2D1_STROKE_TRANSFORM_TYPE_FIXED,
             miterLimit: 10.,
@@ -746,12 +757,7 @@ impl Canvas<'_> {
                 Cap::Square => D2D1_CAP_STYLE_SQUARE,
                 Cap::Triangle => D2D1_CAP_STYLE_TRIANGLE,
             });
-            props.lineJoin = match stroke.join {
-                LineJoin::MiterClip => D2D1_LINE_JOIN_MITER,
-                LineJoin::Miter => D2D1_LINE_JOIN_MITER_OR_BEVEL,
-                LineJoin::Bevel => D2D1_LINE_JOIN_BEVEL,
-                LineJoin::Round => D2D1_LINE_JOIN_ROUND,
-            };
+            props.lineJoin = line_join(stroke.join);
             props.miterLimit = stroke.limit;
             if !stroke.dashes.is_empty() {
                 props.dashStyle = D2D1_DASH_STYLE_CUSTOM;
@@ -783,6 +789,7 @@ pub(super) fn supported(layer: &Layer) -> bool {
                 | Kind::Button(_)
                 | Kind::Bitmap(_)
                 | Kind::Roundline(_)
+                | Kind::Graph(_)
                 | Kind::Rotator(_) => true,
                 Kind::String(label) => !label.editable,
                 _ => false,
@@ -859,6 +866,56 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn histogram_tints_premultiplied_pixels_and_preserves_the_next_meter() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bar.png");
+        RgbaImage::from_pixel(8, 10, image::Rgba([118, 228, 196, 163])).save(&path)?;
+        let image = render_skin(&format!(
+            r#"
+[Value]
+Measure=Calc
+Formula=100
+MaxValue=100
+[Bars]
+Meter=Histogram
+MeasureName=Value
+PrimaryImage={}
+PrimaryImageTint=FF7744
+PrimaryImageAlpha=175
+GraphStart=Left
+SolidColor=233D52
+X=7
+Y=3
+[Line]
+Meter=Line
+MeasureName=Value
+W=10
+H=20
+X=20
+Y=10
+LineColor=FF0000
+LineWidth=2
+HorizontalLines=1
+HorizontalLineColor=00FF00
+[After]
+Meter=Image
+X=40
+Y=10
+W=8
+H=8
+SolidColor=0000FF
+"#,
+            path.display()
+        ))?;
+        assert_eq!(image[(7, 9)].0, [71, 81, 69, 255]);
+        assert_eq!(image[(8, 9)].0, [35, 61, 82, 255]);
+        assert_eq!(image[(22, 29)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(22, 19)].0, [0, 255, 0, 255]);
+        assert_eq!(image[(43, 14)].0, [0, 0, 255, 255]);
+        Ok(())
     }
 
     #[test]

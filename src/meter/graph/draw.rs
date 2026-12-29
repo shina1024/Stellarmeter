@@ -15,27 +15,89 @@ fn map(value: Point, transform: Option<Transform>) -> Point {
     })
 }
 
-pub(super) fn grid(
-    drawing: &mut Drawing,
-    w: f32,
-    h: f32,
-    high: f64,
-    ink: Fill,
-    transform: Option<Transform>,
-) -> Result<()> {
-    let spacing = (h as u32 / 4).max(2).next_power_of_two();
-    let count = (high as u32) % spacing + 1;
-    let mut builder = Path::builder();
-    for i in 1..=count {
-        let y = h - (i * h as u32 / (count + 1)) as f32 - 0.5;
-        builder.begin(map(point(0., y), transform));
-        builder.line_to(map(point(w - 1., y), transform));
-        builder.end(false);
-    }
-    drawing.stroke(&builder.build(), ink, &StrokeOptions::default())
-}
-
 impl Graph {
+    pub(crate) fn grid_rows(&self, h: f32) -> impl Iterator<Item = f32> {
+        let spacing = (h as u32 / 4).max(2).next_power_of_two();
+        let count = (self.series[0].max as u32) % spacing + 1;
+        (1..=count).map(move |i| h - (i * h as u32 / (count + 1)) as f32 - 0.5)
+    }
+
+    pub(super) fn grid(
+        &self,
+        drawing: &mut Drawing,
+        w: f32,
+        h: f32,
+        ink: Fill,
+        transform: Option<Transform>,
+    ) -> Result<()> {
+        let mut builder = Path::builder();
+        for y in self.grid_rows(h) {
+            builder.begin(map(point(0., y), transform));
+            builder.line_to(map(point(w - 1., y), transform));
+            builder.end(false);
+        }
+        drawing.stroke(&builder.build(), ink, &StrokeOptions::default())
+    }
+
+    pub(crate) fn line_style(&self) -> Option<(&StrokeOptions, Option<Fill>)> {
+        match &self.kind {
+            super::GraphKind::Lines { stroke, markers } => Some((stroke, *markers)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn line_paths(
+        &self,
+        w: f32,
+        h: f32,
+        mut draw: impl FnMut(Fill, Point, &[Point]) -> Result<()>,
+    ) -> Result<()> {
+        let (span, range, reverse, rising) = if self.horizontal {
+            (h as usize, w - 1., self.flip, self.left)
+        } else {
+            (w as usize, h - 1., self.left, self.flip)
+        };
+        if span == 0 {
+            return Ok(());
+        }
+        let mut points = Vec::with_capacity(span);
+        for trace in &self.series {
+            let delta = trace.max - trace.min;
+            let scale = trace.scale * f64::from(range) / delta;
+            points.clear();
+            for age in (0..span).rev() {
+                let value = if delta == 0. {
+                    range
+                } else if delta < 0. {
+                    f32::from(self.horizontal)
+                } else {
+                    let raw = trace.history.get(age).copied().unwrap_or(0.);
+                    (((raw - trace.min) * scale) as f32 + 0.55).clamp(0.55, range + 0.55)
+                };
+                let value = if rising { value } else { range - value + 1. };
+                let pos = if reverse { age } else { span - 1 - age } as f32;
+                let at = |p| {
+                    if self.horizontal {
+                        point(value, p)
+                    } else {
+                        point(p, value)
+                    }
+                };
+                points.push(at(pos));
+            }
+            let mut start = points[0];
+            if reverse {
+                if self.horizontal {
+                    start.y = h;
+                } else {
+                    start.x = w;
+                }
+            }
+            draw(trace.ink, start, &points)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn lines(
         &self,
         out: &mut Drawing,
@@ -44,87 +106,71 @@ impl Graph {
         stroke: &StrokeOptions,
         transform: Option<Transform>,
     ) -> Result<()> {
-        let (span, range) = if self.horizontal {
-            (h as usize, w)
-        } else {
-            (w as usize, h)
-        };
-        for trace in &self.series {
-            let position = |age: usize| {
-                let value = (range - 1.) * trace.fraction(age) + 0.55;
-                if self.horizontal {
-                    point(
-                        if self.left { value } else { w - value },
-                        if self.flip {
-                            age as f32 + 1.
-                        } else {
-                            h - 1. - age as f32
-                        },
-                    )
-                } else {
-                    point(
-                        if self.left {
-                            age as f32 + 1.
-                        } else {
-                            w - 1. - age as f32
-                        },
-                        if self.flip { value } else { h - value },
-                    )
-                }
-            };
+        self.line_paths(w, h, |ink, start, points| {
             let mut path = Path::builder();
-            path.begin(map(position(span - 1), transform));
-            for age in (0..span - 1).rev() {
-                path.line_to(map(position(age), transform));
+            path.begin(map(start, transform));
+            if start != points[0] && points.len() > 1 {
+                path.line_to(map(points[0], transform));
+            }
+            for &p in &points[1..] {
+                path.line_to(map(p, transform));
             }
             path.end(false);
-            out.stroke(&path.build(), trace.ink, stroke)?;
-        }
-        Ok(())
+            out.stroke(&path.build(), ink, stroke)
+        })
     }
 
-    pub(super) fn histogram(
-        &self,
-        out: &mut Drawing,
-        w: f32,
-        h: f32,
-        overlap: Fill,
-        images: &super::images::Images,
-    ) -> Result<()> {
-        let mut primary = VertexBuffers::new();
-        let mut secondary = VertexBuffers::new();
-        let mut both = VertexBuffers::new();
-        let (length, extent) = if self.horizontal { (h, w) } else { (w, h) };
-        for age in 0..length as usize {
-            let a = (self.series[0].fraction(age) * extent).floor();
-            let b = self
-                .series
-                .get(1)
-                .map_or(0., |s| (s.fraction(age) * extent).floor());
-            let shared = a.min(b);
-            let bar = |buffer: &mut VertexBuffers<Point, u16>, low: f32, high: f32| -> Result<()> {
-                if high <= low {
-                    return Ok(());
-                }
-                let (x0, y0, x1, y1) = self.column(w, h, age as f32, low, high);
-                let n = u16::try_from(buffer.vertices.len())?;
-                buffer.vertices.extend([
-                    point(x0, y0),
-                    point(x1, y0),
-                    point(x1, y1),
-                    point(x0, y1),
-                ]);
-                buffer.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
-                Ok(())
-            };
-            bar(&mut primary, shared, a)?;
-            bar(&mut secondary, shared, b)?;
-            bar(&mut both, 0., shared)?;
-        }
-        out.push(images.brush(0, self.series[0].ink), primary);
+    pub(crate) fn bar_brushes(&self) -> Vec<crate::vector::Brush> {
+        let super::GraphKind::Histogram { images, overlap } = &self.kind else {
+            return Vec::new();
+        };
+        let mut brushes = vec![images.brush(0, self.series[0].ink)];
         if let Some(series) = self.series.get(1) {
-            out.push(images.brush(1, series.ink), secondary);
-            out.push(images.brush(2, overlap), both);
+            brushes.push(images.brush(1, series.ink));
+            brushes.push(images.brush(2, *overlap));
+        }
+        brushes
+    }
+
+    pub(crate) fn bars(&self, w: f32, h: f32) -> impl Iterator<Item = (usize, [f32; 4])> + '_ {
+        let (length, extent, reverse) = if self.horizontal {
+            (h as usize, w, self.flip)
+        } else {
+            (w as usize, h, self.left)
+        };
+        (0..length).flat_map(move |i| {
+            let age = if reverse { i } else { length - 1 - i };
+            let a = self.series[0].bar_length(age, extent);
+            let b = self.series.get(1).map_or(0., |s| s.bar_length(age, extent));
+            let shared = a.min(b);
+            [(2, 0., shared), (usize::from(b > a), shared, a.max(b))]
+                .into_iter()
+                .filter_map(move |(index, low, high)| {
+                    if high <= low {
+                        return None;
+                    }
+                    let (l, t, r, b) = self.column(w, h, age as f32, low, high);
+                    Some((index, [l, t, r, b]))
+                })
+        })
+    }
+
+    pub(super) fn histogram(&self, out: &mut Drawing, w: f32, h: f32) -> Result<()> {
+        let mut buffers = [
+            VertexBuffers::new(),
+            VertexBuffers::new(),
+            VertexBuffers::new(),
+        ];
+        for (index, [x0, y0, x1, y1]) in self.bars(w, h) {
+            let buffer = &mut buffers[index];
+            let n = u16::try_from(buffer.vertices.len())?;
+            buffer
+                .vertices
+                .extend([point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)]);
+            buffer.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
+        }
+        for (brush, buffer) in self.bar_brushes().into_iter().zip(buffers) {
+            out.push(brush, buffer);
         }
         Ok(())
     }

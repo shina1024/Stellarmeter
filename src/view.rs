@@ -1,6 +1,6 @@
 mod composite;
 mod direct2d;
-pub(crate) use direct2d::{Devices, rotate_image};
+pub(crate) use direct2d::{Devices, image_effects};
 mod label;
 mod zoom;
 use crate::{

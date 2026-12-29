@@ -2,7 +2,7 @@ use super::*;
 use crate::meter::Fit;
 use gpui::RenderImage;
 
-pub(crate) fn rotate_image(
+pub(crate) fn image_effects(
     pixels: &RgbaImage,
     degrees: f32,
     [horizontal, vertical]: [bool; 2],
@@ -53,7 +53,10 @@ pub(crate) fn rotate_image(
                 &mut rotation,
             );
             let rotation = rotation * Matrix3x2::translation((width - w) * 0.5, (height - h) * 0.5);
-            for m in [flip, rotation] {
+            for m in [Some(flip), (degrees != 0.).then_some(rotation)]
+                .into_iter()
+                .flatten()
+            {
                 let effect = dc.CreateEffect(&CLSID_D2D12DAffineTransform)?;
                 effect.SetInput(0, &source, true);
                 let elements = [m.m11, m.m12, m.m21, m.m22, m.m31, m.m32].map(f32::to_ne_bytes);
