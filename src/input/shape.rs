@@ -24,7 +24,6 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
-        let at = self.logical_point(at);
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };

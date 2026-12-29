@@ -6,7 +6,6 @@ use crate::{
     Widget,
     ini::Options,
     meter::{ButtonEvent, Kind},
-    mouse_actions::MouseActions,
 };
 use gpui::{
     Bounds, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths, FileDropEvent,
@@ -53,6 +52,24 @@ fn drop_screen(window: &Window, position: Point<Pixels>) -> [i32; 2] {
         (f32::from(origin.x + position.x) * scale).round() as i32,
         (f32::from(origin.y + position.y) * scale).round() as i32,
     ]
+}
+
+fn scroll_action(event: &ScrollEvent) -> &'static str {
+    let delta = event.delta.pixel_delta(px(1.));
+    let vertical = if event.modifiers.shift && delta.y == px(0.) {
+        delta.x
+    } else {
+        delta.y
+    };
+    if vertical > px(0.) {
+        "mousescrollupaction"
+    } else if vertical < px(0.) {
+        "mousescrolldownaction"
+    } else if delta.x < px(0.) {
+        "mousescrollrightaction"
+    } else {
+        "mousescrollleftaction"
+    }
 }
 
 fn button_name(button: MouseButton) -> &'static str {
@@ -159,6 +176,17 @@ impl Widget {
             self.field_click(index, e, window, cx);
         }
         let button = button_name(e.button);
+        if e.click_count == 2
+            && self.dispatch(
+                index,
+                &format!("{button}mousedoubleclickaction"),
+                e.position,
+                window,
+                cx,
+            )
+        {
+            return;
+        }
         self.dispatch(
             index,
             &format!("{button}mousedownaction"),
@@ -166,15 +194,6 @@ impl Widget {
             window,
             cx,
         );
-        if e.click_count == 2 {
-            self.dispatch(
-                index,
-                &format!("{button}mousedoubleclickaction"),
-                e.position,
-                window,
-                cx,
-            );
-        }
     }
 
     fn mouse_up(
@@ -200,7 +219,7 @@ impl Widget {
                 cx,
             )
         };
-        if right && (bypass || (!executed && !self.has_right_click_action(index))) {
+        if right && (bypass || (!executed && !self.has_right_click_action(e.position))) {
             cx.stop_propagation();
             crate::desktop::menu::show_skin_menu(
                 self,
@@ -221,36 +240,7 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
-        let delta = e.delta.pixel_delta(px(1.));
-        if let Some(index) = index
-            && self.skin.layers[index].meter.edit.is_some()
-        {
-            let name = self.skin.layers[index].section.name.clone();
-            let lines = if delta.y > px(0.) { -3 } else { 3 };
-            self.field_command(
-                &name,
-                crate::bang::TextEdit::Scroll(Some(lines)),
-                window,
-                cx,
-            );
-            cx.stop_propagation();
-        }
-        let direction = if delta.y > px(0.) {
-            "up"
-        } else if delta.y < px(0.) {
-            "down"
-        } else if delta.x > px(0.) {
-            "right"
-        } else {
-            "left"
-        };
-        self.dispatch(
-            index,
-            &format!("mousescroll{direction}action"),
-            e.position,
-            window,
-            cx,
-        );
+        self.dispatch(index, scroll_action(e), e.position, window, cx);
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,10 +311,19 @@ impl Widget {
         }
         let position = self.logical_point(position);
         let hover = matches!(event, "mouseoveraction" | "mouseleaveaction");
-        let layer = index.and_then(|i| self.skin.layers.get(i));
-        let (name, raw, bounds) = if let Some(layer) = layer
-            && let Some(raw) = layer.mouse_actions.action(&layer.section.options, event)
-        {
+        let target = if hover {
+            index
+                .and_then(|i| self.skin.layers.get(i))
+                .and_then(|layer| {
+                    layer
+                        .mouse_actions
+                        .action(&layer.section.options, event)
+                        .map(|raw| (layer, raw))
+                })
+        } else {
+            mouse::action_at(&self.skin, event, position)
+        };
+        let (name, raw, bounds) = if let Some((layer, raw)) = target {
             (layer.section.name.clone(), raw.to_owned(), layer.bounds())
         } else if hover && index.is_some() {
             return false;
@@ -345,18 +344,13 @@ impl Widget {
         true
     }
 
-    fn has_right_click_action(&self, index: Option<usize>) -> bool {
-        let has = |options: &Options, actions: &MouseActions| {
-            actions.has_action(
-                options,
-                &[
-                    "rightmouseupaction",
-                    "rightmousedownaction",
-                    "rightmousedoubleclickaction",
-                ],
-                true,
-            )
-        };
+    fn has_right_click_action(&self, position: Point<Pixels>) -> bool {
+        let keys = [
+            "rightmouseupaction",
+            "rightmousedownaction",
+            "rightmousedoubleclickaction",
+        ];
+        let position = self.logical_point(position);
         let measure = self.skin.measures.has_mouse_action(&[
             "rightmouseupaction",
             "rightmousedownaction",
@@ -364,10 +358,13 @@ impl Widget {
             "rightmousedragaction",
         ]);
         measure
-            || index
-                .and_then(|index| self.skin.layers.get(index))
-                .is_some_and(|layer| has(&layer.section.options, &layer.mouse_actions))
-            || has(&self.skin.config, &self.skin.mouse_actions)
+            || keys
+                .iter()
+                .any(|key| mouse::action_at(&self.skin, key, position).is_some())
+            || self
+                .skin
+                .mouse_actions
+                .has_action(&self.skin.config, &keys, true)
     }
 
     pub fn run_action(
@@ -874,22 +871,7 @@ pub fn bind_mouse_measure(
         );
     });
     let scrolled = cx.listener(|this, e: &ScrollEvent, window, cx| {
-        let delta = e.delta.pixel_delta(px(1.));
-        let direction = if delta.y > px(0.) {
-            "up"
-        } else if delta.y < px(0.) {
-            "down"
-        } else if delta.x > px(0.) {
-            "right"
-        } else {
-            "left"
-        };
-        this.mouse_measure_event(
-            &format!("mousescroll{direction}action"),
-            e.position,
-            window,
-            cx,
-        );
+        this.mouse_measure_event(scroll_action(e), e.position, window, cx);
     });
     element.child(
         canvas(
@@ -983,7 +965,7 @@ pub fn bind_context(element: Div, cx: &mut Context<Widget>) -> gpui::Stateful<Di
                 if cx.has_active_drag() {
                     return;
                 }
-                if !e.modifiers.control && this.has_right_click_action(None) {
+                if !e.modifiers.control && this.has_right_click_action(e.position) {
                     return;
                 }
                 cx.stop_propagation();

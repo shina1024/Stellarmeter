@@ -16,6 +16,37 @@ use windows::{
 
 static CURSOR_FILES: OnceLock<Mutex<HashMap<PathBuf, isize>>> = OnceLock::new();
 
+pub(super) fn action_at<'a>(
+    skin: &'a crate::skin::Skin,
+    event: &str,
+    position: Point<Pixels>,
+) -> Option<(&'a crate::layer::Layer, &'a str)> {
+    let x = f32::from(position.x).floor();
+    let y = f32::from(position.y).floor();
+    let contains =
+        |[left, top, w, h]: [f32; 4]| x >= left && x < left + w && y >= top && y < top + h;
+    skin.layers
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, layer)| {
+            let command = layer.mouse_actions.action(&layer.section.options, event)?;
+            let m = &layer.meter;
+            let hit = if let crate::meter::Kind::Shape(drawing) = &m.kind {
+                !layer.hidden
+                    && layer
+                        .container
+                        .is_none_or(|p| skin.visible_bounds(p).is_some_and(contains))
+                    && drawing.hitboxes.iter().flatten().any(|&[dx, dy, w, h]| {
+                        contains([m.x + m.padding[0] + dx, m.y + m.padding[1] + dy, w, h])
+                    })
+            } else {
+                skin.visible_bounds(index).is_some_and(contains)
+            };
+            hit.then_some((layer, command))
+        })
+}
+
 fn cursor_setting<'a>(opts: &'a Options, config: &'a Options, key: &str) -> Option<&'a str> {
     opts.get(key)
         .or_else(|| config.get(key))
@@ -203,6 +234,64 @@ pub fn expand_mouse(
 mod tests {
     use super::*;
     use gpui::{point, px};
+
+    #[test]
+    fn overlapping_meters_resolve_each_enabled_action_independently() -> anyhow::Result<()> {
+        let ini = crate::ini::Ini::parse(
+            br#"
+[Rainmeter]
+SkinWidth=200
+SkinHeight=120
+[Base]
+Meter=Image
+W=160
+H=100
+LeftMouseUpAction=base
+MouseScrollRightAction=wheel
+[Middle]
+Meter=Shape
+Shape=Ellipse 70,50,30 | StrokeWidth 0 | Fill Color 00000000
+LeftMouseUpAction=ellipse
+[Top]
+Meter=Image
+W=160
+H=100
+MiddleMouseUpAction=middle
+[Hidden]
+Meter=Image
+W=160
+H=100
+Hidden=1
+LeftMouseUpAction=hidden
+"#,
+        )?;
+        let mut skin = crate::skin::Skin::from_ini(ini, Path::new("."))?;
+        let at = point(px(70.), px(50.));
+        assert_eq!(
+            action_at(&skin, "leftmouseupaction", at).unwrap().1,
+            "ellipse"
+        );
+        assert_eq!(
+            action_at(&skin, "middlemouseupaction", at).unwrap().1,
+            "middle"
+        );
+        assert_eq!(
+            action_at(&skin, "mousescrollrightaction", at).unwrap().1,
+            "wheel"
+        );
+        assert_eq!(
+            action_at(&skin, "leftmouseupaction", point(px(41.), px(21.)))
+                .unwrap()
+                .1,
+            "base"
+        );
+        assert!(action_at(&skin, "leftmouseupaction", point(px(160.), px(50.))).is_none());
+        skin.layers[1]
+            .mouse_actions
+            .apply(crate::mouse_actions::MouseActionMode::Disable, "*");
+        assert_eq!(action_at(&skin, "leftmouseupaction", at).unwrap().1, "base");
+        Ok(())
+    }
 
     #[test]
     fn mouse_pixels_use_the_meter_origin_and_percentages_include_the_last_pixel() {
