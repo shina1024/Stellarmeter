@@ -117,6 +117,7 @@ impl Widget {
     pub fn images(&self) -> Vec<Arc<RenderImage>> {
         self.background
             .iter()
+            .map(|background| &background.image)
             .chain(self.composites.images())
             .chain(self.zoom.images())
             .chain(
@@ -265,12 +266,12 @@ impl Widget {
             first = count;
         } else {
             root = root.bg(paint(self.skin.fill));
-            if let Some(path) = &self.background {
-                root = root.child(img(path.clone()).absolute().top_0().left_0());
+            if let Some(background) = &self.background {
+                root = root.child(img(background.image.clone()).absolute().top_0().left_0());
             }
-        }
-        if let Some(skin_bevel) = self.skin.bevel {
-            root = root.child(bevel(skin_bevel, 0., 0., self.skin.width, self.skin.height));
+            if let Some(skin_bevel) = self.skin.bevel {
+                root = root.child(bevel(skin_bevel, 0., 0., self.skin.width, self.skin.height));
+            }
         }
         for (index, state) in self.skin.layers.iter().enumerate().skip(first) {
             if state.hidden || state.container.is_some() {

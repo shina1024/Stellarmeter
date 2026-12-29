@@ -52,7 +52,7 @@ struct Widget {
     active: bool,
     path: PathBuf,
     locale: Locale,
-    background: Option<Arc<RenderImage>>,
+    background: Option<background::Background>,
     textures: view::Textures,
     composites: view::Composites,
     zoom: view::Zoom,

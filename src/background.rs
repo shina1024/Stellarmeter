@@ -1,24 +1,36 @@
-use crate::{raster, skin::Skin};
+use crate::{meter::ImageSource, raster, skin::Skin};
 use anyhow::{Context, Result};
 use gpui::RenderImage;
 use std::sync::Arc;
 
-pub fn load(skin: &Skin) -> Result<Option<Arc<RenderImage>>> {
+pub struct Background {
+    pub image: Arc<RenderImage>,
+    pub source: Option<ImageSource>,
+}
+
+pub fn load(skin: &Skin) -> Result<Option<Background>> {
     let Some(path) = &skin.background else {
         return Ok(None);
     };
-    let mut pixels = raster::decode(path, false).with_context(|| path.display().to_string())?;
-    if skin.background_tile {
-        pixels = raster::tile(pixels, skin.width.ceil() as u32, skin.height.ceil() as u32)?;
+    let pixels = raster::decode(path, false).with_context(|| path.display().to_string())?;
+    let (w, h) = (skin.width.ceil() as u32, skin.height.ceil() as u32);
+    let (image, source) = if skin.background_tile {
+        (
+            raster::tile(&pixels, w, h)?,
+            Some(ImageSource::Tiled(raster::render(pixels))),
+        )
     } else if let Some(margins) = skin.margins {
-        pixels = raster::stretch(
-            &pixels,
-            skin.width.ceil() as u32,
-            skin.height.ceil() as u32,
-            margins,
-        )?;
-    }
-    Ok(Some(raster::render(pixels)))
+        (
+            raster::stretch(&pixels, w, h, margins)?,
+            Some(ImageSource::Margins(raster::render(pixels), margins)),
+        )
+    } else {
+        (pixels, None)
+    };
+    Ok(Some(Background {
+        image: raster::render(image),
+        source,
+    }))
 }
 
 #[cfg(test)]
@@ -45,7 +57,7 @@ mod tests {
              [A]\nMeter=String\nText=x\n",
         )?;
         let skin = Skin::load(&skin_path)?;
-        let background = load(&skin)?.context("missing background")?;
+        let background = load(&skin)?.context("missing background")?.image;
         let size = background.size(0);
         assert_eq!(size.width.0 as u32, 5);
         assert_eq!(size.height.0 as u32, 4);

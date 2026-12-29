@@ -82,7 +82,7 @@ pub fn render(mut pixels: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new([Frame::new(pixels)]))
 }
 
-pub fn tile(pixels: RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
+pub fn tile(pixels: &RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
     check_size(w, h)?;
     Ok(RgbaImage::from_fn(w, h, |x, y| {
         *pixels.get_pixel(x % pixels.width(), y % pixels.height())
@@ -145,13 +145,13 @@ mod tests {
     #[test]
     fn repeat_and_margins_do_not_scale_the_corners() -> Result<()> {
         let data = RgbaImage::from_fn(3, 3, |x, y| Rgba([x as u8, y as u8, 21, 255]));
-        let repeated = tile(data.clone(), 5, 7)?;
+        let repeated = tile(&data, 5, 7)?;
         assert_eq!(repeated[(4, 6)], data[(1, 0)]);
         let expanded = stretch(&data, 5, 7, [1; 4])?;
         assert_eq!(expanded[(4, 6)], data[(2, 2)]);
         assert_eq!(expanded[(3, 5)], data[(1, 1)]);
         assert!(stretch(&data, 5, 7, [2; 4]).is_err());
-        assert!(tile(data, u32::MAX, 1024).is_err());
+        assert!(tile(&data, u32::MAX, 1024).is_err());
         Ok(())
     }
 }

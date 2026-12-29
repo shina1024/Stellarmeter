@@ -4,7 +4,7 @@ pub(crate) use bitmap::image_effects;
 pub(super) mod text;
 use crate::{
     layer::Layer,
-    meter::{Fill, ImageSource, Kind, RoundlinePath},
+    meter::{Bevel, Fill, ImageSource, Kind, RoundlinePath},
     raster,
     vector::{Brush, Cap, GradientGeometry, Mesh, Primitive, ShapeStroke},
 };
@@ -404,6 +404,48 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    fn bevel(&self, bevel: Bevel, [left, top, r, b]: [f32; 4], antialias: bool) -> Result<()> {
+        let (light, dark) = bevel.colors();
+        let offset = if antialias { 0. } else { 0.5 };
+        let l = left + offset;
+        let t = top + offset;
+        let edges = [
+            (
+                light,
+                [
+                    [l, t, l, b],
+                    [l, t, r, t],
+                    [l + 1., t, l + 1., b - 1.],
+                    [l, t + 1., r - 1., t + 1.],
+                ],
+            ),
+            (
+                dark,
+                [
+                    [l, b, r, b],
+                    [r, t, r, b],
+                    [l + 1., b - 1., r - 1., b - 1.],
+                    [r - 1., t + 1., r - 1., b - 1.],
+                ],
+            ),
+        ];
+        unsafe {
+            for (ink, lines) in edges {
+                let brush = self.target.CreateSolidColorBrush(&color(ink), None)?;
+                for [x1, y1, x2, y2] in lines {
+                    self.target.DrawLine(
+                        Vector2 { x: x1, y: y1 },
+                        Vector2 { x: x2, y: y2 },
+                        &brush,
+                        1.,
+                        None,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn draw(
         &self,
         scene: &Scene<'_>,
@@ -412,7 +454,14 @@ impl Canvas<'_> {
         let [width, height] = scene.viewport;
         self.rectangle(scene.fill, 0., 0., width, height)?;
         if let Some(background) = scene.background {
-            self.image(background, [0., 0., width, height], crate::meter::Fit::Fill)?;
+            self.image(
+                &background.image,
+                background.source.as_ref(),
+                [0., 0., width, height],
+                crate::meter::Fit::Fill,
+            )?;
+        } else if let Some(bevel) = scene.bevel {
+            self.bevel(bevel, [0., 0., width, height], false)?;
         }
         for (index, layer) in scene
             .layers
@@ -569,6 +618,13 @@ impl Canvas<'_> {
             });
         }
         self.rectangle(m.fill, m.x, m.y, m.w, m.h)?;
+        if let Some(bevel) = m.bevel {
+            self.bevel(
+                bevel,
+                [m.x - 2., m.y - 2., m.x + m.w + 2., m.y + m.h + 2.],
+                aa,
+            )?;
+        }
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
@@ -618,17 +674,19 @@ impl Canvas<'_> {
                     );
                 }
             }
-            Kind::Image(pic) => match &pic.source {
-                Some(ImageSource::Masked(image, mask)) => self.masked_image(image, mask, rect)?,
-                Some(ImageSource::Margins(image, margins)) => {
-                    self.margin_image(image, rect, *margins)?
-                }
-                None => {
-                    if let Some(image) = &pic.image {
-                        self.image(image, rect, pic.fit)?;
+            Kind::Image(pic) => {
+                if let Some(image) = &pic.image {
+                    let size = image.size(0);
+                    if pic.source.is_none()
+                        && pic.fit == crate::meter::Fit::Fill
+                        && (w != size.width.0 as f32 || h != size.height.0 as f32)
+                    {
+                        self.margin_image(image, rect, [0; 4])?;
+                    } else {
+                        self.image(image, pic.source.as_ref(), rect, pic.fit)?;
                     }
                 }
-            },
+            }
             Kind::String(label) => {
                 if label.angle != 0. {
                     let x = rect[0]
@@ -772,28 +830,28 @@ impl Canvas<'_> {
 pub(super) struct Scene<'a> {
     pub viewport: [f32; 2],
     pub fill: Fill,
+    pub bevel: Option<Bevel>,
     pub layers: &'a [Layer],
     pub scale: f32,
     pub accurate: bool,
-    pub background: Option<&'a gpui::RenderImage>,
+    pub background: Option<&'a crate::background::Background>,
 }
 
 pub(super) fn supported(layer: &Layer) -> bool {
     layer.hidden
-        || (layer.meter.bevel.is_none()
-            && match &layer.meter.kind {
-                Kind::Solid
-                | Kind::Shape(_)
-                | Kind::Image(_)
-                | Kind::Bar(_)
-                | Kind::Button(_)
-                | Kind::Bitmap(_)
-                | Kind::Roundline(_)
-                | Kind::Graph(_)
-                | Kind::Rotator(_) => true,
-                Kind::String(label) => !label.editable,
-                _ => false,
-            })
+        || match &layer.meter.kind {
+            Kind::Solid
+            | Kind::Shape(_)
+            | Kind::Image(_)
+            | Kind::Bar(_)
+            | Kind::Button(_)
+            | Kind::Bitmap(_)
+            | Kind::Roundline(_)
+            | Kind::Graph(_)
+            | Kind::Rotator(_) => true,
+            Kind::String(label) => !label.editable,
+            _ => false,
+        }
 }
 
 pub(super) fn prefix(layers: &[Layer]) -> usize {
@@ -829,6 +887,7 @@ pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
                     });
                     dc.SetTarget(target);
                     dc.SetTransform(&Matrix3x2::identity());
+                    dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                     dc.EndDraw(None, None)?;
                     prepared?;
                 }
@@ -860,12 +919,57 @@ mod tests {
             Scene {
                 viewport: [256., 256.],
                 fill: skin.fill,
+                bevel: skin.bevel,
                 layers: &skin.layers,
                 scale: 1.,
                 accurate: true,
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn bevels_frame_the_skin_and_the_outside_of_padded_meters() -> Result<()> {
+        let image = render_skin(
+            r#"
+BevelType=1
+BevelColor=FF0000
+BevelColor2=0000FF
+[Raised]
+Meter=Image
+X=8
+Y=12
+W=80
+H=69
+Padding=1,1,2,1
+SolidColor=6984A3
+BevelType=1
+[Inset]
+Meter=Image
+X=108
+Y=12
+W=83
+H=71
+BevelType=2
+[After]
+Meter=Image
+X=220
+Y=35
+W=10
+H=10
+SolidColor=00FF00
+"#,
+        )?;
+        assert_eq!(image[(0, 35)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(1, 35)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(6, 35)].0, [255; 4]);
+        assert_eq!(image[(7, 35)].0, [255; 4]);
+        assert_eq!(image[(8, 35)].0, [105, 132, 163, 255]);
+        assert_eq!(image[(92, 35)].0, [0, 0, 0, 255]);
+        assert_eq!(image[(106, 35)].0, [0, 0, 0, 255]);
+        assert_eq!(image[(192, 35)].0, [255; 4]);
+        assert_eq!(image[(224, 38)].0, [0, 255, 0, 255]);
+        Ok(())
     }
 
     #[test]
@@ -1058,6 +1162,7 @@ SolidColor=FFFFFF
                 Scene {
                     viewport: [32., 32.],
                     fill: skin.fill,
+                    bevel: skin.bevel,
                     layers: &skin.layers,
                     scale: 1.,
                     accurate: true,
@@ -1223,6 +1328,7 @@ SolidColor=0000FF
             Scene {
                 viewport: [240., 54.],
                 fill: Fill::solid(0xff),
+                bevel: None,
                 layers: &skin.layers,
                 scale: 1.,
                 accurate: true,
@@ -1302,6 +1408,7 @@ ClipString=1
                 Scene {
                     viewport: [64., 48.],
                     fill: Fill::solid(0x000000ff),
+                    bevel: None,
                     layers: &skin.layers,
                     scale,
                     accurate: true,

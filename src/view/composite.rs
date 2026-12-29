@@ -57,6 +57,7 @@ struct Base {
     stamps: Vec<Stamp>,
     viewport: [f32; 2],
     fill: crate::meter::Fill,
+    bevel: Option<crate::meter::Bevel>,
     image: Option<Arc<RenderImage>>,
 }
 
@@ -113,13 +114,14 @@ impl Widget {
         let viewport = [self.skin.width, self.skin.height];
         let fill = self.skin.fill;
         let count = super::direct2d::prefix(layers);
-        let background = self.background.as_ref().map(|image| image.id);
+        let background = self.background.as_ref().map(|bg| bg.image.id);
         let accurate = self.skin.accurate_text();
         let scale = window.scale_factor();
-        if self.skin.bevel.is_some()
-            || (background.is_none()
-                && fill.start == fill.end
-                && !layers[..count].iter().any(|l| !l.hidden))
+        let bevel = self.skin.bevel;
+        if bevel.is_none()
+            && background.is_none()
+            && fill.start == fill.end
+            && !layers[..count].iter().any(|l| !l.hidden)
         {
             self.composites.base = None;
         } else {
@@ -133,6 +135,7 @@ impl Widget {
                     && b.scale == scale
                     && b.stamps == stamps
                     && b.fill == fill
+                    && b.bevel == bevel
                     && b.background == background
                     && b.accurate == accurate
             }) {
@@ -141,10 +144,11 @@ impl Widget {
                     super::direct2d::Scene {
                         viewport,
                         fill,
+                        bevel,
                         layers: &layers[..count],
                         accurate,
                         scale,
-                        background: self.background.as_deref(),
+                        background: self.background.as_ref(),
                     },
                 ) {
                     Ok(image) => Some(raster::render(image)),
@@ -160,6 +164,7 @@ impl Widget {
                     stamps,
                     viewport,
                     fill,
+                    bevel,
                     image,
                 });
             }

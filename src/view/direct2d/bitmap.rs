@@ -160,9 +160,29 @@ impl Canvas<'_> {
         ([x, y, w, h], src)
     }
 
-    pub(super) fn image(&self, image: &RenderImage, rect: [f32; 4], fit: Fit) -> Result<()> {
+    pub(super) fn image(
+        &self,
+        image: &RenderImage,
+        source: Option<&ImageSource>,
+        rect: [f32; 4],
+        fit: Fit,
+    ) -> Result<()> {
         if rect[2] <= 0. || rect[3] <= 0. {
             return Ok(());
+        }
+        match source {
+            Some(ImageSource::Masked(image, mask)) => return self.masked_image(image, mask, rect),
+            Some(ImageSource::Margins(image, margins)) => {
+                return self.margin_image(image, rect, *margins);
+            }
+            Some(ImageSource::Tiled(tile)) => {
+                let mut transform = Matrix3x2::identity();
+                unsafe { self.target.GetTransform(&mut transform) };
+                if self.scale != 1. || transform != Matrix3x2::identity() {
+                    return self.tiled_image(tile, rect);
+                }
+            }
+            None => {}
         }
         let (dest, src) = Self::mapping(image, rect, fit);
         self.draw_bitmap(&self.bitmap(image)?, dest, src);
@@ -245,6 +265,29 @@ impl Canvas<'_> {
         }
     }
 
+    fn tiled_image(&self, image: &RenderImage, [x, y, w, h]: [f32; 4]) -> Result<()> {
+        let bitmap = self.bitmap(image)?;
+        let size = image.size(0);
+        let (tw, th) = (size.width.0 as usize, size.height.0 as usize);
+        for dy in (0..h.ceil() as usize).step_by(th) {
+            let height = (h - dy as f32).min(th as f32);
+            for dx in (0..w.ceil() as usize).step_by(tw) {
+                let width = (w - dx as f32).min(tw as f32);
+                self.draw_bitmap(
+                    &bitmap,
+                    [x + dx as f32, y + dy as f32, width, height],
+                    D2D_RECT_F {
+                        left: 0.,
+                        top: 0.,
+                        right: width,
+                        bottom: height,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn margin_image(
         &self,
         image: &RenderImage,
@@ -282,12 +325,7 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    pub(super) fn masked_image(
-        &self,
-        image: &RenderImage,
-        mask: &RenderImage,
-        rect: [f32; 4],
-    ) -> Result<()> {
+    fn masked_image(&self, image: &RenderImage, mask: &RenderImage, rect: [f32; 4]) -> Result<()> {
         let [x, y, w, h] = rect;
         if w <= 0. || h <= 0. {
             return Ok(());

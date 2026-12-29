@@ -12,6 +12,7 @@ use std::{
 mod tests;
 
 pub(crate) enum ImageSource {
+    Tiled(Arc<RenderImage>),
     Masked(Arc<RenderImage>, Arc<RenderImage>),
     Margins(Arc<RenderImage>, [u32; 4]),
 }
@@ -234,7 +235,9 @@ impl Picture {
             ));
             pixels = result;
         } else if tile {
-            pixels = raster::tile(pixels, tw, th)?;
+            let result = raster::tile(&pixels, tw, th)?;
+            source = Some(ImageSource::Tiled(raster::render(pixels)));
+            pixels = result;
         } else if self.fit == Fit::Fill && opts.contains_key("scalemargins") {
             let margins = edges(opts, "scalemargins")?;
             let result = raster::stretch(&pixels, tw, th, margins)?;

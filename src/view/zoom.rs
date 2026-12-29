@@ -30,7 +30,7 @@ impl Stamp {
             accurate: widget.skin.accurate_text(),
             zoom: zoom.to_bits(),
             viewport: [widget.skin.width, widget.skin.height],
-            background: widget.background.as_ref().map(|image| image.id),
+            background: widget.background.as_ref().map(|bg| bg.image.id),
             fill: widget.skin.fill,
             bevel: widget.skin.bevel,
             layers: widget
@@ -105,7 +105,7 @@ fn render_skin(
     if let Some(background) = &widget.background {
         surface::image(
             &mut target,
-            background,
+            &background.image,
             [0., 0., skin.width, skin.height],
             Some(&Fit::Fill),
             matrix,
@@ -173,18 +173,17 @@ impl Widget {
             fonts: cx.global::<Fonts>().0.as_ref(),
             accurate: self.skin.accurate_text(),
         };
-        let native = if self.skin.bevel.is_none()
-            && self.skin.layers.iter().all(super::direct2d::supported)
-        {
+        let native = if self.skin.layers.iter().all(super::direct2d::supported) {
             super::direct2d::render(
                 cx.global::<super::Devices>(),
                 super::direct2d::Scene {
                     viewport: stamp.viewport,
                     fill: stamp.fill,
+                    bevel: stamp.bevel,
                     layers: &self.skin.layers,
                     scale: zoom * window.scale_factor(),
                     accurate: stamp.accurate,
-                    background: self.background.as_deref(),
+                    background: self.background.as_ref(),
                 },
             )
             .ok()
