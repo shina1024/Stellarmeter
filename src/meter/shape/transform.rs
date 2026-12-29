@@ -1,12 +1,17 @@
-use super::{Modifiers, components, gradient::Space, numbers};
+use super::{Modifiers, components, gradient::Space, numbers, value};
+use crate::vector::Primitive;
 use anyhow::{Result, ensure};
 use lyon::{
     algorithms::aabb::bounding_box,
-    math::{Angle, Transform, vector},
+    math::{Transform, vector},
     path::Path,
 };
 
-pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
+pub(super) fn apply(
+    path: Path,
+    attrs: &Modifiers,
+    primitive: Option<&Primitive>,
+) -> Result<(Path, Space)> {
     let bounds = bounding_box(path.iter());
     let names = ["rotate", "scale", "skew", "offset"];
     if !names.iter().any(|key| attrs.contains_key(*key)) {
@@ -18,6 +23,18 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
             },
         ));
     }
+    let half = attrs
+        .get("strokewidth")
+        .map_or(Ok(1.), |raw| value(raw))?
+        .max(0.)
+        * 0.5;
+    let inset = match primitive {
+        Some(Primitive::Line { from, to }) if from != to => {
+            let dir = (*to - *from).normalize();
+            vector(dir.y.abs(), dir.x.abs()) * half
+        }
+        _ => vector(half, half),
+    };
     let mut order = Vec::new();
     if let Some(list) = attrs.get("transformorder") {
         for key in components(list).filter(|key| !key.is_empty()) {
@@ -43,13 +60,8 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
         let Some(raw) = attrs.get(&key) else { continue };
         let fields = numbers(raw)?;
         let args = fields.as_slice();
-        let (op, anchor) = match (key.as_str(), args) {
-            ("rotate", [angle, rest @ ..]) => (Transform::rotation(Angle::degrees(*angle)), rest),
-            ("scale", [x, y, rest @ ..]) => (Transform::scale(*x, *y), rest),
-            ("skew", [x, y, rest @ ..]) => (
-                Transform::new(1., y.to_radians().tan(), x.to_radians().tan(), 1., 0., 0.),
-                rest,
-            ),
+        let anchor = match (key.as_str(), args) {
+            ("rotate", [_, rest @ ..]) | ("scale" | "skew", [_, _, rest @ ..]) => rest,
             ("offset", [x, y, ..]) => {
                 matrix = matrix.then_translate(vector(*x, *y));
                 continue;
@@ -60,13 +72,28 @@ pub(super) fn apply(path: Path, attrs: &Modifiers) -> Result<(Path, Space)> {
             }
         };
         let center = match anchor {
-            [x, y, ..] => bounds.min + vector(*x, *y),
+            [x, y, ..] => bounds.min - inset + vector(*x, *y),
             _ => bounds.center(),
         };
-        matrix = matrix
-            .then_translate(-center.to_vector())
-            .then(&op)
-            .then_translate(center.to_vector());
+        let pivot = windows_numerics::Vector2 {
+            x: center.x,
+            y: center.y,
+        };
+        let mut op = windows_numerics::Matrix3x2::identity();
+        use windows::Win32::Graphics::Direct2D::{D2D1MakeRotateMatrix, D2D1MakeSkewMatrix};
+        match key.as_str() {
+            "rotate" => unsafe { D2D1MakeRotateMatrix(args[0], pivot, &mut op) },
+            "skew" => unsafe { D2D1MakeSkewMatrix(args[0], args[1], pivot, &mut op) },
+            _ => {
+                op.m11 = args[0];
+                op.m22 = args[1];
+                op.m31 = center.x * (1. - args[0]);
+                op.m32 = center.y * (1. - args[1]);
+            }
+        }
+        matrix = matrix.then(&Transform::new(
+            op.m11, op.m12, op.m21, op.m22, op.m31, op.m32,
+        ));
     }
     let path = path.transformed(&matrix);
     let space = Space {

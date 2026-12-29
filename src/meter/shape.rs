@@ -162,7 +162,7 @@ fn primitive<'a>(opts: &'a Options, raw: &'a str) -> Result<Shape<'a>> {
     let mut controls = Vec::new();
     let mut primitive = None;
     let (path, closed) = geometry::build(opts, &kind, args, &mut controls, &mut primitive)?;
-    let (path, space) = transform::apply(path, &attrs)?;
+    let (path, space) = transform::apply(path, &attrs, primitive.as_ref())?;
     let rule = if kind == "path1" {
         FillRule::NonZero
     } else {
@@ -217,13 +217,18 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
     let outline = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
     let (path, joins) =
         segments::outline(path, &controls, closed, attrs.contains_key("strokedashes"));
+    let index = drawing.meshes.len();
+    let mut dashes = Vec::new();
+    let mut offset = 0.;
     if let Some(list) = attrs.get("strokedashes")
         && options.line_width > 0.
     {
-        let offset = attrs
+        offset = attrs
             .get("strokedashoffset")
-            .map_or(Ok(0.), |raw| value(raw))?;
-        let dashed = dashes::cut(&path, numbers(list)?, options.line_width, offset.max(0.))?;
+            .map_or(Ok(0.), |raw| value(raw))?
+            .max(0.);
+        dashes = numbers(list)?;
+        let dashed = dashes::cut(&path, &dashes, options.line_width, offset)?;
         let joins = segments::dashed_joins(&path, &joins, &dashed.path);
         options = options.with_line_cap(stroke.dash.line());
         drawing.stroke_with_joins(&dashed.path, outline, &options, &joins, false)?;
@@ -242,21 +247,29 @@ fn append(drawing: &mut Drawing, opts: &Options, shape: Shape<'_>) -> Result<()>
         }
         options.start_cap = start.line();
         options.end_cap = end.line();
-        let index = drawing.meshes.len();
         drawing.stroke_with_joins(&path, outline, &options, &joins, true)?;
-        if !attrs.contains_key("strokelinejoin")
-            && let Some(primitive) = primitive
-            && let Some(mesh) = drawing.meshes.get_mut(index)
-        {
-            mesh.shape = Some(crate::vector::ShapeGeometry {
-                primitive,
-                transform: space.transform,
-                stroke: Some(options.line_width),
-            });
-        }
         if start == caps::Cap::Triangle || end == caps::Cap::Triangle {
             let brush = space.brush(opts, attrs.get("stroke"), 0x000000ff)?;
             caps::path_caps(&mut *drawing, &path, start, end, options.line_width, brush)?;
+        }
+    }
+    if let Some(primitive) = primitive
+        && let Some((mesh, caps)) = drawing.meshes[index..].split_first_mut()
+    {
+        mesh.shape = Some(crate::vector::ShapeGeometry {
+            primitive,
+            transform: space.transform,
+            stroke: Some(crate::vector::ShapeStroke {
+                width: options.line_width,
+                caps: [stroke.start, stroke.end, stroke.dash],
+                join: options.line_join,
+                limit: options.miter_limit,
+                dashes,
+                offset,
+            }),
+        });
+        for cap in caps {
+            cap.fallback_only = true;
         }
     }
     Ok(())

@@ -7,13 +7,7 @@ use lyon::{
     tessellation::{FillRule, LineCap},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Cap {
-    Flat,
-    Round,
-    Square,
-    Triangle,
-}
+pub(super) use crate::vector::Cap;
 
 impl Cap {
     pub(super) fn line(self) -> LineCap {

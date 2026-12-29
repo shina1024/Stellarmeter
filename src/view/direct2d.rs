@@ -3,9 +3,9 @@ pub(crate) use bitmap::rotate_image;
 pub(super) mod text;
 use crate::{
     layer::Layer,
-    meter::{Fill, ImageSource, Kind},
+    meter::{Fill, ImageSource, Kind, RoundlinePath},
     raster,
-    vector::{Brush, GradientGeometry, Mesh, Primitive},
+    vector::{Brush, Cap, GradientGeometry, Mesh, Primitive, ShapeStroke},
 };
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
@@ -211,6 +211,21 @@ impl Canvas<'_> {
     fn primitive(&self, primitive: &Primitive) -> Result<ID2D1Geometry> {
         unsafe {
             match primitive {
+                Primitive::Line { from, to } => {
+                    let path = self.factory.CreatePathGeometry()?;
+                    let sink = path.Open()?;
+                    sink.BeginFigure(
+                        Vector2 {
+                            x: from.x,
+                            y: from.y,
+                        },
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                    sink.AddLine(Vector2 { x: to.x, y: to.y });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink.Close()?;
+                    Ok(path.cast()?)
+                }
                 Primitive::Rectangle { bounds: b, radii } => {
                     let rect = D2D_RECT_F {
                         left: b.min.x,
@@ -475,6 +490,63 @@ impl Canvas<'_> {
         }
     }
 
+    fn roundline(&self, line: RoundlinePath, cx: f32, cy: f32) -> Result<()> {
+        let radial = |angle: f32, radius: f32| Vector2 {
+            x: angle.cos() * radius + cx,
+            y: angle.sin() * radius + cy,
+        };
+        let end_from = radial(line.end, line.from);
+        let end_to = radial(line.end, line.to);
+        unsafe {
+            let path = self.factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            let brush = self
+                .target
+                .CreateSolidColorBrush(&color(line.color), None)?;
+            if let Some(width) = line.stroke {
+                sink.BeginFigure(end_from, D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(end_to);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                self.target
+                    .DrawGeometry(&path, &brush, width, &self.fixed_stroke(None)?);
+            } else {
+                let degrees = line.sweep_degrees;
+                let clockwise = degrees > 0. || degrees < -359.935;
+                let arc = |point, radius: f32, clockwise| D2D1_ARC_SEGMENT {
+                    point,
+                    size: D2D_SIZE_F {
+                        width: radius.max(0.),
+                        height: radius.max(0.),
+                    },
+                    rotationAngle: degrees,
+                    sweepDirection: if clockwise {
+                        D2D1_SWEEP_DIRECTION_CLOCKWISE
+                    } else {
+                        D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+                    },
+                    arcSize: if degrees.abs() < 180. {
+                        D2D1_ARC_SIZE_SMALL
+                    } else {
+                        D2D1_ARC_SIZE_LARGE
+                    },
+                };
+                let start = line.start + 0.001;
+                let begin = radial(start, line.from);
+                sink.BeginFigure(begin, D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(radial(start, line.to));
+                sink.AddArc(&arc(end_to, line.to, clockwise));
+                sink.AddLine(end_from);
+                sink.AddArc(&arc(begin, line.from, !clockwise));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                self.target.FillGeometry(&path, &brush, None);
+            }
+        }
+        Ok(())
+    }
+
     fn draw_layer(&self, layer: &Layer, accurate: bool, offset: Matrix3x2) -> Result<()> {
         let m = &layer.meter;
         let t = m.matrix;
@@ -499,6 +571,9 @@ impl Canvas<'_> {
         let (w, h) = m.content_size();
         let rect = [m.x + m.padding[0], m.y + m.padding[1], w, h];
         match &m.kind {
+            Kind::Roundline(line) => {
+                self.roundline(line.path(), m.x + m.w * 0.5, m.y + m.h * 0.5)?
+            }
             Kind::Button(button) => self.strip(
                 &button.strip,
                 [rect[0], rect[1], m.w, m.h],
@@ -602,6 +677,9 @@ impl Canvas<'_> {
             self.target
                 .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             for mesh in &drawing.meshes {
+                if mesh.fallback_only {
+                    continue;
+                }
                 self.target.SetTransform(
                     &mesh
                         .shape
@@ -636,14 +714,52 @@ impl Canvas<'_> {
                     }
                 };
                 let geometry = self.geometry(mesh)?;
-                if let Some(width) = mesh.shape.as_ref().and_then(|shape| shape.stroke) {
-                    self.target.DrawGeometry(&geometry, &brush, width, None);
+                if let Some(stroke) = mesh.shape.as_ref().and_then(|shape| shape.stroke.as_ref()) {
+                    self.target.DrawGeometry(
+                        &geometry,
+                        &brush,
+                        stroke.width,
+                        &self.fixed_stroke(Some(stroke))?,
+                    );
                 } else {
                     self.target.FillGeometry(&geometry, &brush, None);
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl Canvas<'_> {
+    fn fixed_stroke(&self, stroke: Option<&ShapeStroke>) -> Result<ID2D1StrokeStyle1> {
+        use lyon::tessellation::LineJoin;
+        let mut props = D2D1_STROKE_STYLE_PROPERTIES1 {
+            transformType: D2D1_STROKE_TRANSFORM_TYPE_FIXED,
+            miterLimit: 10.,
+            ..Default::default()
+        };
+        let mut dashes = None;
+        if let Some(stroke) = stroke {
+            [props.startCap, props.endCap, props.dashCap] = stroke.caps.map(|cap| match cap {
+                Cap::Flat => D2D1_CAP_STYLE_FLAT,
+                Cap::Round => D2D1_CAP_STYLE_ROUND,
+                Cap::Square => D2D1_CAP_STYLE_SQUARE,
+                Cap::Triangle => D2D1_CAP_STYLE_TRIANGLE,
+            });
+            props.lineJoin = match stroke.join {
+                LineJoin::MiterClip => D2D1_LINE_JOIN_MITER,
+                LineJoin::Miter => D2D1_LINE_JOIN_MITER_OR_BEVEL,
+                LineJoin::Bevel => D2D1_LINE_JOIN_BEVEL,
+                LineJoin::Round => D2D1_LINE_JOIN_ROUND,
+            };
+            props.miterLimit = stroke.limit;
+            if !stroke.dashes.is_empty() {
+                props.dashStyle = D2D1_DASH_STYLE_CUSTOM;
+                props.dashOffset = stroke.offset;
+                dashes = Some(stroke.dashes.as_slice());
+            }
+        }
+        unsafe { Ok(self.factory.CreateStrokeStyle(&props, dashes)?) }
     }
 }
 
@@ -666,6 +782,7 @@ pub(super) fn supported(layer: &Layer) -> bool {
                 | Kind::Bar(_)
                 | Kind::Button(_)
                 | Kind::Bitmap(_)
+                | Kind::Roundline(_)
                 | Kind::Rotator(_) => true,
                 Kind::String(label) => !label.editable,
                 _ => false,
@@ -742,6 +859,72 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn roundline_uses_padded_center_and_signed_sweep() -> Result<()> {
+        let image = render_skin(
+            r#"
+[Value]
+Measure=Calc
+Formula=25
+MaxValue=100
+[Ring]
+Meter=Roundline
+MeasureName=Value
+W=80
+H=100
+Padding=20,0,0,0
+LineStart=25
+LineLength=40
+RotationAngle=(-2*PI)
+LineColor=00FF00
+Solid=1
+AntiAlias=1
+[Hand]
+Meter=Roundline
+MeasureName=Value
+W=100
+H=100
+LineStart=4
+ControlStart=1
+StartShift=24
+LineLength=38
+LineWidth=4
+RotationAngle=(2*PI)
+LineColor=FF0000
+"#,
+        )?;
+        let bg = [19, 35, 51, 255];
+        assert_eq!(image[(73, 27)].0, [0, 255, 0, 255]);
+        assert_eq!(image[(65, 35)].0, bg);
+        assert_eq!(image[(73, 73)].0, bg);
+        assert_eq!(image[(50, 58)].0, bg);
+        assert_eq!(image[(50, 61)].0, [255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn transformed_ticks_use_stroke_bounds_and_preserve_dash_gaps() -> Result<()> {
+        let image = render_skin(
+            r#"
+[Ticks]
+Meter=Shape
+W=100
+H=100
+Shape=Line 50,10,50,20 | StrokeWidth 6 | Stroke Color FF0000 | Rotate 180,0,40
+Shape2=Line 10,40,90,40 | StrokeWidth 4 | Stroke Color 00FF00 | StrokeDashes 2,2
+Shape3=Line 10,60,90,60 | StrokeWidth 8 | Stroke Color FFFFFF80 | StrokeEndCap Triangle
+"#,
+        )?;
+        let bg = [19, 35, 51, 255];
+        assert_eq!(image[(44, 85)].0, [255, 0, 0, 255]);
+        assert_eq!(image[(50, 85)].0, bg);
+        assert_eq!(image[(13, 40)].0, [0, 255, 0, 255]);
+        assert_eq!(image[(21, 40)].0, bg);
+        assert_eq!(image[(91, 60)], image[(88, 60)]);
+        assert_ne!(image[(91, 60)].0, bg);
+        Ok(())
     }
 
     #[test]

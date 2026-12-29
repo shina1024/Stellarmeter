@@ -135,7 +135,7 @@ pub(super) fn build<'a>(
             "unknown Combine modifier {key}"
         );
     }
-    let (path, space) = transform::apply(path(result), &transform)?;
+    let (path, space) = transform::apply(path(result), &transform, None)?;
     Ok(Shape {
         primitive: operands.map(|ops| Primitive::Combined(ops.into())),
         path,

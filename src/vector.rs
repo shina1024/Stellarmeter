@@ -59,6 +59,10 @@ impl Brush {
 
 #[derive(Clone)]
 pub enum Primitive {
+    Line {
+        from: Point,
+        to: Point,
+    },
     Rectangle {
         bounds: lyon::math::Box2D,
         radii: Vector,
@@ -79,10 +83,29 @@ pub struct Operand {
 pub struct ShapeGeometry {
     pub primitive: Primitive,
     pub transform: lyon::math::Transform,
-    pub stroke: Option<f32>,
+    pub stroke: Option<ShapeStroke>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Cap {
+    #[default]
+    Flat,
+    Round,
+    Square,
+    Triangle,
+}
+
+pub struct ShapeStroke {
+    pub width: f32,
+    pub caps: [Cap; 3],
+    pub join: LineJoin,
+    pub limit: f32,
+    pub dashes: Vec<f32>,
+    pub offset: f32,
 }
 
 pub struct Mesh {
+    pub fallback_only: bool,
     pub shape: Option<ShapeGeometry>,
     pub geometry: VertexBuffers<Point, u16>,
     pub brush: Brush,
@@ -107,6 +130,7 @@ impl Drawing {
         let brush = brush.into();
         if !geometry.indices.is_empty() && (self.hitboxes.is_some() || brush.visible()) {
             self.meshes.push(Mesh {
+                fallback_only: false,
                 brush,
                 geometry,
                 shape: None,

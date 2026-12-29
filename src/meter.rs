@@ -8,6 +8,7 @@ pub(crate) use strip::Strip;
 mod picture;
 mod rotation;
 mod roundline;
+pub(crate) use roundline::RoundlinePath;
 mod shape;
 mod strip;
 pub(crate) use picture::ImageSource;

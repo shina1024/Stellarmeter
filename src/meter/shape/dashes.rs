@@ -10,7 +10,7 @@ pub(super) struct Dashed {
     pub zero_tangents: Vec<Option<Vector>>,
 }
 
-pub(super) fn cut(path: &Path, pattern: Vec<f32>, width: f32, offset: f32) -> Result<Dashed> {
+pub(super) fn cut(path: &Path, pattern: &[f32], width: f32, offset: f32) -> Result<Dashed> {
     ensure!(
         !pattern.is_empty() && pattern.len().is_multiple_of(2),
         "expected dash-gap pairs"

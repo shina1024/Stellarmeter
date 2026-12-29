@@ -23,8 +23,15 @@ pub(super) fn build(
             let fields: Vec<_> = components(args).collect();
             ensure!(fields.len() >= 4, "missing {kind} coordinates");
             let mut builder = Path::builder().with_svg();
-            builder.move_to(point(value(fields[0])?, value(fields[1])?));
+            let from = point(value(fields[0])?, value(fields[1])?);
+            builder.move_to(from);
             let closed = segment(&mut builder, kind, &fields[2..], true)?;
+            if kind == "line" {
+                *primitive = Some(Primitive::Line {
+                    from,
+                    to: builder.current_position(),
+                });
+            }
             if closed {
                 builder.close();
             }

@@ -14,22 +14,30 @@ use std::{
 pub struct Roundline {
     rotation: Rotation,
     control_angle: bool,
-    shifted_start: (f32, f32),
-    shifted_length: (f32, f32),
+    shifted_start: (f64, f64),
+    shifted_length: (f64, f64),
     width: f32,
     solid: bool,
     anti_alias: bool,
     color: Fill,
-    last: Option<f32>,
+    last: Option<f64>,
     pub drawing: Arc<Drawing>,
+}
+
+pub(crate) struct RoundlinePath {
+    pub from: f32,
+    pub to: f32,
+    pub start: f32,
+    pub end: f32,
+    pub sweep_degrees: f32,
+    pub stroke: Option<f32>,
+    pub color: u32,
 }
 
 impl Roundline {
     pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
-        let read = |key: &str, default: f32| -> Result<f32> {
-            let n = opts
-                .get(key)
-                .map_or(Ok(f64::from(default)), |raw| number(raw))? as f32;
+        let read = |key: &str, default: f64| -> Result<f64> {
+            let n = opts.get(key).map_or(Ok(default), |raw| number(raw))?;
             ensure!(n.abs() <= 1_000_000., "invalid {key}");
             Ok(n)
         };
@@ -41,8 +49,12 @@ impl Roundline {
                 Ok(0.)
             }
         };
+        let mut rotation = Rotation::parse(opts, values)?;
+        if !opts.contains_key("rotationangle") {
+            rotation.sweep = 62_832. / 10_000.;
+        }
         Ok(Self {
-            rotation: Rotation::parse(opts, values)?,
+            rotation,
             control_angle: crate::section::enabled_or(opts, "controlangle", true),
             shifted_start: (
                 read("linestart", -1.)?,
@@ -52,7 +64,7 @@ impl Roundline {
                 read("linelength", 20.)?,
                 shift("controllength", "lengthshift")?,
             ),
-            width: read("linewidth", 1.)?,
+            width: read("linewidth", 1.)? as f32,
             solid: enabled("solid"),
             anti_alias: enabled("antialias"),
             color: Fill::solid(color(opts, "linecolor", 0x000000ff)?),
@@ -61,25 +73,49 @@ impl Roundline {
         })
     }
 
+    pub(crate) fn path(&self) -> RoundlinePath {
+        self.path_at(self.last.unwrap_or(0.))
+    }
+
+    fn path_at(&self, fraction: f64) -> RoundlinePath {
+        let radius = |(base, shift): (f64, f64)| (base + fraction * shift) as f32;
+        let start = self.rotation.start as f32;
+        let sweep = self.rotation.sweep as f32;
+        let factor = if self.control_angle { fraction } else { 1. };
+        let end = if self.solid {
+            start + (sweep * factor as f32).clamp(-TAU, TAU)
+        } else {
+            (self.rotation.start + self.rotation.sweep * factor) as f32
+        };
+        RoundlinePath {
+            from: radius(self.shifted_start),
+            to: radius(self.shifted_length),
+            start,
+            end,
+            sweep_degrees: (sweep * fraction as f32).clamp(-TAU, TAU)
+                * (180. / std::f32::consts::PI),
+            stroke: (!self.solid).then_some(self.width),
+            color: self.color.start,
+        }
+    }
+
     pub fn update(&mut self, values: &Readings, (w, h): (f32, f32)) -> Result<bool> {
-        let fraction = self.rotation.fraction(values) as f32;
+        let fraction = self.rotation.fraction(values);
         if self.last == Some(fraction) {
             return Ok(false);
         }
-        let radius = |(base, shift): (f32, f32)| base + fraction * shift;
-        let a = radius(self.shifted_start);
-        let b = radius(self.shifted_length);
+        let path = self.path_at(fraction);
+        let (a, b) = (path.from, path.to);
         let origin = point(w / 2., h / 2.);
-        let sweep = self.rotation.sweep as f32 * if self.control_angle { fraction } else { 1. };
         let mut drawing = Drawing {
             anti_alias: self.anti_alias,
             ..Drawing::default()
         };
         if self.solid {
-            let ring = sector(origin, self.rotation.start as f32, sweep, a, b);
+            let ring = sector(origin, path.start, path.end - path.start, a, b);
             drawing.fill(&ring, self.color, FillRule::EvenOdd)?;
         } else {
-            let (sin, cos) = (self.rotation.start as f32 + sweep).sin_cos();
+            let (sin, cos) = path.end.sin_cos();
             let dir = vector(cos, sin);
             let mut builder = Path::builder();
             builder.begin(origin + dir * a);
