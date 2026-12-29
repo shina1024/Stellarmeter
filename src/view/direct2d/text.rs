@@ -7,8 +7,17 @@ use windows::{
     core::{HSTRING, w},
 };
 
+fn family_index(fonts: &IDWriteFontCollection, family: &HSTRING) -> Result<Option<u32>> {
+    let mut index = 0;
+    let mut found = Default::default();
+    unsafe { fonts.FindFamilyName(family, &mut index, &mut found)? };
+    Ok(found.as_bool().then_some(index))
+}
+
 fn apply_inline(
     factory: &IDWriteFactory,
+    system: &IDWriteFontCollection,
+    local: Option<&IDWriteFontCollection>,
     layout: &IDWriteTextLayout,
     inline: &Inline,
     text: &str,
@@ -29,7 +38,16 @@ fn apply_inline(
         ranges.push(range);
         unsafe {
             if let Some(face) = &style.face {
-                layout.SetFontFamilyName(&HSTRING::from(face), range)?;
+                let family = HSTRING::from(face);
+                if let Some(local) = local {
+                    let collection = if family_index(local, &family)?.is_some() {
+                        local
+                    } else {
+                        system
+                    };
+                    layout.SetFontCollection(collection, range)?;
+                }
+                layout.SetFontFamilyName(&family, range)?;
             }
             if let Some(size) = style.size {
                 layout.SetFontSize(size, range)?;
@@ -107,27 +125,52 @@ fn format(
     height: f32,
     emulate_gdi: bool,
 ) -> Result<Formatted> {
-    let family = HSTRING::from(&label.face);
-    let weight = DWRITE_FONT_WEIGHT(i32::from(label.weight));
-    let style = if label.italic {
+    let mut family = HSTRING::from(&label.face);
+    let mut weight = DWRITE_FONT_WEIGHT(i32::from(label.weight));
+    let mut style = if label.italic {
         DWRITE_FONT_STYLE_ITALIC
     } else {
         DWRITE_FONT_STYLE_NORMAL
     };
-    let stretch = DWRITE_FONT_STRETCH_NORMAL;
+    let mut stretch = DWRITE_FONT_STRETCH_NORMAL;
     let utf16: Vec<_> = text.encode_utf16().collect();
     unsafe {
+        let mut system = None;
+        factory.GetSystemFontCollection(&mut system, false)?;
+        let system = system.context("missing system font collection")?;
+        let local = crate::fonts::direct_write::collection();
+        let (fonts, index) = if let Some(index) = family_index(&system, &family)? {
+            (&system, index)
+        } else if let Some(local) = &local
+            && let Some((index, face)) = crate::fonts::direct_write::win32_face(&label.face)
+        {
+            let names = local.GetFontFamily(index)?.GetFamilyNames()?;
+            let len = names.GetStringLength(0)? as usize;
+            let mut name = vec![0; len + 1];
+            names.GetString(0, &mut name)?;
+            family = HSTRING::from_wide(&name[..len]);
+            if !label.explicit_weight {
+                let base = face.GetWeight();
+                weight = match (weight, base) {
+                    (DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL) => DWRITE_FONT_WEIGHT_BOLD,
+                    (DWRITE_FONT_WEIGHT_BOLD, w) if w.0 < 800 => DWRITE_FONT_WEIGHT(w.0 + 100),
+                    _ => base,
+                };
+            }
+            if face.GetStyle() != DWRITE_FONT_STYLE_NORMAL {
+                style = face.GetStyle();
+            }
+            stretch = face.GetStretch();
+            (local, index)
+        } else if let Some(local) = &local
+            && let Some(index) = family_index(local, &family)?
+        {
+            (local, index)
+        } else {
+            bail!("font unavailable to DirectWrite: {}", label.face);
+        };
         let format =
-            factory.CreateTextFormat(&family, None, weight, style, stretch, label.size, w!(""))?;
-        let fonts = format.GetFontCollection()?;
-        let mut index = 0;
-        let mut found = Default::default();
-        fonts.FindFamilyName(&family, &mut index, &mut found)?;
-        anyhow::ensure!(
-            found.as_bool(),
-            "font unavailable to DirectWrite: {}",
-            label.face
-        );
+            factory.CreateTextFormat(&family, fonts, weight, style, stretch, label.size, w!(""))?;
         let font = fonts
             .GetFontFamily(index)?
             .GetFirstMatchingFont(weight, stretch, style)?;
@@ -176,7 +219,14 @@ fn format(
                 },
             )?;
         }
-        let ranges = apply_inline(factory, &layout, &label.inline, text)?;
+        let ranges = apply_inline(
+            factory,
+            &system,
+            local.as_ref(),
+            &layout,
+            &label.inline,
+            text,
+        )?;
         if label.wrap {
             let mut lines = [DWRITE_LINE_METRICS::default(); 2];
             let mut count = 0;
