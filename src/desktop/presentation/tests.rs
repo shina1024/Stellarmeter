@@ -113,6 +113,24 @@ fn default_window_position_and_anchor_are_parsed() -> anyhow::Result<()> {
 }
 
 #[test]
+fn layout_zoom_preserves_inheritance_and_explicit_overrides() {
+    let mut state = Presentation::new(Flags::default());
+    let skin = crate::ini::Options::from([("defaultzoom".into(), "150".into())]);
+    state.configure(&skin);
+    state.zoom = 1.25;
+    assert!(!state.layout_options().contains_key("zoom"));
+    for (raw, percent) in [("75", 75), ("(50*3)", 150), ("1", 10), ("600", 500)] {
+        let layout = crate::ini::Options::from([("zoom".into(), raw.into())]);
+        state.apply_layout(&layout, &skin);
+        assert_eq!(state.zoom_override, Some(percent));
+        assert_eq!(state.layout_options()["zoom"], percent.to_string());
+    }
+    state.apply_layout(&crate::ini::Options::new(), &skin);
+    assert_eq!(state.zoom_override, None);
+    assert!(!state.layout_options().contains_key("zoom"));
+}
+
+#[test]
 fn layout_options_override_skin_defaults_before_opening() -> anyhow::Result<()> {
     let mut skin = crate::ini::Options::new();
     skin.insert("defaultdraggable".into(), "1".into());

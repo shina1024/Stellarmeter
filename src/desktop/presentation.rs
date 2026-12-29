@@ -53,7 +53,6 @@ pub struct Presentation {
     pub default_position: Option<Coordinates>,
     pub default_anchor: Option<Coordinates>,
     pub on_hover: OnHover,
-    pub default_zoom: u16,
     pub zoom: f32,
     pub dpi_scale: f32,
     pub zoom_override: Option<u16>,
@@ -111,7 +110,6 @@ impl Presentation {
             default_position: None,
             default_anchor: None,
             on_hover: OnHover::None,
-            default_zoom: 100,
             zoom: 1.0,
             dpi_scale: 1.0,
             zoom_override: None,
@@ -250,6 +248,7 @@ impl Presentation {
                 .filter(|value| value.is_finite())
                 .map(|value| value.trunc() as i32)
         };
+        self.zoom_override = integer("zoom").map(|value| value.clamp(10, 500) as u16);
         if let Some(value) = flag("draggable") {
             self.draggable = value;
         }
@@ -352,12 +351,9 @@ impl Presentation {
         put("alphavalue", self.alpha.to_string());
         put("fadeduration", self.duration.as_millis().to_string());
         put("starthidden", u8::from(!self.visible).to_string());
-        put(
-            "zoom",
-            self.zoom_override
-                .unwrap_or_else(|| (self.zoom * 100.0).round() as u16)
-                .to_string(),
-        );
+        if let Some(zoom) = self.zoom_override {
+            put("zoom", zoom.to_string());
+        }
         options
     }
 
@@ -781,11 +777,7 @@ impl Widget {
         if percent.is_some() && settings.force_default_zoom {
             return Ok(());
         }
-        let zoom = if settings.force_default_zoom {
-            settings.factor(None)
-        } else {
-            percent.unwrap_or(self.presentation.default_zoom) as f32 / 100.0
-        };
+        let zoom = settings.factor(percent);
         if self.presentation.zoom_override == percent && self.presentation.zoom == zoom {
             return Ok(());
         }

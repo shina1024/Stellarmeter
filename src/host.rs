@@ -329,25 +329,8 @@ impl Widget {
     }
 
     pub fn load_persisted_state(&mut self) {
-        let settings = crate::config::zoom_settings();
         let saved = crate::desktop::saved_state(&self.path);
-        let percent = saved.zoom;
-        let skin_default = self
-            .skin
-            .config
-            .get("defaultzoom")
-            .and_then(|raw| crate::formula::number(raw).ok())
-            .filter(|value| value.is_finite())
-            .map(|value| value.trunc().clamp(10., 500.) as u16)
-            .unwrap_or(settings.default_zoom);
-        self.presentation.default_zoom = skin_default;
-        let zoom = if settings.force_default_zoom {
-            settings.factor(None)
-        } else {
-            percent.unwrap_or(skin_default) as f32 / 100.0
-        };
-        self.presentation.zoom_override = percent;
-        self.presentation.zoom = zoom;
+        self.presentation.zoom_override = saved.zoom;
         self.presentation.snap_edges_override = saved.snap_edges;
         if let Some(value) = saved.snap_edges {
             self.presentation.snap_edges = value;
@@ -356,32 +339,16 @@ impl Widget {
         if let Some(value) = saved.auto_select_screen {
             self.presentation.auto_select_screen = value;
         }
-        self.skin.ini.set_zoom_factor(zoom);
+        self.sync_zoom();
     }
 
     pub(crate) fn apply_layout_state(&mut self, layout: &crate::ini::Options) {
         self.presentation.apply_layout(layout, &self.skin.config);
-        let settings = crate::config::zoom_settings();
-        let skin_default = self
-            .skin
-            .config
-            .get("defaultzoom")
-            .and_then(|raw| crate::formula::number(raw).ok())
-            .filter(|value| value.is_finite())
-            .map(|value| value.trunc().clamp(10., 500.) as u16)
-            .unwrap_or(settings.default_zoom);
-        let layout_zoom = layout
-            .get("zoom")
-            .and_then(|raw| crate::formula::number(raw).ok())
-            .filter(|value| value.is_finite())
-            .map(|value| value.trunc().clamp(10., 500.) as u16);
-        let zoom = if settings.force_default_zoom {
-            settings.factor(None)
-        } else {
-            layout_zoom.unwrap_or(skin_default) as f32 / 100.0
-        };
-        self.presentation.default_zoom = skin_default;
-        self.presentation.zoom_override = layout_zoom;
+        self.sync_zoom();
+    }
+
+    fn sync_zoom(&mut self) {
+        let zoom = crate::config::zoom_settings().factor(self.presentation.zoom_override);
         self.presentation.zoom = zoom;
         self.skin.ini.set_zoom_factor(zoom);
     }
