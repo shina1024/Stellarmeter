@@ -756,12 +756,9 @@ impl Canvas<'_> {
                 };
                 let geometry = self.geometry(mesh)?;
                 if let Some(stroke) = mesh.shape.as_ref().and_then(|shape| shape.stroke.as_ref()) {
-                    self.target.DrawGeometry(
-                        &geometry,
-                        &brush,
-                        stroke.width,
-                        &fixed_stroke(self.factory, Some(stroke))?,
-                    );
+                    let style = stroke.style(self.factory)?;
+                    self.target
+                        .DrawGeometry(&geometry, &brush, stroke.width, style.as_deref());
                 } else {
                     self.target.FillGeometry(&geometry, &brush, None);
                 }
@@ -778,6 +775,14 @@ fn line_join(join: lyon::tessellation::LineJoin) -> D2D1_LINE_JOIN {
         LineJoin::Miter => D2D1_LINE_JOIN_MITER_OR_BEVEL,
         LineJoin::Bevel => D2D1_LINE_JOIN_BEVEL,
         LineJoin::Round => D2D1_LINE_JOIN_ROUND,
+    }
+}
+
+impl ShapeStroke {
+    fn style(&self, factory: &ID2D1Factory1) -> Result<Option<ID2D1StrokeStyle1>> {
+        self.custom
+            .then(|| fixed_stroke(factory, Some(self)))
+            .transpose()
     }
 }
 
@@ -885,6 +890,16 @@ mod tests {
                 background: None,
             },
         )
+    }
+
+    #[test]
+    fn implicit_ellipse_outline_uses_the_default_direct2d_style() -> Result<()> {
+        let image = render_skin(
+            "[B]\nMeter=Shape\nX=100\nW=90\nH=60\nShape=Ellipse 45,30,30 | Fill Color 254465",
+        )?;
+        assert_eq!(image[(119, 12)].0, [17, 32, 46, 255]);
+        assert_eq!(image[(119, 13)].0, [8, 14, 20, 255]);
+        Ok(())
     }
 
     #[test]

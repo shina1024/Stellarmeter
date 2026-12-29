@@ -27,7 +27,7 @@ pub(crate) fn stroke_bounds(
     let devices = Devices::current();
     let factory = &devices.get()?.factory;
     let geometry = Geometry::new(factory).primitive(primitive)?;
-    let style = stroke.map(|s| fixed_stroke(factory, Some(s))).transpose()?;
+    let style = stroke.map(|s| s.style(factory)).transpose()?.flatten();
     let matrix = transform.map(affine);
     let matrix = matrix.as_ref().map(std::ptr::from_ref);
     let mut bounds = unsafe {

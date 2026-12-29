@@ -202,6 +202,7 @@ fn append(
         .get("strokedashes")
         .filter(|_| options.line_width > 0.);
     let native_stroke = crate::vector::ShapeStroke {
+        custom: attrs.keys().any(|key| key.starts_with("stroke")),
         width: options.line_width,
         caps: [stroke.start, stroke.end, stroke.dash],
         join: options.line_join,

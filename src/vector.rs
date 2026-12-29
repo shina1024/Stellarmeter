@@ -120,6 +120,7 @@ pub enum Cap {
 }
 
 pub struct ShapeStroke {
+    pub custom: bool,
     pub width: f32,
     pub caps: [Cap; 3],
     pub join: LineJoin,

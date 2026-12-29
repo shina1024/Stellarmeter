@@ -3,7 +3,7 @@ use super::*;
 struct HitGeometry {
     geometry: ID2D1Geometry,
     matrix: Matrix3x2,
-    stroke: Option<(f32, ID2D1StrokeStyle1)>,
+    stroke: Option<(f32, Option<ID2D1StrokeStyle1>)>,
     bounds: D2D_RECT_F,
 }
 
@@ -13,9 +13,13 @@ impl HitGeometry {
         let matrix = Some(std::ptr::from_ref(&self.matrix));
         unsafe {
             let hit = match &self.stroke {
-                Some((width, style)) => self
-                    .geometry
-                    .StrokeContainsPoint(point, *width, style, matrix, tolerance)?,
+                Some((width, style)) => self.geometry.StrokeContainsPoint(
+                    point,
+                    *width,
+                    style.as_deref(),
+                    matrix,
+                    tolerance,
+                )?,
                 None => self.geometry.FillContainsPoint(point, matrix, tolerance)?,
             };
             Ok(hit.as_bool())
@@ -48,13 +52,13 @@ pub(crate) fn shape_mask(
         let stroke = shape
             .stroke
             .as_ref()
-            .map(|s| fixed_stroke(&device.factory, Some(s)).map(|style| (s.width, style)))
+            .map(|s| s.style(&device.factory).map(|style| (s.width, style)))
             .transpose()?;
         let bounds = unsafe {
             match &stroke {
                 Some((width, style)) => geometry.GetWidenedBounds(
                     *width,
-                    style,
+                    style.as_deref(),
                     Some(&matrix),
                     D2D1_DEFAULT_FLATTENING_TOLERANCE,
                 )?,
@@ -93,7 +97,7 @@ pub(crate) fn shape_mask(
             for shape in &shapes {
                 dc.SetTransform(&(shape.matrix * offset));
                 if let Some((width, style)) = &shape.stroke {
-                    dc.DrawGeometry(&shape.geometry, &brush, *width, style);
+                    dc.DrawGeometry(&shape.geometry, &brush, *width, style.as_deref());
                 } else {
                     dc.FillGeometry(&shape.geometry, &brush, None);
                 }
@@ -170,7 +174,7 @@ fn cached_mouse_regions_follow_direct2d_at_integer_points() -> Result<()> {
             let stroke = shape
                 .stroke
                 .as_ref()
-                .map(|s| fixed_stroke(factory, Some(s)).map(|style| (s.width, style)))
+                .map(|s| s.style(factory).map(|style| (s.width, style)))
                 .transpose()?;
             shapes.push(HitGeometry {
                 geometry,
