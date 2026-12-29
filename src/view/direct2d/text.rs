@@ -7,6 +7,23 @@ use windows::{
     core::{HSTRING, w},
 };
 
+fn system_face(factory: &IDWriteFactory, name: &str) -> Result<IDWriteFont> {
+    use windows::Win32::Graphics::Gdi::{
+        ANTIALIASED_QUALITY, DEFAULT_CHARSET, LOGFONTW, VARIABLE_PITCH,
+    };
+    let mut font = LOGFONTW {
+        lfHeight: -12,
+        lfCharSet: DEFAULT_CHARSET,
+        lfQuality: ANTIALIASED_QUALITY,
+        lfPitchAndFamily: VARIABLE_PITCH.0,
+        ..Default::default()
+    };
+    for (dst, unit) in font.lfFaceName[..31].iter_mut().zip(name.encode_utf16()) {
+        *dst = unit;
+    }
+    Ok(unsafe { factory.GetGdiInterop()?.CreateFontFromLOGFONT(&font)? })
+}
+
 fn family_index(fonts: &IDWriteFontCollection, family: &HSTRING) -> Result<Option<u32>> {
     let mut index = 0;
     let mut found = Default::default();
@@ -126,7 +143,11 @@ fn format(
     emulate_gdi: bool,
 ) -> Result<Formatted> {
     let mut family = HSTRING::from(&label.face);
-    let mut weight = DWRITE_FONT_WEIGHT(i32::from(label.weight));
+    let mut weight = if label.bold {
+        DWRITE_FONT_WEIGHT_BOLD
+    } else {
+        DWRITE_FONT_WEIGHT_NORMAL
+    };
     let mut style = if label.italic {
         DWRITE_FONT_STYLE_ITALIC
     } else {
@@ -139,46 +160,45 @@ fn format(
         factory.GetSystemFontCollection(&mut system, false)?;
         let system = system.context("missing system font collection")?;
         let local = crate::fonts::direct_write::collection();
-        let (fonts, index) = if let Some(index) = family_index(&system, &family)? {
-            (&system, index)
+        let (fonts, face) = if let Ok(face) = system_face(factory, &label.face) {
+            (&system, Some(face))
         } else if let Some(local) = &local
-            && let Some((index, face)) = crate::fonts::direct_write::win32_face(&label.face)
+            && family_index(&system, &family)?.is_none()
         {
-            let names = local.GetFontFamily(index)?.GetFamilyNames()?;
+            (local, crate::fonts::direct_write::win32_face(&label.face))
+        } else {
+            (&system, None)
+        };
+        if let Some(face) = face {
+            let names = face.GetFontFamily()?.GetFamilyNames()?;
             let len = names.GetStringLength(0)? as usize;
             let mut name = vec![0; len + 1];
             names.GetString(0, &mut name)?;
             family = HSTRING::from_wide(&name[..len]);
-            if !label.explicit_weight {
-                let base = face.GetWeight();
-                weight = match (weight, base) {
-                    (DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL) => DWRITE_FONT_WEIGHT_BOLD,
-                    (DWRITE_FONT_WEIGHT_BOLD, w) if w.0 < 800 => DWRITE_FONT_WEIGHT(w.0 + 100),
-                    _ => base,
-                };
-            }
+            weight = match (label.bold, face.GetWeight()) {
+                (true, DWRITE_FONT_WEIGHT_NORMAL) => DWRITE_FONT_WEIGHT_BOLD,
+                (true, w) if w.0 < 800 => DWRITE_FONT_WEIGHT(w.0 + 100),
+                (_, base) => base,
+            };
             if face.GetStyle() != DWRITE_FONT_STYLE_NORMAL {
                 style = face.GetStyle();
             }
             stretch = face.GetStretch();
-            (local, index)
-        } else if let Some(local) = &local
-            && let Some(index) = family_index(local, &family)?
-        {
-            (local, index)
-        } else {
-            bail!("font unavailable to DirectWrite: {}", label.face);
-        };
+        }
         let format =
             factory.CreateTextFormat(&family, fonts, weight, style, stretch, label.size, w!(""))?;
-        let font = fonts
-            .GetFontFamily(index)?
-            .GetFirstMatchingFont(weight, stretch, style)?;
-        let mut metrics = DWRITE_FONT_METRICS::default();
-        font.GetMetrics(&mut metrics);
-        let unit = label.size / f32::from(metrics.designUnitsPerEm);
-        let gap = f32::from(metrics.lineGap) * unit;
-        let extra = label.size / 8. - gap;
+        let (gap, extra) = if let Some(index) = family_index(fonts, &family)? {
+            let font = fonts
+                .GetFontFamily(index)?
+                .GetFirstMatchingFont(weight, stretch, style)?;
+            let mut metrics = DWRITE_FONT_METRICS::default();
+            font.GetMetrics(&mut metrics);
+            let unit = label.size / f32::from(metrics.designUnitsPerEm);
+            let gap = f32::from(metrics.lineGap) * unit;
+            (gap, label.size / 8. - gap)
+        } else {
+            (0., 0.)
+        };
         format.SetTextAlignment(match label.align {
             Align::Left if label.justify => DWRITE_TEXT_ALIGNMENT_JUSTIFIED,
             Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -207,17 +227,18 @@ fn format(
         }
         let layout_height = height.max(0.) + if label.wrap { 2. } else { 0. };
         let layout = factory.CreateTextLayout(&utf16, &format, width.max(0.), layout_height)?;
+        let full_range = DWRITE_TEXT_RANGE {
+            startPosition: 0,
+            length: utf16.len() as u32,
+        };
+        if label.explicit_weight {
+            layout.SetFontWeight(DWRITE_FONT_WEIGHT(i32::from(label.weight)), full_range)?;
+        }
         if emulate_gdi {
             let offset = label.size / 6. / 24.;
-            layout.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(
-                offset,
-                offset,
-                0.,
-                DWRITE_TEXT_RANGE {
-                    startPosition: 0,
-                    length: utf16.len() as u32,
-                },
-            )?;
+            layout
+                .cast::<IDWriteTextLayout1>()?
+                .SetCharacterSpacing(offset, offset, 0., full_range)?;
         }
         let ranges = apply_inline(
             factory,

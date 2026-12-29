@@ -873,6 +873,29 @@ mod tests {
     }
 
     #[test]
+    fn win32_family_aliases_resolve_before_weight_and_inline_overrides() -> Result<()> {
+        let render = |options: &str| {
+            render_skin(&format!(
+                "[Title]\nMeter=String\nText=Winter 123\nFontSize=24\nAntiAlias=1\nFontColor=FFEEDD\n{options}"
+            ))
+        };
+        for (options, weight) in [
+            ("FontFace=Segoe UI Light", 300),
+            ("FontFace=Segoe UI Light\nStringStyle=Bold", 400),
+            ("FontFace=Segoe UI Semibold", 600),
+            ("FontFace=Segoe UI Semibold\nFontWeight=400", 400),
+            (
+                "FontFace=Segoe UI Light\nFontWeight=400\nInlineSetting=Weight | 700\nInlinePattern=.+",
+                700,
+            ),
+        ] {
+            let expected = render(&format!("FontFace=Segoe UI\nFontWeight={weight}"))?;
+            assert!(render(options)? == expected, "{options}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn collapsed_rectangle_still_paints_and_offsets_the_next_meter() -> Result<()> {
         let image = render_skin(
             "[Source]\nMeter=Shape\nX=10\nY=10\nShape=Rectangle 0,0,0,0\n[Marker]\nMeter=Image\nX=0R\nY=0R\nW=10\nH=10\nSolidColor=FF0000",

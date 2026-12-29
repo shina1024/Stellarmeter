@@ -46,7 +46,7 @@ pub(crate) mod direct_write {
         loader: IDWriteInMemoryFontFileLoader,
         builder: IDWriteFontSetBuilder1,
         collection: Option<IDWriteFontCollection>,
-        aliases: OnceCell<HashMap<String, (u32, IDWriteFont)>>,
+        aliases: OnceCell<HashMap<String, IDWriteFont>>,
     }
 
     impl Drop for Fonts {
@@ -84,7 +84,7 @@ pub(crate) mod direct_write {
         Ok(None)
     }
 
-    pub fn win32_face(name: &str) -> Option<(u32, IDWriteFont)> {
+    pub fn win32_face(name: &str) -> Option<IDWriteFont> {
         FONTS.with_borrow(|slot| {
             let fonts = slot.as_ref()?;
             let collection = fonts.collection.as_ref()?;
@@ -98,7 +98,7 @@ pub(crate) mod direct_write {
                         if let Ok(font) = family.GetFont(j)
                             && let Ok(Some(name)) = win32_name(&font)
                         {
-                            aliases.entry(name).or_insert((i, font));
+                            aliases.entry(name).or_insert(font);
                         }
                     }
                 }
@@ -214,7 +214,7 @@ mod tests {
         assert!(direct_write::win32_face("Segoe UI").is_some());
         assert!(direct_write::win32_face("Segoe UI Light").is_none());
         direct_write::add(&fs::read(fonts.join("segoeuil.ttf"))?)?;
-        let (_, light) = direct_write::win32_face("segoe ui LIGHT").unwrap();
+        let light = direct_write::win32_face("segoe ui LIGHT").unwrap();
         assert_eq!(unsafe { light.GetWeight() }.0, 300);
         Ok(())
     }

@@ -45,6 +45,7 @@ pub struct Label {
     pub face: String,
     pub size: f32,
     pub weight: u16,
+    pub bold: bool,
     pub explicit_weight: bool,
     pub color: u32,
     pub effect: TextEffect,
@@ -131,13 +132,14 @@ impl Label {
                 .transpose()
         };
         let style = get("stringstyle").to_ascii_lowercase();
+        let bold = style.contains("bold");
         let weight = match opts.get("fontweight") {
             Some(raw) => {
                 let n = number(raw)?;
                 ensure!((1.0..=999.0).contains(&n), "invalid FontWeight");
                 n as u16
             }
-            None if style.contains("bold") => 700,
+            None if bold => 700,
             None => 400,
         };
         let effect_color = || color(opts, "fonteffectcolor", 0xff);
@@ -180,6 +182,7 @@ impl Label {
                 .unwrap_or_else(|| "Arial".into()),
             size: size * (4. / 3.),
             weight,
+            bold,
             explicit_weight: opts.contains_key("fontweight"),
             color: color(opts, "fontcolor", 0xff)?,
             effect,
