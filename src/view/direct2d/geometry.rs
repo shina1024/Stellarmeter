@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::HashMap;
 
+mod hit;
+pub(crate) use hit::shape_mask;
+
 struct Geometry<'a> {
     factory: &'a ID2D1Factory1,
     combined: HashMap<*const crate::vector::Operand, ID2D1Geometry>,

@@ -575,12 +575,35 @@ fn hit_testing_keeps_transparent_geometry_and_signed_origins() -> Result<()> {
     )?;
     assert!(rect.meshes.is_empty());
     assert!(hits(&rect, -12., -4.));
-    assert_eq!(rect.hitboxes.as_deref(), Some(&[[-24., -7., 73., 30.]][..]));
+    assert_eq!(rect.hitboxes.as_deref(), Some(&[[-24., -7., 74., 31.]][..]));
+    assert!(hits(&rect, 49., 23.));
+    assert!(!hits(&rect, 50., 23.));
     let stroke = draw("MouseScrollDownAction=[!Redraw]\nShape=Line 0,10,30,10 | StrokeWidth 4")?;
     assert!(hits(&stroke, 15., 11.));
     assert!(!hits(&stroke, 15., 13.));
     let passive = draw("Shape=Ellipse 10,10,12")?;
     assert!(passive.hitboxes.is_none());
+    Ok(())
+}
+
+#[test]
+fn shape_hits_apply_the_meter_matrix_before_the_shape_offset() -> Result<()> {
+    let drawing = draw(
+        "TransformationMatrix=2;0;0;1;5;0\nLeftMouseUpAction=[!Redraw]\nShape=Rectangle 0,0,10,20 | Offset 30,0 | StrokeWidth 0",
+    )?;
+    assert!(hits(&drawing, 36., 5.));
+    assert!(!hits(&drawing, 66., 5.));
+    Ok(())
+}
+
+#[test]
+fn ellipse_hits_use_integer_mouse_coordinates_at_both_edges() -> Result<()> {
+    let drawing = draw(
+        "MouseOverAction=[!Redraw]\nShape=Ellipse 20,20,10.25 | StrokeWidth 0 | Fill Color 00000000",
+    )?;
+    assert!(hits(&drawing, 30., 20.));
+    assert!(hits(&drawing, 10., 20.));
+    assert!(!hits(&drawing, 30., 24.));
     Ok(())
 }
 

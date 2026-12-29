@@ -44,6 +44,14 @@ impl Drawing {
         if self.hitboxes.is_none() || self.meshes.is_empty() {
             return Ok(());
         }
+        let (mask, x, y) =
+            crate::view::shape_mask(&self.meshes, matrix).or_else(|_| self.mesh_mask(matrix))?;
+        self.hitboxes = Some(regions(&mask, x, y)?);
+        self.meshes.retain(|mesh| mesh.brush.visible());
+        Ok(())
+    }
+
+    fn mesh_mask(&self, matrix: Transform) -> Result<(Mask, f32, f32)> {
         let mut x = f32::INFINITY;
         let mut y = f32::INFINITY;
         let mut right = f32::NEG_INFINITY;
@@ -66,8 +74,6 @@ impl Drawing {
                 mask.fill_path(&path, FillRule::Winding, false, transform);
             }
         }
-        self.hitboxes = Some(regions(&mask, x, y)?);
-        self.meshes.retain(|mesh| mesh.brush.visible());
-        Ok(())
+        Ok((mask, x, y))
     }
 }

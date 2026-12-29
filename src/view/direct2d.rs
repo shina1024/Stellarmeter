@@ -1,6 +1,6 @@
 mod bitmap;
 mod geometry;
-pub(crate) use geometry::stroke_bounds;
+pub(crate) use geometry::{shape_mask, stroke_bounds};
 mod graph;
 mod svg;
 pub(crate) use bitmap::image_effects;
