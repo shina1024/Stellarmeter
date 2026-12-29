@@ -15,6 +15,7 @@ impl Global for Fonts {}
 #[derive(PartialEq)]
 pub(super) struct Stamp {
     index: usize,
+    focused_caret: Option<bool>,
     revision: u64,
     bounds: [f32; 4],
     hidden: bool,
@@ -34,6 +35,7 @@ impl Stamp {
         };
         Self {
             index,
+            focused_caret: m.edit.as_ref().and_then(|field| field.focused_caret),
             revision: layer.revision,
             bounds: [m.x, m.y, m.w, m.h],
             hidden: layer.hidden,
@@ -113,7 +115,7 @@ impl Widget {
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
         let fill = self.skin.fill;
-        let count = super::direct2d::prefix(layers, self.skin.focused);
+        let count = super::direct2d::prefix(layers);
         let background = self.background.as_ref().map(|bg| bg.image.id);
         let accurate = self.skin.accurate_text();
         let scale = window.scale_factor();

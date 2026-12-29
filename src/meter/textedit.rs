@@ -26,6 +26,7 @@ pub(crate) fn system_color(
 
 pub struct Field {
     pub state: State,
+    pub focused_caret: Option<bool>,
     initial: String,
     placeholder: Option<(String, Label)>,
     pub multiline: bool,
@@ -141,6 +142,7 @@ impl Field {
         ensure!(border <= 16384., "invalid FocusBorderWidth");
         let mut field = Self {
             state: State::default(),
+            focused_caret: None,
             initial: get("initialtext").into(),
             placeholder,
             multiline,

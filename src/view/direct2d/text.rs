@@ -1,3 +1,4 @@
+mod edit;
 mod effects;
 use super::*;
 use crate::meter::inline::{Inline, Slant};
@@ -333,8 +334,9 @@ impl Canvas<'_> {
         [x, y, width, height]: [f32; 4],
         aa: bool,
         accurate: bool,
+        field: Option<&crate::meter::textedit::Field>,
     ) -> Result<()> {
-        if text.is_empty() {
+        if text.is_empty() && field.is_none() {
             return Ok(());
         }
         let Formatted {
@@ -362,6 +364,15 @@ impl Canvas<'_> {
                     Vertical::Center => extra * 0.5,
                     Vertical::Bottom => extra,
                 };
+            let edit = field.map(|field| edit::Overlay {
+                field,
+                layout: &layout,
+                origin: [x, y],
+                gap: if text.contains('\n') { 0. } else { gap },
+            });
+            if let Some(edit) = &edit {
+                edit.selection(self)?;
+            }
             let draw = |dx: f32, dy: f32, rgba: u32| -> Result<()> {
                 let brush = self.target.CreateSolidColorBrush(&color(rgba), None)?;
                 let bounds = label.wrap.then_some(D2D_RECT_F {
@@ -393,7 +404,11 @@ impl Canvas<'_> {
                 }
             }
             self.effects(&layout, label, &ranges, [x, y, width, height])?;
-            draw(0., 0., label.color)
+            draw(0., 0., label.color)?;
+            if let Some(edit) = &edit {
+                edit.caret(self, label.size)?;
+            }
+            Ok(())
         }
     }
 }

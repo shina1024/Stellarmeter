@@ -97,10 +97,14 @@ impl Widget {
             }
             let handle = cx.focus_handle();
             let task = cx.spawn_in(window, async move |this, cx| {
+                let blink = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCaretBlinkTime() };
+                if blink == 0 || blink == u32::MAX {
+                    return;
+                }
+                let period = Duration::from_millis(u64::from(blink));
+                let mut wait = period;
                 loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(500))
-                        .await;
+                    cx.background_executor().timer(wait).await;
                     let active = this.update_in(cx, |this, _, cx| {
                         let Some(focus) = &mut this.fields.focus else {
                             return false;
@@ -108,18 +112,12 @@ impl Widget {
                         if focus.index != index {
                             return false;
                         }
-                        if focus.restarted.elapsed() >= Duration::from_millis(450) {
-                            focus.visible = !focus.visible;
-                            let layer = &mut this.skin.layers[index];
-                            if layer
-                                .meter
-                                .edit
-                                .as_ref()
-                                .is_some_and(|field| field.read_only)
-                            {
-                                return true;
-                            }
-                            layer.revision = layer.revision.wrapping_add(1);
+                        let elapsed = focus.restarted.elapsed().as_millis() as u64;
+                        let millis = u64::from(blink);
+                        wait = Duration::from_millis(millis - elapsed % millis);
+                        let visible = (elapsed / millis).is_multiple_of(2);
+                        if focus.visible != visible {
+                            focus.visible = visible;
                             cx.notify();
                         }
                         true
@@ -159,11 +157,18 @@ impl Widget {
                 );
                 let outer = [meter.x, meter.y, meter.w, meter.h];
                 let focused = self.skin.focused == Some(index);
+                if field.state.reveal
+                    && let Some(focus) = self.fields.focus.as_mut().filter(|f| f.index == index)
+                {
+                    focus.visible = true;
+                    focus.restarted = Instant::now();
+                }
                 let caret_on = self
                     .fields
                     .focus
                     .as_ref()
                     .is_some_and(|f| f.index == index && f.visible);
+                field.focused_caret = focused.then_some(caret_on && !field.read_only);
                 if let Some(layout) = self.fields.layouts.get_mut(&layer.section.name)
                     && layout.revision == layer.revision
                     && layout.rect == rect

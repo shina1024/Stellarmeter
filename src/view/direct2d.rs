@@ -631,8 +631,8 @@ impl Canvas<'_> {
                     }
                 }
             }
-            Kind::String(label) => {
-                let label = m.display_label(label);
+            Kind::String(base) => {
+                let label = m.display_label(base);
                 if label.angle != 0. {
                     let x = rect[0]
                         + match label.align {
@@ -658,7 +658,27 @@ impl Canvas<'_> {
                         right: rect[0] + w,
                         bottom: rect[1] + h,
                     });
-                self.clipped(clip, || self.label(label, &layer.text, rect, aa, accurate))?;
+                let focused = m.edit.as_deref().filter(|f| f.focused_caret.is_some());
+                self.clipped(clip, || {
+                    if focused.is_some_and(|field| field.placeholder().is_some()) {
+                        self.label(label, &layer.text, rect, aa, accurate, None)?;
+                        self.label(base, "", rect, aa, accurate, focused)
+                    } else {
+                        self.label(label, &layer.text, rect, aa, accurate, focused)
+                    }
+                })?;
+                if let Some(field) = focused {
+                    unsafe { self.target.SetTransform(&matrix) };
+                    let b = field.border.min(m.w * 0.5).min(m.h * 0.5);
+                    for [x, y, width, height] in [
+                        [m.x, m.y, m.w, b],
+                        [m.x, m.y + m.h - b, m.w, b],
+                        [m.x, m.y + b, b, m.h - 2. * b],
+                        [m.x + m.w - b, m.y + b, b, m.h - 2. * b],
+                    ] {
+                        self.rectangle(Fill::solid(field.border_color), x, y, width, height)?;
+                    }
+                }
             }
             Kind::Bar(bar) => {
                 if let Some(image) = bar.image() {
@@ -793,19 +813,15 @@ pub(super) struct Scene<'a> {
 
 fn supported(layer: &Layer) -> bool {
     layer.hidden
-        || layer
-            .meter
-            .edit
-            .as_ref()
-            .is_none_or(|field| field.state.scroll_x == 0. && field.state.scroll_lines == 0)
+        || layer.meter.edit.as_ref().is_none_or(|field| {
+            field.state.scroll_x == 0.
+                && field.state.scroll_lines == 0
+                && field.state.buffer.marked.is_none()
+        })
 }
 
-pub(super) fn prefix(layers: &[Layer], focused: Option<usize>) -> usize {
-    let mut end = layers
-        .iter()
-        .enumerate()
-        .take_while(|(i, layer)| Some(*i) != focused && supported(layer))
-        .count();
+pub(super) fn prefix(layers: &[Layer]) -> usize {
+    let mut end = layers.iter().take_while(|layer| supported(layer)).count();
     for (i, layer) in layers[..end].iter().enumerate().rev() {
         if layer.children.iter().any(|&child| child >= end) {
             end = i;
@@ -857,12 +873,17 @@ mod tests {
     use crate::{ini::Ini, skin::Skin};
 
     fn render_skin(meters: &str) -> Result<RgbaImage> {
+        render_with_fields(meters, |_| {})
+    }
+
+    fn render_with_fields(meters: &str, prepare: impl FnOnce(&mut Skin)) -> Result<RgbaImage> {
         let ini = Ini::parse(format!("[Rainmeter]\nBackgroundMode=2\nSolidColor=132333\nSkinWidth=256\nSkinHeight=256\n{meters}").as_bytes())?;
         let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
         skin.tick(crate::measure::Clock {
             now: chrono::Local::now(),
             locale: chrono::Locale::en_US,
         })?;
+        prepare(&mut skin);
         assert!(skin.layers.iter().all(supported));
         render(
             &Devices::default(),
@@ -1212,7 +1233,7 @@ SolidColor=FFFFFF
             now: chrono::Local::now(),
             locale: chrono::Locale::en_US,
         })?;
-        assert_eq!(prefix(&skin.layers, None), 5);
+        assert_eq!(prefix(&skin.layers), 5);
         let devices = Devices::default();
         for (event, expected) in [
             (ButtonEvent::Leave, 0),
@@ -1367,6 +1388,38 @@ SolidColor=0000FF
     }
 
     #[test]
+    fn focused_field_uses_directwrite_selection_and_base_font_caret_height() -> Result<()> {
+        let render = |text: &str, start, length| {
+            render_with_fields(
+                &format!(
+                    "[Entry]\nMeter=TextEdit\nX=16\nY=12\nW=360\nH=64\nPadding=6,4,6,4\nFontFace=Segoe UI\nFontSize=23\nFontColor=FFFFEE\nAntiAlias=1\nSolidColor=274466\nSelectionColor=F04489AA\nCaretColor=FFFF00\nFocusBorderWidth=3\nFocusBorderColor=00EEDD99\n{text}"
+                ),
+                |skin| {
+                    let field = skin.layers[0].meter.edit.as_mut().unwrap();
+                    field.state.select(start, length);
+                    field.focused_caret = Some(length == 0);
+                },
+            )
+        };
+        let text = "InitialText=Hello Winter 123";
+        let selected = render(text, 2, 10)?;
+        assert_eq!(selected[(16, 12)].0, [16, 170, 174, 255]);
+        assert_eq!(selected[(59, 17)].0, [72, 68, 108, 255]);
+        assert_eq!(selected[(60, 17)].0, [173, 68, 125, 255]);
+        assert_eq!(selected[(75, 57)].0, [39, 68, 102, 255]);
+        let caret = render(text, 6, 0)?;
+        assert_eq!(caret[(101, 17)].0, [255, 255, 0, 255]);
+        let hint = render(
+            "PlaceholderText=Enter more text\nPlaceholderFontSize=13",
+            0,
+            0,
+        )?;
+        assert_eq!(hint[(22, 56)].0, [201, 208, 26, 255]);
+        assert_eq!(hint[(22, 57)].0, [39, 68, 102, 255]);
+        Ok(())
+    }
+
+    #[test]
     fn unfocused_edit_fields_clip_text_and_use_placeholder_style() -> Result<()> {
         let image = render_skin(
             "[Field]\nMeter=TextEdit\nW=60\nH=32\nInitialText=WWWWWWWW\nFontSize=18\nFontColor=FF0000\n[Hint]\nMeter=TextEdit\nY=45\nW=180\nH=32\nPlaceholderText=Hint\nPlaceholderFontColor=00FF00\nFontSize=18",
@@ -1380,9 +1433,10 @@ SolidColor=0000FF
     #[test]
     fn fallback_never_splits_a_mask_from_its_children() -> Result<()> {
         let ini=Ini::parse(b"[Rainmeter]\n[Base]\nMeter=Image\nW=10\nH=10\n[Mask]\nMeter=Image\nW=12\nH=12\n[Editor]\nMeter=TextEdit\nW=70\nH=18\n[Child]\nMeter=Image\nContainer=Mask\nW=12\nH=12")?;
-        let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
-        assert_eq!(prefix(&skin.layers, None), 4);
-        assert_eq!(prefix(&skin.layers, Some(2)), 1);
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        assert_eq!(prefix(&skin.layers), 4);
+        skin.layers[2].meter.edit.as_mut().unwrap().state.scroll_x = 1.;
+        assert_eq!(prefix(&skin.layers), 1);
         Ok(())
     }
 
