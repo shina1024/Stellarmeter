@@ -83,8 +83,9 @@ enum Channel {
 }
 
 impl Channel {
-    fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_uppercase().as_str() {
+    fn parse(raw: &str, source: &str) -> Self {
+        let raw = raw.trim();
+        match raw.to_ascii_uppercase().as_str() {
             "L" | "FL" | "0" => Self::FrontLeft,
             "R" | "FR" | "1" => Self::FrontRight,
             "C" | "2" => Self::Center,
@@ -93,7 +94,17 @@ impl Channel {
             "BR" | "5" => Self::BackRight,
             "SL" | "6" => Self::SideLeft,
             "SR" | "7" => Self::SideRight,
-            _ => Self::Sum,
+            "" | "SUM" | "AVG" => Self::Sum,
+            _ => {
+                crate::debug::push_log(
+                    "Error",
+                    source.to_owned(),
+                    format!(
+                        "Invalid Channel: '{raw}', must be a number between 0 and 7, or one of: L, R, C, LFE, BL, BR, SL, SR, Sum"
+                    ),
+                );
+                Self::Sum
+            }
         }
     }
 
@@ -128,8 +139,10 @@ enum Kind {
 }
 
 impl Kind {
-    fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
+    fn parse(raw: &str, source: &str) -> Self {
+        let raw = raw.trim();
+        match raw.to_ascii_lowercase().as_str() {
+            "" | "rms" => Self::Rms,
             "peak" => Self::Peak,
             "fft" => Self::Fft,
             "band" => Self::Band,
@@ -140,7 +153,16 @@ impl Kind {
             "devicename" => Self::DeviceName,
             "deviceid" => Self::DeviceId,
             "devicelist" => Self::DeviceList,
-            _ => Self::Rms,
+            _ => {
+                crate::debug::push_log(
+                    "Error",
+                    source.to_owned(),
+                    format!(
+                        "Invalid Type: '{raw}', must be one of: RMS, Peak, FFT, Band, FFTFreq, BandFreq, Format, DeviceStatus, DeviceName, DeviceID, DeviceList"
+                    ),
+                );
+                Self::Rms
+            }
         }
     }
 
@@ -264,13 +286,20 @@ impl AudioLevel {
             .filter(|value| !value.is_empty())
             .map(str::to_ascii_lowercase);
         let port = Port::parse(opts.get("port").map(String::as_str), source);
-        let channel = Channel::parse(opts.get("channel").map_or("", String::as_str));
-        let kind = Kind::parse(opts.get("type").map_or("", String::as_str));
+        let channel = Channel::parse(opts.get("channel").map_or("", String::as_str), source);
+        let kind = Kind::parse(opts.get("type").map_or("", String::as_str), source);
         let fft_idx = parse_index(opts, "fftidx", 0);
         let band_idx = parse_index(opts, "bandidx", 0);
 
         let fft_size_raw = parse_integer(opts, "fftsize", 0);
         let fft_size = if fft_size_raw < 0 || fft_size_raw % 2 != 0 {
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!(
+                    "Invalid FFTSize {fft_size_raw}: must be an even integer >= 0. (powers of 2 work best)"
+                ),
+            );
             0
         } else {
             usize::try_from(fft_size_raw)
@@ -283,12 +312,26 @@ impl AudioLevel {
         } else {
             let overlap = parse_integer(opts, "fftoverlap", 0);
             if overlap < 0 || overlap >= fft_size as i64 {
+                crate::debug::push_log(
+                    "Error",
+                    source.to_owned(),
+                    format!(
+                        "Invalid FFTOverlap {overlap}: must be an integer between 0 and FFTSize({fft_size})."
+                    ),
+                );
                 0
             } else {
                 overlap as usize
             }
         };
         let bands_raw = parse_integer(opts, "bands", 0);
+        if bands_raw < 0 {
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!("AudioLevel: Invalid Bands {bands_raw}: must be an integer >= 0."),
+            );
+        }
         let bands = usize::try_from(bands_raw)
             .ok()
             .filter(|value| *value <= MAX_BANDS)
@@ -1729,6 +1772,81 @@ mod tests {
                 .any(|(source, message)| {
                     source == "audio-level-fallback-test" && message == "Port=Bogus is not valid"
                 })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_options_fall_back_and_log() -> Result<()> {
+        let invalid = AudioLevel::parse(
+            &Options::from([
+                ("fftsize".into(), "-3".into()),
+                ("fftoverlap".into(), "8".into()),
+                ("bands".into(), "-2".into()),
+                ("channel".into(), "Bogus".into()),
+                ("type".into(), "Bogus".into()),
+            ]),
+            "audio-level-validation-test",
+        )?;
+        assert_eq!(invalid.config.fft_size, 0);
+        assert_eq!(invalid.config.fft_overlap, 0);
+        assert_eq!(invalid.config.bands, 0);
+        assert_eq!(invalid.channel, Channel::Sum);
+        assert_eq!(invalid.kind, Kind::Rms);
+
+        let entries = crate::debug::test_log_entries();
+        for expected in [
+            "Invalid FFTSize -3: must be an even integer >= 0. (powers of 2 work best)",
+            "AudioLevel: Invalid Bands -2: must be an integer >= 0.",
+            "Invalid Channel: 'Bogus', must be a number between 0 and 7, or one of: L, R, C, LFE, BL, BR, SL, SR, Sum",
+            "Invalid Type: 'Bogus', must be one of: RMS, Peak, FFT, Band, FFTFreq, BandFreq, Format, DeviceStatus, DeviceName, DeviceID, DeviceList",
+        ] {
+            assert!(
+                entries.iter().any(|(source, message)| {
+                    source == "audio-level-validation-test" && message == expected
+                }),
+                "missing log: {expected}"
+            );
+        }
+        assert!(!entries.iter().any(|(source, message)| {
+            source == "audio-level-validation-test" && message.starts_with("Invalid FFTOverlap")
+        }));
+
+        let odd = AudioLevel::parse(
+            &Options::from([("fftsize".into(), "9".into())]),
+            "audio-level-odd-fftsize-test",
+        )?;
+        assert_eq!(odd.config.fft_size, 0);
+        assert!(crate::debug::test_log_entries().iter().any(|(source, message)| {
+            source == "audio-level-odd-fftsize-test"
+                && message
+                    == "Invalid FFTSize 9: must be an even integer >= 0. (powers of 2 work best)"
+        }));
+
+        let overlap = AudioLevel::parse(
+            &Options::from([
+                ("fftsize".into(), "16".into()),
+                ("fftoverlap".into(), "16".into()),
+            ]),
+            "audio-level-overlap-validation-test",
+        )?;
+        assert_eq!(overlap.config.fft_overlap, 0);
+        assert!(crate::debug::test_log_entries().iter().any(|(source, message)| {
+            source == "audio-level-overlap-validation-test"
+                && message
+                    == "Invalid FFTOverlap 16: must be an integer between 0 and FFTSize(16)."
+        }));
+
+        let defaults = AudioLevel::parse(
+            &Options::from([("channel".into(), "".into()), ("type".into(), "".into())]),
+            "audio-level-empty-options-test",
+        )?;
+        assert_eq!(defaults.channel, Channel::Sum);
+        assert_eq!(defaults.kind, Kind::Rms);
+        assert!(
+            !crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, _)| { source == "audio-level-empty-options-test" })
         );
         Ok(())
     }
