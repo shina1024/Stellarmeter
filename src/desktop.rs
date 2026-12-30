@@ -28,7 +28,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{GetLastError, HWND, POINT, RECT, SetLastError, WIN32_ERROR},
     Graphics::Dwm::{
         DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
@@ -240,6 +240,20 @@ pub(crate) fn set_topmost(window: &Window, topmost: bool) -> Result<()> {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_owner(window: &Window, owner: HWND) -> Result<()> {
+    let hwnd = handle(window)?;
+    // SAFETY: both HWNDs are live top-level windows on this UI thread. For a
+    // top-level window, GWLP_HWNDPARENT changes the owner without transferring ownership.
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        let previous = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0 as isize);
+        if previous == 0 && GetLastError().0 != 0 {
+            return Err(windows::core::Error::from_thread().into());
+        }
     }
     Ok(())
 }

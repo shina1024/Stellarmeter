@@ -89,7 +89,7 @@ fn set_z_order(hwnd: HWND, target: HWND) -> Result<()> {
             0,
             0,
             0,
-            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
         )?;
     }
     Ok(())
@@ -481,6 +481,30 @@ impl Presentation {
 
     pub(crate) fn is_topmost(&self) -> bool {
         self.z >= 1
+    }
+
+    pub(crate) fn sync_stay_topmost(&mut self, window: &mut Window, cx: &mut Context<Widget>) {
+        if self.desktop || self.z != 2 {
+            self.stay_topmost = None;
+            return;
+        }
+        self.stay_topmost = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let result = this.update_in(cx, |widget, window, _| -> Result<()> {
+                    let state = &mut widget.presentation;
+                    if state.visible && state.z == 2 {
+                        state.depth(handle(window)?, 2)?;
+                    }
+                    Ok(())
+                });
+                if !matches!(result, Ok(Ok(()))) {
+                    break;
+                }
+            }
+        }));
     }
 
     fn style_bits(&self) -> u32 {
@@ -882,25 +906,7 @@ impl Widget {
                 if state.z != previous {
                     settings_changed.push(RMG_SETTING_ZPOSITION);
                 }
-                state.stay_topmost = (z == 2).then(|| {
-                    cx.spawn_in(window, async move |this, cx| {
-                        loop {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(500))
-                                .await;
-                            let result = this.update_in(cx, |widget, window, _| -> Result<()> {
-                                let state = &mut widget.presentation;
-                                if state.visible && state.z == 2 {
-                                    state.depth(handle(window)?, 2)?;
-                                }
-                                Ok(())
-                            });
-                            if !matches!(result, Ok(Ok(()))) {
-                                break;
-                            }
-                        }
-                    })
-                });
+                state.sync_stay_topmost(window, cx);
             }
             WindowAction::ZPos(_) => (),
             WindowAction::KeepOnScreen(mode) => {

@@ -531,6 +531,7 @@ impl Widget {
                     {
                         eprintln!("Window visibility: {error:#}");
                     }
+                    this.presentation.sync_stay_topmost(window, cx);
                     this.refresh(window, cx);
                     this.activation_changed(window, cx);
                 });

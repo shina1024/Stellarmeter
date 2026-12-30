@@ -162,6 +162,10 @@ fn topmost(opts: &crate::ini::Options) -> Option<bool> {
     }
 }
 
+fn effective_topmost(option: Option<bool>, owner_topmost: bool) -> bool {
+    option.unwrap_or(owner_topmost) || owner_topmost
+}
+
 impl Widget {
     pub(crate) fn begin_edit(
         &mut self,
@@ -186,6 +190,7 @@ impl Widget {
             .window_handle()
             .downcast::<Widget>()
             .context("missing skin window")?;
+        let owner_hwnd = crate::desktop::handle(window)?;
         let origin = window.bounds().origin + point(editor.x, editor.y);
         let editor_size = size(editor.width, editor.height);
         let skin = crate::desktop::bounds(window)?;
@@ -204,9 +209,8 @@ impl Widget {
             .find(|display| display.bounds().contains(&center))
             .or_else(|| cx.primary_display())
             .map(|display| display.id());
-        let topmost = editor
-            .topmost
-            .unwrap_or_else(|| self.presentation.is_topmost());
+        let owner_topmost = self.presentation.is_topmost();
+        let topmost = effective_topmost(editor.topmost, owner_topmost);
         let dismiss = editor.dismiss;
         let background = editor.background;
         if !dismiss {
@@ -249,6 +253,9 @@ impl Widget {
                 eprintln!("InputText: {error:#}");
             }
             if let Err(error) = crate::desktop::move_to(window, desired.0, desired.1) {
+                eprintln!("InputText: {error:#}");
+            }
+            if let Err(error) = crate::desktop::set_owner(window, owner_hwnd) {
                 eprintln!("InputText: {error:#}");
             }
             if let Err(error) = crate::desktop::set_topmost(window, topmost) {
@@ -496,5 +503,14 @@ mod tests {
         assert_eq!(topmost(&opts("2")), None);
         assert_eq!(topmost(&opts("AUTO")), None);
         assert_eq!(topmost(&crate::ini::Options::new()), None);
+    }
+
+    #[test]
+    fn owner_topmost_keeps_the_editor_topmost() {
+        assert!(effective_topmost(Some(false), true));
+        assert!(!effective_topmost(Some(false), false));
+        assert!(effective_topmost(Some(true), false));
+        assert!(effective_topmost(None, true));
+        assert!(!effective_topmost(None, false));
     }
 }
