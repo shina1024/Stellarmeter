@@ -219,10 +219,15 @@ fn positions_allow_optional_anchor_and_a_separate_destination() -> Result<()> {
         "!SetAnchor 10 20@1",
         "!SetWindowPosition 0B 10",
         "!SetWindowPosition 20 50@33",
-        "!SetAnchor 10",
     ] {
-        assert!(parse(command).is_err(), "{command}");
+        let parsed = parse(command);
+        assert!(
+            matches!(parsed, Ok(Bang::Window(_))),
+            "{command}: {:?}",
+            parsed.err()
+        );
     }
+    assert!(parse("!SetAnchor 10").is_err());
     Ok(())
 }
 
