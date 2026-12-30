@@ -1124,6 +1124,22 @@ impl Measures {
         Ok(true)
     }
 
+    pub fn nowplaying_bang_group(&mut self, group: &str, action: &str) -> Result<()> {
+        let target = crate::section::Target::Group(group.to_owned());
+        let names: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(section, measure)| {
+                section.matches(&target) && matches!(measure.source, Source::NowPlaying(_))
+            })
+            .map(|(section, _)| section.name.clone())
+            .collect();
+        for name in names {
+            self.nowplaying_bang_command(&name, action)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn window_blur(&self) -> super::Blur {
         self.entries
             .iter()
@@ -1298,6 +1314,31 @@ impl Measures {
             return Ok(Some(crate::measure::MouseCommandResult::Handled));
         }
         Ok(Some(mouse.bang_command(&section.name, action)?))
+    }
+
+    pub fn mouse_bang_group(
+        &mut self,
+        group: &str,
+        action: &str,
+    ) -> Result<Vec<crate::measure::MouseCaptureCommand>> {
+        let target = crate::section::Target::Group(group.to_owned());
+        let names: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(section, measure)| {
+                section.matches(&target) && matches!(measure.source, Source::Mouse(_))
+            })
+            .map(|(section, _)| section.name.clone())
+            .collect();
+        let mut commands = Vec::new();
+        for name in names {
+            if let Some(crate::measure::MouseCommandResult::Capture(command)) =
+                self.mouse_bang_command(&name, action)?
+            {
+                commands.push(command);
+            }
+        }
+        Ok(commands)
     }
 
     pub fn mouse_capture_event(

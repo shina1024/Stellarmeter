@@ -46,11 +46,15 @@ pub enum Bang {
     Log(String, LogLevel),
     Command(String, String),
     NowPlaying(String, String),
+    NowPlayingGroup(String, String),
     Mouse(String, String),
+    MouseGroup(String, String),
     CommandGroup(String, String),
     CommandGroupMember(String, String),
     Audio(String, crate::measure::AudioAction),
+    AudioGroup(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
+    TextEditGroup(String, TextEdit),
     SendKey(crate::desktop::keys::Key),
     EditSkin,
     EditSkinFile(String, String),
@@ -370,22 +374,31 @@ impl Bang {
             return audio::parse(verb, args, current);
         }
         if let Some(verb) = command.strip_prefix("nowplaying:") {
-            let (target, action) = match verb {
+            let (target, explicit, action) = match verb {
                 "play" | "pause" | "toggleplay" | "stop" | "next" | "previous" | "openplayer"
                 | "closeplayer" | "toggleplayer" => {
-                    (args.first().copied().unwrap_or(current), verb.to_owned())
+                    ensure!(args.len() <= 1, "too many arguments for !NowPlaying:{verb}");
+                    (
+                        args.first().copied().unwrap_or(current),
+                        !args.is_empty(),
+                        verb.to_owned(),
+                    )
                 }
                 "setposition" | "setrating" | "setvolume" | "setshuffle" | "setrepeat" => {
-                    let target = args.first().copied().unwrap_or(current);
-                    let value = args
-                        .get(1)
-                        .copied()
-                        .context("missing NowPlaying argument")?;
-                    (target, format!("{verb} {value}"))
+                    let (target, explicit, value) = match args {
+                        [value] => (current, false, *value),
+                        [target, value] => (*target, true, *value),
+                        _ => bail!("invalid arguments for !NowPlaying:{verb}"),
+                    };
+                    (target, explicit, format!("{verb} {value}"))
                 }
                 _ => bail!("unknown NowPlaying bang"),
             };
-            return Ok(Self::NowPlaying(target.to_ascii_lowercase(), action));
+            return if explicit && let Some(group) = group_selector(target) {
+                Ok(Self::NowPlayingGroup(group.into(), action))
+            } else {
+                Ok(Self::NowPlaying(target.to_ascii_lowercase(), action))
+            };
         }
         if let Some(verb) = command.strip_prefix("mouse:") {
             let action = match verb {
@@ -394,8 +407,13 @@ impl Bang {
                 _ => bail!("unknown Mouse bang"),
             };
             ensure!(args.len() <= 1, "too many arguments for !Mouse:{verb}");
-            let target = args.first().copied().unwrap_or(current);
-            return Ok(Self::Mouse(target.to_ascii_lowercase(), action.into()));
+            let explicit = args.first().copied();
+            let target = explicit.unwrap_or(current);
+            return if let Some(group) = explicit.and_then(group_selector) {
+                Ok(Self::MouseGroup(group.into(), action.into()))
+            } else {
+                Ok(Self::Mouse(target.to_ascii_lowercase(), action.into()))
+            };
         }
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
@@ -411,8 +429,31 @@ impl Bang {
                 args.len() <= 1,
                 "too many arguments for !RecycleManager:{verb}"
             );
-            let target = args.first().copied().unwrap_or(current);
-            return Ok(Self::Command(target.to_ascii_lowercase(), action.into()));
+            let explicit = args.first().copied();
+            let target = explicit.unwrap_or(current);
+            return if let Some(group) = explicit.and_then(group_selector) {
+                Ok(Self::CommandGroup(group.into(), action.into()))
+            } else {
+                Ok(Self::Command(target.to_ascii_lowercase(), action.into()))
+            };
+        }
+        if let Some(verb) = command.strip_prefix("actiontimer:") {
+            let action = match verb {
+                "execute" => "Execute",
+                "stop" => "Stop",
+                _ => bail!("unknown ActionTimer bang"),
+            };
+            let (target, explicit, index) = match args {
+                [index] => (current, false, *index),
+                [target, index] => (*target, true, *index),
+                _ => bail!("invalid arguments for !ActionTimer:{verb}"),
+            };
+            let action = format!("{action} {index}");
+            return if explicit && let Some(group) = group_selector(target) {
+                Ok(Self::CommandGroup(group.into(), action))
+            } else {
+                Ok(Self::Command(target.to_ascii_lowercase(), action))
+            };
         }
         if window::arity(command).is_some() {
             return Ok(Self::Window(window::parse(command, args)?));
@@ -449,13 +490,8 @@ impl Bang {
             let [combined] = args else {
                 bail!("invalid arguments for !PluginBang");
             };
-            let (measure, action) = combined
-                .split_once(' ')
-                .context("invalid arguments for !PluginBang")?;
-            ensure!(
-                !measure.is_empty() && !action.trim().is_empty(),
-                "invalid arguments for !PluginBang"
-            );
+            let (measure, action) = combined.split_once(' ').unwrap_or((combined, ""));
+            ensure!(!measure.is_empty(), "invalid arguments for !PluginBang");
             return Ok(Self::Command(measure.to_ascii_lowercase(), action.into()));
         }
         let result = match (name, args) {
@@ -480,12 +516,32 @@ impl Bang {
                 let group_name = group_selector(group_name).unwrap_or(group_name);
                 Self::CommandGroup(group_name.into(), (*action).into())
             }
-            ("loop:reset", [name]) => Self::Command(name.to_ascii_lowercase(), "Reset".into()),
-            ("webparser:refetch", [name]) => {
-                Self::Command(name.to_ascii_lowercase(), "Update".into())
+            ("loop:reset", [] | [_]) => {
+                let explicit = args.first().copied();
+                let target = explicit.unwrap_or(current);
+                if let Some(group) = explicit.and_then(group_selector) {
+                    Self::CommandGroup(group.into(), "Reset".into())
+                } else {
+                    Self::Command(target.to_ascii_lowercase(), "Reset".into())
+                }
             }
-            ("webparser:clearresults", [name]) => {
-                Self::Command(name.to_ascii_lowercase(), "Reset".into())
+            ("webparser:refetch", [] | [_]) => {
+                let explicit = args.first().copied();
+                let target = explicit.unwrap_or(current);
+                if let Some(group) = explicit.and_then(group_selector) {
+                    Self::CommandGroup(group.into(), "Update".into())
+                } else {
+                    Self::Command(target.to_ascii_lowercase(), "Update".into())
+                }
+            }
+            ("webparser:clearresults", [] | [_]) => {
+                let explicit = args.first().copied();
+                let target = explicit.unwrap_or(current);
+                if let Some(group) = explicit.and_then(group_selector) {
+                    Self::CommandGroup(group.into(), "Reset".into())
+                } else {
+                    Self::Command(target.to_ascii_lowercase(), "Reset".into())
+                }
             }
             ("setvariable", [k, v]) if !group => {
                 Self::Variable(k.to_ascii_lowercase(), (*v).into())
@@ -572,8 +628,8 @@ impl Bang {
                 Self::Log((*message).into(), level)
             }
             ("sendkey", [key]) => Self::SendKey(crate::desktop::keys::Key::parse(key)?),
-            ("windowmessage:send", [name, message, wparam, lparam]) => Self::Command(
-                name.to_ascii_lowercase(),
+            ("windowmessage:send", [message, wparam, lparam]) => Self::Command(
+                current.to_ascii_lowercase(),
                 format!(
                     "SendMessage {} {} {}",
                     bang_uint(message)?,
@@ -581,18 +637,32 @@ impl Bang {
                     bang_uint(lparam)?
                 ),
             ),
+            ("windowmessage:send", [name, message, wparam, lparam]) => {
+                let action = format!(
+                    "SendMessage {} {} {}",
+                    bang_uint(message)?,
+                    bang_uint(wparam)?,
+                    bang_uint(lparam)?
+                );
+                if let Some(group) = group_selector(name) {
+                    Self::CommandGroup(group.into(), action)
+                } else {
+                    Self::Command(name.to_ascii_lowercase(), action)
+                }
+            }
             ("runcommand:run" | "runcommand:close" | "runcommand:kill", [] | [_]) => {
                 let action = match name {
                     "runcommand:run" => "Run",
                     "runcommand:close" => "Close",
                     _ => "Kill",
                 };
-                let target = args
-                    .first()
-                    .copied()
-                    .unwrap_or(current)
-                    .to_ascii_lowercase();
-                Self::Command(target, action.into())
+                let explicit = args.first().copied();
+                let target = explicit.unwrap_or(current);
+                if let Some(group) = explicit.and_then(group_selector) {
+                    Self::CommandGroup(group.into(), action.into())
+                } else {
+                    Self::Command(target.to_ascii_lowercase(), action.into())
+                }
             }
             ("deactivateconfig", []) => Self::Close,
             _ => bail!("unknown bang or invalid arguments: !{command}"),
@@ -800,6 +870,12 @@ mod tests {
             bail!("expected kill command")
         };
         assert_eq!((name.as_str(), action.as_str()), ("runner", "Kill"));
+        let Bang::CommandGroup(group, action) =
+            Bang::parse("!RunCommand:Run Group=Runners", "current", &values, &ini)?
+        else {
+            bail!("expected grouped run command")
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Runners", "Run"));
         Ok(())
     }
 
@@ -834,6 +910,19 @@ mod tests {
         assert_eq!(config, r"Suite\Clock");
         assert!(
             matches!(*inner, Bang::Mouse(name, action) if name == "pointer" && action == "StartCapture")
+        );
+        let Bang::MouseGroup(group, action) = Bang::parse(
+            "!Mouse:StopCapture Group=Pointers",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected grouped Mouse command");
+        };
+        assert_eq!(
+            (group.as_str(), action.as_str()),
+            ("Pointers", "StopCapture")
         );
         Ok(())
     }
@@ -1271,7 +1360,47 @@ mod tests {
         assert!(
             matches!(*inner, Bang::NowPlaying(name, action) if name == "player" && action == "setposition +5")
         );
-        assert!(Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini).is_err());
+        let Bang::NowPlaying(name, action) =
+            Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini)?
+        else {
+            bail!("expected current-section NowPlaying seek");
+        };
+        assert_eq!(
+            (name.as_str(), action.as_str()),
+            ("current", "setposition Player")
+        );
+        let Bang::NowPlaying(name, action) =
+            Bang::parse("!NowPlaying:SetPosition +5", "current", &values, &ini)?
+        else {
+            bail!("expected current-section numeric NowPlaying bang");
+        };
+        assert_eq!(
+            (name.as_str(), action.as_str()),
+            ("current", "setposition +5")
+        );
+        let Bang::NowPlayingGroup(group, action) = Bang::parse(
+            "!NowPlaying:SetPosition Group=Players +5",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected grouped numeric NowPlaying bang");
+        };
+        assert_eq!(
+            (group.as_str(), action.as_str()),
+            ("Players", "setposition +5")
+        );
+        let Bang::NowPlayingGroup(group, action) = Bang::parse(
+            "!NowPlaying:TogglePlay Group=Players",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected grouped NowPlaying bang");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Players", "toggleplay"));
         assert!(Bang::parse("!NowPlaying:PlayPause Player", "current", &values, &ini).is_err());
         Ok(())
     }
@@ -1313,7 +1442,70 @@ mod tests {
         assert!(
             matches!(*inner, Bang::Command(name, action) if name == "bin" && action == "EmptyBin")
         );
+        let Bang::CommandGroup(group, action) = Bang::parse(
+            "!RecycleManager:OpenBin Group=Bins",
+            "current",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected grouped RecycleManager command");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Bins", "OpenBin"));
         assert!(Bang::parse("!RecycleManager:Unknown Bin", "current", &values, &ini).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn direct_measure_bangs_accept_current_and_group_targets() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let Bang::Command(name, action) = Bang::parse("!Loop:Reset", "counter", &values, &ini)?
+        else {
+            bail!("expected current Loop command");
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("counter", "Reset"));
+        let Bang::CommandGroup(group, action) =
+            Bang::parse("!Loop:Reset Group=Counters", "counter", &values, &ini)?
+        else {
+            bail!("expected grouped Loop command");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Counters", "Reset"));
+
+        let Bang::Command(name, action) = Bang::parse("!WebParser:Refetch", "feed", &values, &ini)?
+        else {
+            bail!("expected current WebParser command");
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("feed", "Update"));
+        let Bang::CommandGroup(group, action) =
+            Bang::parse("!WebParser:ClearResults Group=Feeds", "feed", &values, &ini)?
+        else {
+            bail!("expected grouped WebParser command");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Feeds", "Reset"));
+
+        let Bang::Command(name, action) =
+            Bang::parse("!WindowMessage:Send 1024 5 6", "window", &values, &ini)?
+        else {
+            bail!("expected current WindowMessage command");
+        };
+        assert_eq!(
+            (name.as_str(), action.as_str()),
+            ("window", "SendMessage 1024 5 6")
+        );
+        let Bang::CommandGroup(group, action) = Bang::parse(
+            "!WindowMessage:Send Group=Windows 1024 5 6",
+            "window",
+            &values,
+            &ini,
+        )?
+        else {
+            bail!("expected grouped WindowMessage command");
+        };
+        assert_eq!(
+            (group.as_str(), action.as_str()),
+            ("Windows", "SendMessage 1024 5 6")
+        );
         Ok(())
     }
 
@@ -1344,8 +1536,13 @@ mod tests {
         assert!(
             matches!(*inner, Bang::Command(name, action) if name == "runner" && action == "Kill")
         );
+        let Bang::Command(name, action) =
+            Bang::parse("!PluginBang Runner", "current", &values, &ini)?
+        else {
+            bail!("expected empty PluginBang command");
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("runner", ""));
         assert!(Bang::parse("!PluginBang", "current", &values, &ini).is_err());
-        assert!(Bang::parse("!PluginBang Runner", "current", &values, &ini).is_err());
         Ok(())
     }
 

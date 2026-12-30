@@ -190,15 +190,23 @@ impl Work {
                     }
                 }
                 Step::Script(bang) => {
-                    if !matches!(*bang, Bang::Delay(_)) {
-                        skin.apply(*bang, &mut self, clock, measure)?;
+                    if !matches!(*bang, Bang::Delay(_))
+                        && let Err(error) = skin.apply(*bang, &mut self, clock, measure)
+                    {
+                        let message = format!("{error:#}");
+                        crate::debug::push_log("Error", "Bang", message.clone());
+                        eprintln!("[Bang] {message}");
                     }
                     if self.effects.close {
                         break;
                     }
                 }
                 Step::Apply(bang) => {
-                    skin.apply(*bang, &mut self, clock, measure)?;
+                    if let Err(error) = skin.apply(*bang, &mut self, clock, measure) {
+                        let message = format!("{error:#}");
+                        crate::debug::push_log("Error", "Bang", message.clone());
+                        eprintln!("[Bang] {message}");
+                    }
                     if self.effects.close {
                         break;
                     }

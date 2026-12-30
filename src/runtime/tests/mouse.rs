@@ -68,6 +68,7 @@ Update=-1
 [Pointer]
 Measure=Plugin
 Plugin=Plugins\Mouse.dll
+Group=Pointers
 RequireDragging=1
 RelativeToSkin=0
 CaptureOverlayColor=0,0,0,64
@@ -106,6 +107,16 @@ Text=Mouse
         r#"[!SetVariable Captured "$MouseX$,$MouseY$"]"#
     );
     let effects = skin.execute("!Mouse:StopCapture Pointer", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"
+    ));
+    let effects = skin.execute("!Mouse:StartCapture Group=Pointers", "label", morning())?;
+    assert!(matches!(
+        effects.mouse_capture.as_slice(),
+        [crate::measure::MouseCaptureCommand::Start { name, .. }] if name == "pointer"
+    ));
+    let effects = skin.execute("!Mouse:StopCapture Group=Pointers", "label", morning())?;
     assert!(matches!(
         effects.mouse_capture.as_slice(),
         [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"

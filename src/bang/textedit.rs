@@ -24,9 +24,10 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         }
         _ => bail!("invalid !TextEdit:{verb}"),
     };
+    let explicit = args.len() == arity + 1;
     let (name, args) = if args.len() == arity {
         (current, args)
-    } else if args.len() == arity + 1 {
+    } else if explicit {
         (args[0], &args[1..])
     } else {
         bail!("invalid arguments for !TextEdit:{verb}");
@@ -46,5 +47,9 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         }),
         _ => bail!("invalid !TextEdit:{verb}"),
     };
-    Ok(Bang::TextEdit(name.to_ascii_lowercase(), command))
+    if explicit && let Some(group) = super::group_selector(name) {
+        Ok(Bang::TextEditGroup(group.into(), command))
+    } else {
+        Ok(Bang::TextEdit(name.to_ascii_lowercase(), command))
+    }
 }

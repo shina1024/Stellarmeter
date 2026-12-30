@@ -1,13 +1,13 @@
-use super::{Bang, bang_integer};
+use super::{Bang, bang_integer, group_selector};
 use crate::measure::AudioAction;
 use anyhow::{Result, bail};
 
 pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
-    let (name, value) = match (verb, args) {
-        ("setvolume" | "setoutputindex", [value]) => (current, Some(*value)),
-        ("setvolume" | "setoutputindex", [name, value]) => (*name, Some(*value)),
-        ("mute" | "unmute" | "togglemute", []) => (current, None),
-        ("mute" | "unmute" | "togglemute", [name]) => (*name, None),
+    let (name, explicit, value) = match (verb, args) {
+        ("setvolume" | "setoutputindex", [value]) => (current, None, Some(*value)),
+        ("setvolume" | "setoutputindex", [name, value]) => (*name, Some(*name), Some(*value)),
+        ("mute" | "unmute" | "togglemute", []) => (current, None, None),
+        ("mute" | "unmute" | "togglemute", [name]) => (*name, Some(*name), None),
         _ => bail!("invalid arguments for !Audio:{verb}"),
     };
     let action = match (verb, value) {
@@ -32,7 +32,11 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         ("togglemute", None) => AudioAction::ToggleMute,
         _ => bail!("invalid !Audio:{verb}"),
     };
-    Ok(Bang::Audio(name.to_ascii_lowercase(), action))
+    if let Some(group) = explicit.and_then(group_selector) {
+        Ok(Bang::AudioGroup(group.into(), action))
+    } else {
+        Ok(Bang::Audio(name.to_ascii_lowercase(), action))
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +115,26 @@ mod tests {
             (name.as_str(), action),
             ("monitor", AudioAction::ToggleMute)
         );
+        let Bang::AudioGroup(group, action) =
+            parse("setvolume", &["Group=Speakers", "50"], "Speaker")?
+        else {
+            bail!("expected grouped audio volume")
+        };
+        assert_eq!(
+            (group.as_str(), action),
+            (
+                "Speakers",
+                AudioAction::SetVolume {
+                    value: 50,
+                    relative: false,
+                    unmute: false
+                }
+            )
+        );
+        let Bang::AudioGroup(group, action) = parse("mute", &["Group=Speakers"], "Speaker")? else {
+            bail!("expected grouped audio mute")
+        };
+        assert_eq!((group.as_str(), action), ("Speakers", AudioAction::Mute));
 
         assert!(parse("setvolume", &[], "Speaker").is_err());
         assert!(parse("setvolume", &["A", "B", "C"], "Speaker").is_err());

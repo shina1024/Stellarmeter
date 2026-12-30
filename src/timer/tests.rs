@@ -187,6 +187,37 @@ Text=ok
 }
 
 #[test]
+fn direct_action_timer_bangs_match_rainmeter_targeting() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Timer]
+Measure=ActionTimer
+Group=Timers
+ActionList1=Do
+Do=[!SetVariable Value 1]
+[Label]
+Meter=String
+Text=ok
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let effects = skin.execute(
+        r#"[!ActionTimer:Execute 1][!ActionTimer:Stop 1][!ActionTimer:Execute Group=Timers 1][!ActionTimer:Execute 0][!SetVariable After yes]"#,
+        "timer",
+        clock(),
+    )?;
+    assert!(matches!(
+        effects.timers.as_slice(),
+        [
+            Request::Execute { list: first, .. },
+            Request::Stop(second),
+            Request::Execute { list: third, .. },
+        ] if first.index == 1 && second.index == 1 && third.index == 1
+    ));
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    Ok(())
+}
+
+#[test]
 fn delay_suspends_only_the_current_option_and_keeps_the_remaining_order() -> Result<()> {
     let ini = Ini::parse(br#"[Rainmeter]
 Update=-1

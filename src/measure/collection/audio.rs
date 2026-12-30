@@ -60,4 +60,27 @@ impl Measures {
             actions: Vec::new(),
         }]))
     }
+
+    pub fn audio_group_action(
+        &mut self,
+        group: &str,
+        action: AudioAction,
+    ) -> Result<Vec<MeasureUpdate>> {
+        let target = crate::section::Target::Group(group.to_owned());
+        let names: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(section, measure)| {
+                section.matches(&target) && matches!(measure.source, Source::Audio(_))
+            })
+            .map(|(section, _)| section.name.clone())
+            .collect();
+        let mut updates = Vec::new();
+        for name in names {
+            if let Some(mut result) = self.audio_action(&name, action)? {
+                updates.append(&mut result);
+            }
+        }
+        Ok(updates)
+    }
 }

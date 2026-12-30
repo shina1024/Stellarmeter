@@ -311,3 +311,22 @@ fn read_only_accepts_bangs_but_only_displays_placeholder_when_empty() -> Result<
     assert_eq!(f.state.buffer.text, "two words");
     Ok(())
 }
+
+#[test]
+fn text_edit_group_bangs_apply_to_matching_edit_meters() -> Result<()> {
+    let ini = Ini::parse(
+        b"[Rainmeter]\nAccurateText=1\n[First]\nMeter=TextEdit\nGroup=Fields\nW=140\nH=32\n[Second]\nMeter=TextEdit\nGroup=Fields\nY=40\nW=140\nH=32\n[Label]\nMeter=String\nY=80\nText=label\n",
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    skin.execute(
+        r#"[!TextEdit:SetText Group=Fields "grouped"]"#,
+        "label",
+        morning(),
+    )?;
+    for layer in &skin.layers[..2] {
+        let field = layer.meter.edit.as_deref().unwrap();
+        assert_eq!(field.state.buffer.text, "grouped");
+    }
+    Ok(())
+}

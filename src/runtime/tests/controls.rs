@@ -244,10 +244,13 @@ fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
             std::fs::canonicalize(target.join("Target.ini"))?
         );
     }
-    assert!(
-        skin.execute(r#"!EditSkin "Missing" "Missing.ini""#, "label", morning())
-            .is_err()
-    );
+    let effects = skin.execute(
+        r#"[!EditSkin "Missing" "Missing.ini"][!SetVariable After yes]"#,
+        "label",
+        morning(),
+    )?;
+    assert!(effects.open.is_empty());
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
 

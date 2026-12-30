@@ -202,18 +202,20 @@ fn measure_update_does_not_bypass_meter_update() -> Result<()> {
 }
 
 #[test]
-fn audio_bang_requires_an_audio_measure() -> Result<()> {
+fn audio_bang_without_a_measure_does_not_abort_later_bangs() -> Result<()> {
     let mut skin = example()?;
-    let error = skin
-        .execute("!Audio:Mute Amount", "amount", morning())
-        .err()
-        .expect("expected audio bang error");
-    assert!(error.to_string().contains("Audio measure"));
-    let error = skin
-        .execute("!Audio:ToggleMute", "amount", morning())
-        .err()
-        .expect("expected audio bang error");
-    assert!(error.to_string().contains("Audio measure"));
+    skin.execute(
+        "[!Audio:Mute Amount][!SetVariable After yes]",
+        "amount",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    skin.execute(
+        "[!Audio:ToggleMute][!SetVariable Second yes]",
+        "amount",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("second"), Some("yes"));
     Ok(())
 }
 

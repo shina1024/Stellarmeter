@@ -51,7 +51,23 @@ impl Skin {
                     anyhow::bail!("audio bang requires an Audio measure [{name}]");
                 }
             }
+            Bang::AudioGroup(group, action) => {
+                let updates = self.measures.audio_group_action(&group, action)?;
+                work.publish(self, &updates)?;
+            }
             Bang::TextEdit(name, command) => self.edit_command(&name, command, work, measure)?,
+            Bang::TextEditGroup(group, command) => {
+                let target = crate::section::Target::Group(group);
+                let names: Vec<_> = self
+                    .layers
+                    .iter()
+                    .filter(|layer| layer.section.matches(&target) && layer.meter.edit.is_some())
+                    .map(|layer| layer.section.name.clone())
+                    .collect();
+                for name in names {
+                    self.edit_command(&name, command.clone(), work, measure)?;
+                }
+            }
             Bang::Host(command) => work.effects.host.push(command),
             Bang::Window(action) => {
                 if let crate::bang::WindowAction::Move(x, y) = action {
@@ -272,6 +288,9 @@ impl Skin {
                     );
                 }
             }
+            Bang::NowPlayingGroup(group, action) => {
+                self.measures.nowplaying_bang_group(&group, &action)?;
+            }
             Bang::Mouse(name, action) => {
                 if let Some(result) = self.measures.mouse_bang_command(&name, &action)? {
                     if let crate::measure::MouseCommandResult::Capture(command) = result {
@@ -280,6 +299,11 @@ impl Skin {
                 } else {
                     crate::debug::push_log("Error", "Mouse", format!("Mouse: [{name}] not found"));
                 }
+            }
+            Bang::MouseGroup(group, action) => {
+                work.effects
+                    .mouse_capture
+                    .extend(self.measures.mouse_bang_group(&group, &action)?);
             }
             Bang::CommandGroup(group, action) => {
                 let target = crate::section::Target::Group(group);
