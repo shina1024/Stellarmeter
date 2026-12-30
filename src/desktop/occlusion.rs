@@ -4,7 +4,7 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, RECT},
         Graphics::{
-            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
                 COMPLEXREGION, CombineRgn, CreateRectRgn, CreateRectRgnIndirect, DeleteObject,
                 EqualRgn, GetWindowRgnBox, HRGN, RGN_COPY, RGN_DIFF,
@@ -12,7 +12,7 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             EnumWindows, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes, GetSystemMetrics,
-            GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible,
+            GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
             LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, SM_CXVIRTUALSCREEN,
             SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_LAYERED,
             WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
@@ -114,22 +114,33 @@ fn classify_candidates(states: &mut [Visibility], candidates: &[Candidate], scre
 unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: lparam points to the Context owned by classify for this synchronous call.
     let context = unsafe { &mut *(lparam.0 as *mut Context) };
-    let mut rect = RECT::default();
     // SAFETY: the window handle is supplied by EnumWindows and all outputs are local.
     let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
     let iconic = unsafe { IsIconic(hwnd).as_bool() };
     let cloaked = cloaked(hwnd);
-    let has_rect = unsafe { GetWindowRect(hwnd, &mut rect).is_ok() }
-        && rect.left < rect.right
-        && rect.top < rect.bottom;
+    let tracked = context.tracked.iter().position(|&tracked| tracked == hwnd);
     let class = class_name(hwnd);
     let thumbnail = visible
         && (class_eq(&class, "MultitaskingViewFrame") || class_eq(&class, "TaskListThumbnailWnd"));
     if thumbnail {
         context.thumbnails = true;
     }
-    let opaque = visible && !iconic && !cloaked && has_rect && fully_opaque(hwnd, &class);
-    let tracked = context.tracked.iter().position(|&tracked| tracked == hwnd);
+    let mut rect = RECT::default();
+    let opaque = visible
+        && !iconic
+        && !cloaked
+        && fully_opaque(hwnd)
+        && match occluding_rect(hwnd) {
+            Some(bounds) => {
+                rect = bounds;
+                true
+            }
+            None => false,
+        };
+    if !opaque && tracked.is_some() {
+        // SAFETY: rect is writable and the window handle is live during enumeration.
+        let _ = unsafe { GetWindowRect(hwnd, &mut rect) };
+    }
     context.candidates.push(Candidate {
         rect,
         opaque,
@@ -165,13 +176,41 @@ fn class_eq(class: &([u16; 64], usize), expected: &str) -> bool {
     class.0[..class.1] == expected[..]
 }
 
-fn fully_opaque(hwnd: HWND, class: &([u16; 64], usize)) -> bool {
+fn occluding_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    if unsafe { IsZoomed(hwnd).as_bool() } {
+        // SAFETY: rect is writable and the window handle is live during enumeration.
+        let extended = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                std::ptr::from_mut(&mut rect).cast(),
+                size_of::<RECT>() as u32,
+            )
+        };
+        if extended.is_ok() && rect.left < rect.right && rect.top < rect.bottom {
+            return Some(rect);
+        }
+    }
+    // SAFETY: rect is writable and the window handle is live during enumeration.
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+        && rect.left < rect.right
+        && rect.top < rect.bottom
+    {
+        Some(rect)
+    } else {
+        None
+    }
+}
+
+fn style_allows_opacity(style: u32) -> bool {
+    style & (WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) == 0
+}
+
+fn fully_opaque(hwnd: HWND) -> bool {
     // SAFETY: hwnd is a live top-level window enumerated on this thread.
     let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-    if style & WS_EX_TRANSPARENT.0 != 0 {
-        return false;
-    }
-    if style & WS_EX_TOOLWINDOW.0 != 0 && !class_eq(class, "Shell_TrayWnd") {
+    if !style_allows_opacity(style) {
         return false;
     }
     if style & WS_EX_LAYERED.0 != 0 {
@@ -338,5 +377,15 @@ mod tests {
                 Visibility::Visible
             ]
         );
+    }
+
+    #[test]
+    fn transparent_and_tool_windows_never_count_as_opaque() {
+        assert!(!style_allows_opacity(WS_EX_TRANSPARENT.0));
+        assert!(!style_allows_opacity(WS_EX_TOOLWINDOW.0));
+        assert!(!style_allows_opacity(
+            WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0
+        ));
+        assert!(style_allows_opacity(0));
     }
 }
