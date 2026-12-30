@@ -476,9 +476,22 @@ mod tests {
     }
 
     #[test]
-    fn bad_format_fails_before_the_first_frame() -> Result<()> {
-        let ini = Ini::parse(b"[Time]\nMeasure=Time\nFormat=%Q\n[Text]\nMeasureName=Time")?;
-        assert!(Measures::parse(&ini).is_err());
+    fn invalid_time_format_loads_with_an_empty_value() -> Result<()> {
+        let ini = Ini::parse(
+            b"[Time]\nMeasure=Time\nFormat=%Q\nTimeStamp=11644473600\n[Text]\nMeasureName=Time",
+        )?;
+        let mut measures = Measures::parse(&ini)?;
+        measures.update(
+            &ini,
+            Clock {
+                now: Local::now(),
+                locale: Locale::en_US,
+            },
+            None,
+        )?;
+        let reading = &measures.values["time"];
+        assert_eq!(reading.value, 0.);
+        assert_eq!(reading.text.as_deref().unwrap_or(""), "");
         Ok(())
     }
 
