@@ -394,12 +394,12 @@ impl Skin {
             work.effects.udisk.push(command);
             return Ok(true);
         }
-        if let Some(key) = self.measures.media_key_command(name, action)? {
-            work.effects.keys.push(key);
+        if let Some(keys) = self.measures.media_key_command(name, action)? {
+            work.effects.keys.extend(keys);
             return Ok(true);
         }
-        if let Some(request) = self.measures.window_message_command(name, action)? {
-            work.effects.window_messages.push(request);
+        if let Some(requests) = self.measures.window_message_command(name, action)? {
+            work.effects.window_messages.extend(requests);
             return Ok(true);
         }
         if let Some(updates) = self.measures.audio_command(name, action)? {

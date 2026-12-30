@@ -1009,7 +1009,7 @@ impl Measures {
         &self,
         name: &str,
         action: &str,
-    ) -> Result<Option<crate::desktop::keys::Key>> {
+    ) -> Result<Option<Vec<crate::desktop::keys::Key>>> {
         let Some((_, measure)) = self
             .entries
             .iter()
@@ -1020,14 +1020,24 @@ impl Measures {
         if !matches!(measure.source, Source::MediaKey) {
             return Ok(None);
         }
-        Ok(Some(crate::desktop::keys::Key::command(action)?))
+        let keys: Vec<_> = crate::desktop::keys::Key::command(action)
+            .into_iter()
+            .collect();
+        if keys.is_empty() {
+            crate::debug::push_log(
+                "Error",
+                name.to_owned(),
+                format!("Unknown command: {action}"),
+            );
+        }
+        Ok(Some(keys))
     }
 
     pub fn window_message_command(
         &self,
         name: &str,
         action: &str,
-    ) -> Result<Option<crate::measure::window::SendRequest>> {
+    ) -> Result<Option<Vec<crate::measure::window::SendRequest>>> {
         let Some((_, measure)) = self
             .entries
             .iter()
@@ -1038,18 +1048,26 @@ impl Measures {
         let Source::WindowMessage(window) = &measure.source else {
             return Ok(None);
         };
-        let action = action.trim_start();
-        let Some((verb, rest)) = action.split_once(char::is_whitespace) else {
-            anyhow::bail!("unknown bang");
+        let Some((verb, rest)) = action.split_once(' ') else {
+            crate::debug::push_log("Warning", name.to_owned(), "Unknown bang");
+            return Ok(Some(Vec::new()));
         };
-        let verb = verb.to_ascii_lowercase();
-        if verb.is_empty() || !"sendmessage".starts_with(&verb) {
-            anyhow::bail!("unknown bang");
+        let send_message = "SendMessage";
+        if verb.len() > send_message.len()
+            || !send_message.as_bytes()[..verb.len()].eq_ignore_ascii_case(verb.as_bytes())
+        {
+            crate::debug::push_log("Warning", name.to_owned(), "Unknown bang");
+            return Ok(Some(Vec::new()));
         }
         let Some((message, wparam, lparam)) = crate::measure::window::parse_triple(rest) else {
-            anyhow::bail!("incorrect number of arguments for bang");
+            crate::debug::push_log(
+                "Warning",
+                name.to_owned(),
+                "Incorrect number of arguments for bang",
+            );
+            return Ok(Some(Vec::new()));
         };
-        Ok(Some(window.send_request(message, wparam, lparam)))
+        Ok(Some(vec![window.send_request(message, wparam, lparam)]))
     }
 
     pub fn nowplaying_command(&mut self, name: &str, action: &str) -> Result<bool> {

@@ -34,8 +34,8 @@ impl Key {
         })
     }
 
-    pub fn command(name: &str) -> Result<Self> {
-        Ok(match name.to_ascii_lowercase().as_str() {
+    pub fn command(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
             "nexttrack" => Self::MediaNextTrack,
             "prevtrack" => Self::MediaPrevTrack,
             "stop" => Self::MediaStop,
@@ -43,7 +43,7 @@ impl Key {
             "volumemute" => Self::VolumeMute,
             "volumedown" => Self::VolumeDown,
             "volumeup" => Self::VolumeUp,
-            _ => bail!("unknown MediaKey command {name}"),
+            _ => return None,
         })
     }
 

@@ -105,12 +105,34 @@ impl SendRequest {
 }
 
 pub fn parse_triple(raw: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = raw.split_whitespace();
-    Some((
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-    ))
+    let (message, rest) = leading_u32(raw)?;
+    let (wparam, rest) = leading_u32(rest)?;
+    let (lparam, _) = leading_u32(rest)?;
+    Some((message, wparam, lparam))
+}
+
+fn leading_u32(raw: &str) -> Option<(u32, &str)> {
+    let raw = raw.trim_start_matches(char::is_whitespace);
+    let bytes = raw.as_bytes();
+    let negative = bytes.first() == Some(&b'-');
+    let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let start = index;
+    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+        index += 1;
+    }
+    if index == start {
+        return None;
+    }
+    let magnitude = raw[start..index]
+        .parse::<u64>()
+        .ok()?
+        .min(u64::from(u32::MAX)) as u32;
+    let value = if negative {
+        0u32.wrapping_sub(magnitude)
+    } else {
+        magnitude
+    };
+    Some((value, &raw[index..]))
 }
 
 fn find_window(class: &str, name: &str) -> Option<HWND> {
@@ -131,4 +153,22 @@ fn find_window(class: &str, name: &str) -> Option<HWND> {
     }
     // SAFETY: each pointer is null or references a live NUL-terminated UTF-16 buffer.
     unsafe { FindWindowW(class, name) }.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triple_parsing_matches_unsigned_scanf_prefix_rules() {
+        assert_eq!(parse_triple("1024 0 104"), Some((1024, 0, 104)));
+        assert_eq!(
+            parse_triple("  1024\t0\n104 trailing"),
+            Some((1024, 0, 104))
+        );
+        assert_eq!(parse_triple("1024abc 0 104"), None);
+        assert_eq!(parse_triple("1024 0"), None);
+        assert_eq!(parse_triple("-1 2 3"), Some((u32::MAX, 2, 3)));
+        assert_eq!(parse_triple("4294967296 2 3"), Some((u32::MAX, 2, 3)));
+    }
 }

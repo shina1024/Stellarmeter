@@ -805,6 +805,12 @@ Text=Media
     );
     let effects = skin.execute("[!CommandMeasure Legacy playpause]", "legacy", morning())?;
     assert_eq!(effects.keys, [crate::desktop::keys::Key::MediaPlayPause]);
+    let effects = skin.execute(
+        "[!CommandMeasure Media unknown][!SendKey VolumeUp]",
+        "media",
+        morning(),
+    )?;
+    assert_eq!(effects.keys, [crate::desktop::keys::Key::VolumeUp]);
     Ok(())
 }
 
@@ -851,6 +857,27 @@ Text=Window
                 lparam: 8,
             },
         ]
+    );
+    let effects = skin.execute(
+        r#"!CommandMeasure Target "SendMessage 1024 5""#,
+        "target",
+        morning(),
+    )?;
+    assert!(effects.window_messages.is_empty());
+    let effects = skin.execute(
+        r#"!CommandMeasure Target "SendMessage 1024 9 10 trailing""#,
+        "target",
+        morning(),
+    )?;
+    assert_eq!(
+        effects.window_messages,
+        [crate::measure::window::SendRequest {
+            class: "StellarmeterMissingClass".into(),
+            name: String::new(),
+            message: 1024,
+            wparam: 9,
+            lparam: 10,
+        }]
     );
     assert!(
         skin.execute("!WindowMessage:Send Target 1024 5", "target", morning())

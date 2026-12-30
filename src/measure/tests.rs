@@ -917,14 +917,17 @@ Plugin=MediaKey.dll
     ] {
         assert_eq!(
             measures.media_key_command("modern", command)?,
-            Some(expected)
+            Some(vec![expected])
         );
         assert_eq!(
             measures.media_key_command("legacy", &command.to_ascii_lowercase())?,
-            Some(expected)
+            Some(vec![expected])
         );
     }
-    assert!(measures.media_key_command("modern", "unknown").is_err());
+    assert_eq!(
+        measures.media_key_command("modern", "unknown")?,
+        Some(Vec::new())
+    );
     assert_eq!(measures.media_key_command("missing", "PlayPause")?, None);
     Ok(())
 }
