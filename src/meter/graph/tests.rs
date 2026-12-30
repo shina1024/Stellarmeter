@@ -164,6 +164,48 @@ fn invalid_graph_numbers_use_rainmeter_read_prefixes_and_defaults() -> Result<()
 }
 
 #[test]
+fn line_count_zero_draws_horizontal_lines_from_bound_measures() -> Result<()> {
+    let (_, mut values) = graph(false, "LineCount=0\nHorizontalLines=1")?;
+    values.get_mut("one").unwrap().max = 8.;
+    values.get_mut("two").unwrap().max = 8.;
+
+    let (mut lines, _) = graph(false, "LineCount=0\nHorizontalLines=1\nAutoScale=0")?;
+    lines.update(&values, (16., 16.))?;
+    assert!(lines.series.is_empty());
+    let single = bounds(&lines.drawing.meshes[0]);
+    assert!((single[1] - 7.).abs() < 0.01);
+    assert!((single[3] - 8.).abs() < 0.01);
+
+    let (mut autoscaled, _) = graph(false, "LineCount=0\nHorizontalLines=1\nAutoScale=1")?;
+    autoscaled.update(&values, (16., 16.))?;
+    assert!(autoscaled.series.is_empty());
+    let autoscaled = bounds(&autoscaled.drawing.meshes[0]);
+    assert!((autoscaled[1] - 3.).abs() < 0.01);
+    assert!((autoscaled[3] - 12.).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
+fn line_bounds_include_measures_beyond_line_count() -> Result<()> {
+    let (mut lines, mut values) = graph(false, "LineCount=1")?;
+    values.get_mut("one").unwrap().max = 5.;
+    values.get_mut("two").unwrap().max = 20.;
+    lines.update(&values, (10., 20.))?;
+    assert_eq!(lines.series[0].max, 20.);
+    Ok(())
+}
+
+#[test]
+fn negative_horizontal_line_max_uses_rainmeter_signed_remainder() -> Result<()> {
+    let (mut lines, mut values) = graph(false, "LineCount=0\nHorizontalLines=1")?;
+    values.get_mut("one").unwrap().max = -1.;
+    values.get_mut("two").unwrap().max = -1.;
+    lines.update(&values, (16., 16.))?;
+    assert!(lines.drawing.meshes.is_empty());
+    Ok(())
+}
+
+#[test]
 fn legacy_graph_aliases_fall_back_and_new_options_override() -> Result<()> {
     let (line, _) = graph(false, "HorizontalLines=1\nHorizontalColor=112233")?;
     let GraphKind::Lines {
@@ -201,14 +243,17 @@ fn legacy_graph_aliases_fall_back_and_new_options_override() -> Result<()> {
 
 #[test]
 fn fixed_transform_stroke_keeps_the_stroke_width_while_scaling_positions() -> Result<()> {
-    let values = Readings::from([(
-        "one".into(),
-        Reading {
-            value: 0.,
-            max: 10.,
-            ..Reading::default()
-        },
-    )]);
+    let values = Readings::from([
+        (
+            "one".into(),
+            Reading {
+                value: 0.,
+                max: 10.,
+                ..Reading::default()
+            },
+        ),
+        ("two".into(), Reading::default()),
+    ]);
     let transform = tiny_skia::Transform::from_scale(2., 2.);
     let (mut normal, _) = graph(false, "LineWidth=2\nTransformStroke=Normal")?;
     assert!(!normal.fixed_stroke());

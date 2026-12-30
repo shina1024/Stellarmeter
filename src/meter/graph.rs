@@ -36,11 +36,13 @@ enum GraphKind {
 
 pub struct Graph {
     series: Vec<Trace>,
+    measures: Vec<String>,
     kind: GraphKind,
     auto: bool,
     left: bool,
     horizontal: bool,
     flip: bool,
+    grid_max: f64,
     fixed_stroke: bool,
     anti_alias: bool,
     pub drawing: Arc<Drawing>,
@@ -74,6 +76,11 @@ impl Graph {
         } else {
             integer("linecount", 1).max(0) as usize
         };
+        let measures = if hist {
+            Vec::new()
+        } else {
+            super::bindings(opts, values)?
+        };
         let mut series = Vec::new();
         for index in 1..=count {
             let suffix = if index == 1 {
@@ -81,14 +88,22 @@ impl Graph {
             } else {
                 index.to_string()
             };
-            let name = if hist && index == 2 {
-                secondary()
+            let name = if hist {
+                let name = if index == 2 {
+                    secondary()
+                } else {
+                    opts.get(&format!("measurename{suffix}"))
+                }
+                .with_context(|| format!("missing MeasureName{suffix}"))?
+                .to_ascii_lowercase();
+                ensure!(values.contains_key(&name), "unknown measure {name}");
+                name
             } else {
-                opts.get(&format!("measurename{suffix}"))
-            }
-            .with_context(|| format!("missing MeasureName{suffix}"))?
-            .to_ascii_lowercase();
-            ensure!(values.contains_key(&name), "unknown measure {name}");
+                measures
+                    .get(index - 1)
+                    .cloned()
+                    .with_context(|| format!("missing MeasureName{suffix}"))?
+            };
             let (ink, scale) = if !hist {
                 (
                     color(opts, &format!("linecolor{suffix}"), 0xffffffff)?,
@@ -146,11 +161,13 @@ impl Graph {
         };
         Ok(Self {
             series,
+            measures,
             kind,
             auto: enabled("autoscale"),
             left: pair(opts, "graphstart", "left"),
             horizontal: pair(opts, "graphorientation", "horizontal"),
             flip: enabled("flip"),
+            grid_max: f64::MIN,
             fixed_stroke: !hist && transform_stroke,
             anti_alias: enabled("antialias"),
             drawing: Arc::default(),
@@ -210,6 +227,17 @@ impl Graph {
         } else {
             w as usize
         };
+        let (bound_min, bound_max) =
+            if matches!(self.kind, GraphKind::Lines { .. }) && !self.measures.is_empty() {
+                self.measures
+                    .iter()
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), name| {
+                        let reading = &values[name];
+                        (lo.min(reading.min), hi.max(reading.max))
+                    })
+            } else {
+                (f64::MAX, f64::MIN)
+            };
         let mut peak = 0_f64;
         let mut lo = f64::MAX;
         let mut hi = f64::MIN;
@@ -229,6 +257,19 @@ impl Graph {
             lo = lo.min(trace.min);
             hi = hi.max(trace.max);
         }
+        if matches!(self.kind, GraphKind::Lines { .. }) {
+            let lo = lo.min(bound_min);
+            let hi = if self.auto {
+                if self.series.is_empty() { 2. } else { hi }
+            } else {
+                hi.max(bound_max)
+            };
+            for series in &mut self.series {
+                series.min = lo;
+                series.max = hi;
+            }
+            self.grid_max = hi;
+        }
         let mut drawing = Drawing {
             anti_alias: self.anti_alias,
             ..Drawing::default()
@@ -238,10 +279,6 @@ impl Graph {
             .then_some(matrix.pre_translate(origin.0, origin.1));
         match &self.kind {
             GraphKind::Lines { stroke, markers } => {
-                for series in &mut self.series {
-                    series.min = lo;
-                    series.max = hi;
-                }
                 if let Some(ink) = markers {
                     self.grid(&mut drawing, w, h, *ink, transform)?;
                 }

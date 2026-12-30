@@ -18,8 +18,13 @@ fn map(value: Point, transform: Option<Transform>) -> Point {
 impl Graph {
     pub(crate) fn grid_rows(&self, h: f32) -> impl Iterator<Item = f32> {
         let spacing = (h as u32 / 4).max(2).next_power_of_two();
-        let count = (self.series[0].max as u32) % spacing + 1;
-        (1..=count).map(move |i| h - (i * h as u32 / (count + 1)) as f32 - 0.5)
+        let max = if (i32::MIN as f64..=i32::MAX as f64).contains(&self.grid_max) {
+            self.grid_max as i32
+        } else {
+            i32::MIN
+        };
+        let count = max % spacing as i32 + 1;
+        (1..=count).map(move |i| h - (i * h as i32 / (count + 1)) as f32 - 0.5)
     }
 
     pub(super) fn grid(
