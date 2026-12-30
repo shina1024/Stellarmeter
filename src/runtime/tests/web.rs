@@ -68,6 +68,12 @@ fn refetch_invalidates_the_running_job_and_waits_for_a_measure_update() -> Resul
     }
     receive(&mut skin, &previous, Some(&data()))?;
     assert_eq!(layer(&skin, "display").text, "Sunset");
+    skin.execute(
+        r#"[!CommandMeasure Feed "Nope"][!SetVariable After yes]"#,
+        "display",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
 

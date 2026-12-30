@@ -5,7 +5,7 @@ use crate::{
     measure::{Request, Response},
     section::Section,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::{collections::HashMap, sync::Arc};
 
 fn enabled(section: &Section) -> bool {
@@ -63,8 +63,6 @@ impl Measures {
                         .insert(section.name.clone(), measure.web_reading()?);
                 }
             }
-        } else {
-            bail!("unsupported WebParser command {command}")
         }
         Ok(true)
     }

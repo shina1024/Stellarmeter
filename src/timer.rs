@@ -171,7 +171,6 @@ fn steps(actions: &str, section: &Section) -> Vec<Step> {
 }
 
 pub fn command(section: &Section, value: &str) -> Option<Request> {
-    let value = value.trim();
     let (execute, index) = if let Some(args) = prefix(value, "execute") {
         (true, parse_int(args))
     } else if let Some(args) = prefix(value, "stop") {

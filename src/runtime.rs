@@ -249,8 +249,18 @@ impl Skin {
             Bang::Refresh => work.effects.refresh = true,
             Bang::Close => work.effects.close = true,
             Bang::Command(name, action) => {
-                if !self.command_measure(&name, &action, work, clock, measure)? {
-                    anyhow::bail!("unsupported command on [{name}]");
+                match self.command_measure(&name, &action, work, clock, measure) {
+                    Ok(true) => {}
+                    Ok(false) => crate::debug::push_log(
+                        "Warning",
+                        name.clone(),
+                        "!CommandMeasure: Not supported",
+                    ),
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        crate::debug::push_log("Error", name.clone(), message.clone());
+                        eprintln!("[{name}] {message}");
+                    }
                 }
             }
             Bang::NowPlaying(name, action) => {
@@ -280,14 +290,36 @@ impl Skin {
                     .map(|section| section.name.clone())
                     .collect();
                 for name in names {
-                    if !self.command_measure(&name, &action, work, clock, measure)? {
-                        eprintln!("!CommandMeasureGroup: [{name}] does not support {action}");
+                    match self.command_measure(&name, &action, work, clock, measure) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            crate::debug::push_log(
+                                "Warning",
+                                name.clone(),
+                                format!("!CommandMeasureGroup: [{name}] does not support {action}"),
+                            );
+                        }
+                        Err(error) => {
+                            let message = format!("{error:#}");
+                            crate::debug::push_log("Error", name.clone(), message.clone());
+                            eprintln!("[{name}] {message}");
+                        }
                     }
                 }
             }
             Bang::CommandGroupMember(name, action) => {
-                if !self.command_measure(&name, &action, work, clock, measure)? {
-                    eprintln!("!CommandMeasureGroup: [{name}] does not support {action}");
+                match self.command_measure(&name, &action, work, clock, measure) {
+                    Ok(true) => {}
+                    Ok(false) => crate::debug::push_log(
+                        "Warning",
+                        name.clone(),
+                        format!("!CommandMeasureGroup: [{name}] does not support {action}"),
+                    ),
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        crate::debug::push_log("Error", name.clone(), message.clone());
+                        eprintln!("[{name}] {message}");
+                    }
                 }
             }
             Bang::Open(args) => work.effects.open.push(args),
@@ -387,7 +419,7 @@ impl Skin {
         if self.measures.web_command(name, action)? {
             return Ok(true);
         }
-        if action.eq_ignore_ascii_case("reset") && self.measures.reset_loop(name)? {
+        if self.measures.loop_command(name, action)? {
             return Ok(true);
         }
         if let Some(command) = self.measures.udisk_command(name, action)? {
@@ -428,11 +460,12 @@ impl Skin {
             .script_command(&self.ini, name, action, clock, measure)?
         {
             work.script(name, commands)?;
-        } else if crate::measure::measure_type(self.ini.section(name)?)? == "recyclemanager" {
-            let Some(command) = crate::recycle::RecycleCommand::parse(action) else {
-                return Ok(false);
-            };
-            work.effects.recycle.push(command);
+        } else if let Ok(section) = self.ini.section(name)
+            && crate::measure::measure_type(section)? == "recyclemanager"
+        {
+            if let Some(command) = crate::recycle::RecycleCommand::parse(action) {
+                work.effects.recycle.push(command);
+            }
         } else {
             return Ok(false);
         }

@@ -364,7 +364,6 @@ fn output_index(
 }
 
 fn parse_command(command: &str) -> Option<AudioAction> {
-    let command = command.trim();
     if let Some((verb, argument)) = command.split_once(' ') {
         let value = parse_leading_i32(argument)?;
         return match verb.to_ascii_lowercase().as_str() {
@@ -605,6 +604,8 @@ mod tests {
         assert_eq!(parse_command("Unmute"), Some(AudioAction::Unmute));
         assert_eq!(parse_command("SetVolume"), None);
         assert_eq!(parse_command("Unknown"), None);
+        assert_eq!(parse_command(" SetVolume 50"), None);
+        assert_eq!(parse_command("Mute "), None);
     }
 
     #[test]

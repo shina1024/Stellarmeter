@@ -522,7 +522,8 @@ impl NowPlaying {
     ) -> Result<(f64, f64)> {
         let _com = Com::enter().ok();
         let Some(player) = self.effective_kind() else {
-            return Ok(self.inactive(text));
+            *text = None;
+            return Ok((0., 1.));
         };
         let snapshot = match player {
             PlayerKind::Windows => snapshot(now),
@@ -3055,7 +3056,11 @@ fn wmp_media_duration(media: &IWMPMedia) -> f64 {
     let mut duration: f64 = 0.0;
     // SAFETY: the media interface is live and duration points to writable storage.
     unsafe { media.duration(&mut duration) }.ok();
-    duration.max(0.)
+    wmp_seconds(duration)
+}
+
+fn wmp_seconds(value: f64) -> f64 {
+    value.max(0.).trunc().min(f64::from(u32::MAX))
 }
 
 fn wmp_rating(raw: &str) -> i64 {
@@ -3115,7 +3120,7 @@ fn wmp_snapshot() -> Snapshot {
                 let mut position: f64 = 0.0;
                 // SAFETY: the controls interface is live and position points to writable storage.
                 unsafe { controls.currentPosition(&mut position) }.ok()?;
-                Some(position.max(0.))
+                Some(wmp_seconds(position))
             })
             .unwrap_or(0.)
     } else {
@@ -3227,7 +3232,7 @@ fn wmp_command(command: Command) -> Result<()> {
                     let mut position: f64 = 0.0;
                     // SAFETY: the controls interface is live and position points to writable storage.
                     unsafe { controls.currentPosition(&mut position) }.ok()?;
-                    Some(position.max(0.).trunc())
+                    Some(wmp_seconds(position))
                 })
                 .unwrap_or(0.);
             let duration = wmp_current_media(&player)
@@ -4261,6 +4266,27 @@ mod tests {
         nowplaying.resolve_parent(&parents);
         assert_eq!(nowplaying.effective_kind(), Some(PlayerKind::Winamp));
         Ok(())
+    }
+
+    #[test]
+    fn unresolved_parent_returns_no_string_value() -> Result<()> {
+        let opts = Options::from([
+            ("measure".into(), "NowPlaying".into()),
+            ("playername".into(), "[MissingParent]".into()),
+            ("playertype".into(), "Duration".into()),
+        ]);
+        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut text = Some("stale".into());
+        assert_eq!(nowplaying.read(Local::now(), false, &mut text)?, (0., 1.));
+        assert_eq!(text, None);
+        Ok(())
+    }
+
+    #[test]
+    fn wmp_seconds_truncate_to_unsigned_seconds() {
+        assert_eq!(wmp_seconds(65.99), 65.);
+        assert_eq!(wmp_seconds(-1.), 0.);
+        assert_eq!(wmp_seconds(5e9), f64::from(u32::MAX));
     }
 
     #[test]

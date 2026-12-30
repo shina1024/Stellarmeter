@@ -134,6 +134,8 @@ fn action_timer_commands_are_case_insensitive_and_lenient() -> Result<()> {
         command(&timer, "Stop1"),
         Some(Request::Stop(list)) if list.index == 1
     ));
+    assert!(command(&timer, " Execute 1").is_none());
+    assert!(command(&timer, "Execute 1 ").is_some());
     assert!(command(&timer, "Execute 0").is_none());
     assert!(command(&timer, "Execute 2").is_none());
     assert!(command(&timer, "Stop 0").is_none());

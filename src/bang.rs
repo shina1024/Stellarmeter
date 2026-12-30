@@ -459,6 +459,16 @@ impl Bang {
             return Ok(Self::Command(measure.to_ascii_lowercase(), action.into()));
         }
         let result = match (name, args) {
+            ("commandmeasure", [combined]) if !group => {
+                let (name, action) = combined
+                    .split_once(' ')
+                    .context("invalid arguments for !CommandMeasure")?;
+                if let Some(group) = group_selector(name) {
+                    Self::CommandGroup(group.into(), action.into())
+                } else {
+                    Self::Command(name.to_ascii_lowercase(), action.into())
+                }
+            }
             ("commandmeasure", [name, action]) if !group => {
                 if let Some(group) = group_selector(name) {
                     Self::CommandGroup(group.into(), (*action).into())
@@ -1104,6 +1114,15 @@ mod tests {
         let Bang::CommandGroup(group, action) = parse(r#"!CommandMeasure "Group=Timers" "Reset""#)?
         else {
             bail!("expected grouped CommandMeasure");
+        };
+        assert_eq!((group.as_str(), action.as_str()), ("Timers", "Reset"));
+        let Bang::Command(name, action) = parse(r#"!CommandMeasure "Count Reset""#)? else {
+            bail!("expected one-argument CommandMeasure");
+        };
+        assert_eq!((name.as_str(), action.as_str()), ("count", "Reset"));
+        let Bang::CommandGroup(group, action) = parse(r#"!CommandMeasure "Group=Timers Reset""#)?
+        else {
+            bail!("expected one-argument grouped CommandMeasure");
         };
         assert_eq!((group.as_str(), action.as_str()), ("Timers", "Reset"));
 

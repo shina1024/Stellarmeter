@@ -17,7 +17,6 @@ impl Measures {
         let Some((_, measure)) = self.entries.iter_mut().find(|(s, _)| s.name == name) else {
             return Ok(None);
         };
-        let action = action.trim();
         let (value, output) = {
             let Source::RunCommand(run) = &mut measure.source else {
                 return Ok(None);

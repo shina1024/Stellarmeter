@@ -7,7 +7,7 @@ use crate::{
     section::Target,
     skin::Skin,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 pub use window::WindowEvent;
 
 enum Step {
@@ -266,15 +266,26 @@ impl Work {
                     };
                     let (bang, inline) = {
                         let resolver = skin.measures.resolver_measured(&skin.ini, measure);
-                        let bang = Bang::parse_input_with_custom(
+                        let bang = match Bang::parse_input_with_custom(
                             &command,
                             &name,
                             &skin.measures.values,
                             &skin.ini,
                             input.as_deref(),
                             Some(&resolver),
-                        )
-                        .with_context(|| format!("action in [{name}]"))?;
+                        ) {
+                            Ok(bang) => bang,
+                            Err(error) => {
+                                let message = format!("{error:#}");
+                                crate::debug::push_log("Error", name.clone(), message.clone());
+                                eprintln!("[{name}] {message}");
+                                if !commands.is_empty() {
+                                    self.pending
+                                        .push(Step::Action(name.clone(), commands, input));
+                                }
+                                continue;
+                            }
+                        };
                         (bang, resolver.take_commands())
                     };
                     if !commands.is_empty() || matches!(bang, Bang::Delay(_)) {

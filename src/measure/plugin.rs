@@ -384,7 +384,18 @@ impl Plugin {
                     }
                     Ok(())
                 }
-                _ => bail!("plugin [{}] does not support commands", self.section_name),
+                _ => {
+                    crate::debug::push_log(
+                        "Warning",
+                        self.section_name.clone(),
+                        "!CommandMeasure: Not supported",
+                    );
+                    eprintln!(
+                        "!CommandMeasure: [{}] plugin does not support commands",
+                        self.section_name
+                    );
+                    Ok(())
+                }
             };
             set_current(None);
             result

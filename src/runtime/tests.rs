@@ -56,6 +56,12 @@ LeftMouseUpAction=[!CommandMeasure MeasureUDisk "Remove_#d1#:"]
     let effects = skin.execute(&action, "remove", morning())?;
     assert_eq!(effects.udisk.len(), 1);
     assert!(effects.udisk[0].background);
+    skin.execute(
+        r#"[!CommandMeasure MeasureUDisk "Remove_Bad"][!SetVariable After yes]"#,
+        "remove",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
 
@@ -317,6 +323,13 @@ Text=%1
         skin.tick(morning())?;
         assert_eq!(skin.measures.values["count"].value, 1.);
     }
+    skin.execute(
+        r#"[!CommandMeasure Count "Nope"][!SetVariable After yes]"#,
+        "text",
+        morning(),
+    )?;
+    assert_eq!(skin.measures.values["count"].value, 1.);
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     skin.execute("[!SetOption Count Increment 4][!Update]", "text", morning())?;
     assert_eq!(skin.measures.values["count"].value, -2.);
     skin.execute(
@@ -879,10 +892,13 @@ Text=Window
             lparam: 10,
         }]
     );
-    assert!(
-        skin.execute("!WindowMessage:Send Target 1024 5", "target", morning())
-            .is_err()
-    );
+    let effects = skin.execute(
+        r#"[!WindowMessage:Send Target 1024 5][!SetVariable After yes]"#,
+        "target",
+        morning(),
+    )?;
+    assert!(effects.window_messages.is_empty());
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
 
@@ -925,10 +941,19 @@ Text=Bin
         effects.recycle,
         [crate::recycle::RecycleCommand::EmptySilent]
     );
-    assert!(
-        skin.execute(r#"[!CommandMeasure Bin "Nope"]"#, "bin", morning())
-            .is_err()
-    );
+    let effects = skin.execute(
+        r#"[!CommandMeasure Bin "Nope"][!SetVariable After yes]"#,
+        "bin",
+        morning(),
+    )?;
+    assert!(effects.recycle.is_empty());
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    skin.execute(
+        r#"[!CommandMeasure Missing "Nope"][!SetVariable MissingAfter yes]"#,
+        "bin",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("missingafter"), Some("yes"));
     Ok(())
 }
 
@@ -993,6 +1018,8 @@ Text=[Runner]
     assert_eq!(skin.measures.runs(true).len(), 1);
     skin.execute("!CommandMeasure Runner \"Run\"", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 101.);
+    skin.execute("!CommandMeasure Runner \" Run\"", "runner", morning())?;
+    assert_eq!(skin.measures.values["runner"].value, 100.);
     skin.measures.stop_runs();
     assert!(skin.measures.runs(true).is_empty());
 

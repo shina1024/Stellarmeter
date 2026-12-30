@@ -966,20 +966,25 @@ impl Measures {
             .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
     }
 
-    pub fn reset_loop(&mut self, name: &str) -> Result<bool> {
-        let Some((_, measure)) = self
+    pub fn loop_command(&mut self, name: &str, action: &str) -> Result<bool> {
+        let Some((section, measure)) = self
             .entries
             .iter_mut()
-            .find(|(section, _)| section.name == name)
+            .find(|(section, _)| section.name.eq_ignore_ascii_case(name))
         else {
             return Ok(false);
         };
         let Source::Loop(counter) = &mut measure.source else {
             return Ok(false);
         };
+        if !action.eq_ignore_ascii_case("reset") {
+            crate::debug::push_log("Warning", name.to_owned(), "!CommandMeasure: Not supported");
+            return Ok(true);
+        }
         let value = counter.reset();
+        let key = section.name.clone();
         self.values
-            .insert(name.into(), measure.reading_immediate(value, 1., None)?);
+            .insert(key, measure.reading_immediate(value, 1., None)?);
         Ok(true)
     }
 
