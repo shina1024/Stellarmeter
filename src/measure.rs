@@ -159,6 +159,16 @@ mod collection;
 pub use collection::{Clock, FileCommand, Interrupted, MeasureUpdate, Measures, Pass};
 pub use dragdrop::DragDropAction;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeasureBangKind {
+    ActionTimer,
+    Loop,
+    WebParser,
+    RunCommand,
+    RecycleManager,
+    WindowMessage,
+}
+
 struct Frame<'a> {
     displays: &'a crate::displays::Displays,
     ini: &'a crate::ini::Ini,

@@ -331,6 +331,16 @@ impl Skin {
                     }
                 }
             }
+            Bang::MeasureGroup(group, action, kind) => {
+                let names = self.measures.measure_bang_group_names(&group, kind);
+                for name in names {
+                    if let Err(error) = self.command_measure(&name, &action, work, clock, measure) {
+                        let message = format!("{error:#}");
+                        crate::debug::push_log("Error", name.clone(), message.clone());
+                        eprintln!("[{name}] {message}");
+                    }
+                }
+            }
             Bang::CommandGroupMember(name, action) => {
                 match self.command_measure(&name, &action, work, clock, measure) {
                     Ok(true) => {}

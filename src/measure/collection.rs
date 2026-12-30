@@ -1140,6 +1140,42 @@ impl Measures {
         Ok(())
     }
 
+    pub fn measure_bang_group_names(
+        &self,
+        group: &str,
+        kind: super::MeasureBangKind,
+    ) -> Vec<String> {
+        let target = crate::section::Target::Group(group.to_owned());
+        self.entries
+            .iter()
+            .filter(|(section, measure)| {
+                section.matches(&target)
+                    && match kind {
+                        super::MeasureBangKind::ActionTimer => {
+                            matches!(measure.source, Source::ActionTimer)
+                        }
+                        super::MeasureBangKind::Loop => matches!(measure.source, Source::Loop(_)),
+                        super::MeasureBangKind::WebParser => {
+                            matches!(measure.source, Source::Web(_))
+                        }
+                        super::MeasureBangKind::RunCommand => {
+                            matches!(measure.source, Source::RunCommand(_))
+                        }
+                        super::MeasureBangKind::RecycleManager => matches!(
+                            measure.source,
+                            Source::Storage(
+                                super::storage::Storage::Count | super::storage::Storage::Size
+                            )
+                        ),
+                        super::MeasureBangKind::WindowMessage => {
+                            matches!(measure.source, Source::WindowMessage(_))
+                        }
+                    }
+            })
+            .map(|(section, _)| section.name.clone())
+            .collect()
+    }
+
     pub(crate) fn window_blur(&self) -> super::Blur {
         self.entries
             .iter()
@@ -1485,6 +1521,53 @@ mod tests {
             panic!("expected NowPlaying child");
         };
         assert_eq!(child.effective_kind(), Some(PlayerKind::Winamp));
+        Ok(())
+    }
+
+    #[test]
+    fn measure_bang_groups_filter_to_the_registered_measure_type() -> Result<()> {
+        let ini = Ini::parse(
+            br#"[Timer]
+Measure=ActionTimer
+Group=Targets
+[Counter]
+Measure=Loop
+Group=Targets
+[Feed]
+Measure=WebParser
+URL=http://example.com
+Group=Targets
+[Runner]
+Measure=RunCommand
+Group=Targets
+[Bin]
+Measure=RecycleManager
+Group=Targets
+[Window]
+Measure=WindowMessage
+Group=Targets
+[Other]
+Measure=Calc
+Formula=1
+Group=Targets
+"#,
+        )?;
+        let measures = Measures::parse(&ini)?;
+        for (kind, expected) in [
+            (crate::measure::MeasureBangKind::ActionTimer, "Timer"),
+            (crate::measure::MeasureBangKind::Loop, "Counter"),
+            (crate::measure::MeasureBangKind::WebParser, "Feed"),
+            (crate::measure::MeasureBangKind::RunCommand, "Runner"),
+            (crate::measure::MeasureBangKind::RecycleManager, "Bin"),
+            (crate::measure::MeasureBangKind::WindowMessage, "Window"),
+        ] {
+            let names = measures.measure_bang_group_names("Targets", kind);
+            assert_eq!(names.len(), 1, "{kind:?}");
+            assert!(
+                names[0].eq_ignore_ascii_case(expected),
+                "{kind:?}: {names:?}"
+            );
+        }
         Ok(())
     }
 }

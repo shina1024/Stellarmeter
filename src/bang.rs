@@ -50,6 +50,7 @@ pub enum Bang {
     Mouse(String, String),
     MouseGroup(String, String),
     CommandGroup(String, String),
+    MeasureGroup(String, String, crate::measure::MeasureBangKind),
     CommandGroupMember(String, String),
     Audio(String, crate::measure::AudioAction),
     AudioGroup(String, crate::measure::AudioAction),
@@ -432,7 +433,11 @@ impl Bang {
             let explicit = args.first().copied();
             let target = explicit.unwrap_or(current);
             return if let Some(group) = explicit.and_then(group_selector) {
-                Ok(Self::CommandGroup(group.into(), action.into()))
+                Ok(Self::MeasureGroup(
+                    group.into(),
+                    action.into(),
+                    crate::measure::MeasureBangKind::RecycleManager,
+                ))
             } else {
                 Ok(Self::Command(target.to_ascii_lowercase(), action.into()))
             };
@@ -450,7 +455,11 @@ impl Bang {
             };
             let action = format!("{action} {index}");
             return if explicit && let Some(group) = group_selector(target) {
-                Ok(Self::CommandGroup(group.into(), action))
+                Ok(Self::MeasureGroup(
+                    group.into(),
+                    action,
+                    crate::measure::MeasureBangKind::ActionTimer,
+                ))
             } else {
                 Ok(Self::Command(target.to_ascii_lowercase(), action))
             };
@@ -520,7 +529,11 @@ impl Bang {
                 let explicit = args.first().copied();
                 let target = explicit.unwrap_or(current);
                 if let Some(group) = explicit.and_then(group_selector) {
-                    Self::CommandGroup(group.into(), "Reset".into())
+                    Self::MeasureGroup(
+                        group.into(),
+                        "Reset".into(),
+                        crate::measure::MeasureBangKind::Loop,
+                    )
                 } else {
                     Self::Command(target.to_ascii_lowercase(), "Reset".into())
                 }
@@ -529,7 +542,11 @@ impl Bang {
                 let explicit = args.first().copied();
                 let target = explicit.unwrap_or(current);
                 if let Some(group) = explicit.and_then(group_selector) {
-                    Self::CommandGroup(group.into(), "Update".into())
+                    Self::MeasureGroup(
+                        group.into(),
+                        "Update".into(),
+                        crate::measure::MeasureBangKind::WebParser,
+                    )
                 } else {
                     Self::Command(target.to_ascii_lowercase(), "Update".into())
                 }
@@ -538,7 +555,11 @@ impl Bang {
                 let explicit = args.first().copied();
                 let target = explicit.unwrap_or(current);
                 if let Some(group) = explicit.and_then(group_selector) {
-                    Self::CommandGroup(group.into(), "Reset".into())
+                    Self::MeasureGroup(
+                        group.into(),
+                        "Reset".into(),
+                        crate::measure::MeasureBangKind::WebParser,
+                    )
                 } else {
                     Self::Command(target.to_ascii_lowercase(), "Reset".into())
                 }
@@ -645,7 +666,11 @@ impl Bang {
                     bang_uint(lparam)?
                 );
                 if let Some(group) = group_selector(name) {
-                    Self::CommandGroup(group.into(), action)
+                    Self::MeasureGroup(
+                        group.into(),
+                        action,
+                        crate::measure::MeasureBangKind::WindowMessage,
+                    )
                 } else {
                     Self::Command(name.to_ascii_lowercase(), action)
                 }
@@ -659,7 +684,11 @@ impl Bang {
                 let explicit = args.first().copied();
                 let target = explicit.unwrap_or(current);
                 if let Some(group) = explicit.and_then(group_selector) {
-                    Self::CommandGroup(group.into(), action.into())
+                    Self::MeasureGroup(
+                        group.into(),
+                        action.into(),
+                        crate::measure::MeasureBangKind::RunCommand,
+                    )
                 } else {
                     Self::Command(target.to_ascii_lowercase(), action.into())
                 }
@@ -870,12 +899,13 @@ mod tests {
             bail!("expected kill command")
         };
         assert_eq!((name.as_str(), action.as_str()), ("runner", "Kill"));
-        let Bang::CommandGroup(group, action) =
+        let Bang::MeasureGroup(group, action, kind) =
             Bang::parse("!RunCommand:Run Group=Runners", "current", &values, &ini)?
         else {
             bail!("expected grouped run command")
         };
         assert_eq!((group.as_str(), action.as_str()), ("Runners", "Run"));
+        assert_eq!(kind, crate::measure::MeasureBangKind::RunCommand);
         Ok(())
     }
 
@@ -1469,7 +1499,7 @@ mod tests {
             )
             .is_err()
         );
-        let Bang::CommandGroup(group, action) = Bang::parse(
+        let Bang::MeasureGroup(group, action, kind) = Bang::parse(
             "!RecycleManager:OpenBin Group=Bins",
             "current",
             &values,
@@ -1479,6 +1509,7 @@ mod tests {
             bail!("expected grouped RecycleManager command");
         };
         assert_eq!((group.as_str(), action.as_str()), ("Bins", "OpenBin"));
+        assert_eq!(kind, crate::measure::MeasureBangKind::RecycleManager);
         assert!(Bang::parse("!RecycleManager:Unknown Bin", "current", &values, &ini).is_err());
         Ok(())
     }
@@ -1492,24 +1523,26 @@ mod tests {
             bail!("expected current Loop command");
         };
         assert_eq!((name.as_str(), action.as_str()), ("counter", "Reset"));
-        let Bang::CommandGroup(group, action) =
+        let Bang::MeasureGroup(group, action, kind) =
             Bang::parse("!Loop:Reset Group=Counters", "counter", &values, &ini)?
         else {
             bail!("expected grouped Loop command");
         };
         assert_eq!((group.as_str(), action.as_str()), ("Counters", "Reset"));
+        assert_eq!(kind, crate::measure::MeasureBangKind::Loop);
 
         let Bang::Command(name, action) = Bang::parse("!WebParser:Refetch", "feed", &values, &ini)?
         else {
             bail!("expected current WebParser command");
         };
         assert_eq!((name.as_str(), action.as_str()), ("feed", "Update"));
-        let Bang::CommandGroup(group, action) =
+        let Bang::MeasureGroup(group, action, kind) =
             Bang::parse("!WebParser:ClearResults Group=Feeds", "feed", &values, &ini)?
         else {
             bail!("expected grouped WebParser command");
         };
         assert_eq!((group.as_str(), action.as_str()), ("Feeds", "Reset"));
+        assert_eq!(kind, crate::measure::MeasureBangKind::WebParser);
 
         let Bang::Command(name, action) =
             Bang::parse("!WindowMessage:Send 1024 5 6", "window", &values, &ini)?
@@ -1520,7 +1553,7 @@ mod tests {
             (name.as_str(), action.as_str()),
             ("window", "SendMessage 1024 5 6")
         );
-        let Bang::CommandGroup(group, action) = Bang::parse(
+        let Bang::MeasureGroup(group, action, kind) = Bang::parse(
             "!WindowMessage:Send Group=Windows 1024 5 6",
             "window",
             &values,
@@ -1533,6 +1566,7 @@ mod tests {
             (group.as_str(), action.as_str()),
             ("Windows", "SendMessage 1024 5 6")
         );
+        assert_eq!(kind, crate::measure::MeasureBangKind::WindowMessage);
         Ok(())
     }
 
