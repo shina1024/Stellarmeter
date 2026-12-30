@@ -71,18 +71,32 @@ impl Config {
         let intf_id = opts
             .get("wifiintfid")
             .map_or(0, |value| crate::measure::string::read_int(value, 0));
-        let list_style = opts
+        let list_style_raw = opts
             .get("wifiliststyle")
-            .map(|value| crate::measure::string::read_int(value, 0))
-            .filter(|value| (0..=7).contains(value))
-            .and_then(|value| u8::try_from(value).ok())
-            .unwrap_or(0);
-        let list_limit = opts
+            .map_or(0, |value| crate::measure::string::read_int(value, 0));
+        let list_style = if (0..=7).contains(&list_style_raw) {
+            list_style_raw as u8
+        } else {
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!("WifiStatus: WifiListStyle={list_style_raw} is not valid"),
+            );
+            0
+        };
+        let list_limit_raw = opts
             .get("wifilistlimit")
-            .map(|value| crate::measure::string::read_int(value, 5))
-            .filter(|value| *value > 0)
-            .and_then(|value| usize::try_from(value).ok())
-            .unwrap_or(5);
+            .map_or(5, |value| crate::measure::string::read_int(value, 5));
+        let list_limit = if list_limit_raw > 0 {
+            list_limit_raw as usize
+        } else {
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!("WifiStatus: WifiListLimit={list_limit_raw} is not valid"),
+            );
+            5
+        };
         Self {
             info_type,
             intf_id,
@@ -137,8 +151,11 @@ pub struct WifiStatus {
 
 impl WifiStatus {
     pub fn parse(opts: &Options, source: &str) -> Result<Self> {
-        let config = Config::parse(opts, source);
+        let mut config = Config::parse(opts, source);
         let (client, interfaces) = open_interfaces();
+        if client.is_some() {
+            validate_intf_id(&mut config, interfaces.len(), source);
+        }
         Ok(Self {
             config,
             client,
@@ -224,6 +241,18 @@ impl WifiStatus {
         let memory = WlanMemory(data.cast::<WLAN_CONNECTION_ATTRIBUTES>());
         // SAFETY: WlanQueryInterface filled the allocation with WLAN_CONNECTION_ATTRIBUTES.
         self.connection = Some(Connection::from(unsafe { &*memory.0 }));
+    }
+}
+
+fn validate_intf_id(config: &mut Config, interface_count: usize, source: &str) {
+    let count = i32::try_from(interface_count).unwrap_or(i32::MAX);
+    if config.intf_id >= count {
+        crate::debug::push_log(
+            "Error",
+            source.to_owned(),
+            format!("WifiStatus: WifiIntfID={} is not valid", config.intf_id),
+        );
+        config.intf_id = 0;
     }
 }
 
@@ -607,6 +636,44 @@ mod tests {
                     source == "wifi-fallback-test" && message == "WifiInfoType=Bogus is not valid"
                 })
         );
+    }
+
+    #[test]
+    fn invalid_wifi_numeric_options_fall_back_and_log() -> Result<()> {
+        let invalid = Config::parse(
+            &Options::from([
+                ("wifiliststyle".into(), "9".into()),
+                ("wifilistlimit".into(), "0".into()),
+            ]),
+            "wifi-numeric-validation-test",
+        );
+        assert_eq!(invalid.list_style, 0);
+        assert_eq!(invalid.list_limit, 5);
+        let entries = crate::debug::test_log_entries();
+        for expected in [
+            "WifiStatus: WifiListStyle=9 is not valid",
+            "WifiStatus: WifiListLimit=0 is not valid",
+        ] {
+            assert!(entries.iter().any(|(source, message)| {
+                source == "wifi-numeric-validation-test" && message == expected
+            }));
+        }
+
+        let mut config = Config::parse(
+            &Options::from([("wifiintfid".into(), "2".into())]),
+            "wifi-intf-validation-test",
+        );
+        validate_intf_id(&mut config, 2, "wifi-intf-validation-test");
+        assert_eq!(config.intf_id, 0);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "wifi-intf-validation-test"
+                        && message == "WifiStatus: WifiIntfID=2 is not valid"
+                })
+        );
+        Ok(())
     }
 
     #[test]
