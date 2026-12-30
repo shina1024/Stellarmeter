@@ -105,6 +105,7 @@ pub struct Time {
     locale: FormatLocale,
     zone: Option<i64>,
     timestamp: Timestamp,
+    source: String,
 }
 
 pub(super) fn translate(mask: &str) -> String {
@@ -136,13 +137,13 @@ pub(super) fn translate(mask: &str) -> String {
 }
 
 impl Time {
+    #[cfg(test)]
     pub fn parse(opts: &Options) -> Result<Self> {
+        Self::parse_in(opts, "Time")
+    }
+
+    pub fn parse_in(opts: &Options, source: &str) -> Result<Self> {
         let format = opts.get("format").filter(|s| !s.is_empty()).cloned();
-        let locale = match opts.get("formatlocale").map(String::as_str) {
-            None | Some("") => FormatLocale::Default,
-            Some(value) if value.eq_ignore_ascii_case("local") => FormatLocale::Local,
-            Some(value) => FormatLocale::Named(value.to_owned()),
-        };
         let timestamp = if let Some(input) = opts.get("timestamp").filter(|s| !s.is_empty()) {
             if let Some(dst) = dst_timestamp(input) {
                 dst
@@ -152,15 +153,27 @@ impl Time {
                     "locale-time" => ("%X".to_owned(), true),
                     _ => (mask.clone(), false),
                 };
+                let configured_locale = opts
+                    .get("timestamplocale")
+                    .map_or("C", String::as_str)
+                    .to_owned();
                 let locale = if system_locale {
                     "local".to_owned()
                 } else {
-                    opts.get("timestamplocale")
-                        .map_or("C", String::as_str)
-                        .to_owned()
+                    configured_locale.clone()
                 };
                 let seconds = parser::parse(input, &mask, &locale).unwrap_or_else(|error| {
-                    crate::debug::push_log("Error", "Time", format!("{error}: {input} ({mask})"));
+                    let message = match error {
+                        parser::ParseError::InvalidLocale => {
+                            format!("Invalid TimeStampLocale: {configured_locale}")
+                        }
+                        parser::ParseError::InvalidTimeZone => {
+                            format!("Invalid time zone in TimeStamp: {input}")
+                        }
+                        parser::ParseError::InvalidDate => format!("Parsing error: {mask}"),
+                        _ => format!("Invalid TimeStampFormat: {mask}"),
+                    };
+                    crate::debug::push_log("Error", source.to_owned(), message);
                     0
                 });
                 match fixed_from_ticks(seconds.saturating_mul(10_000_000)) {
@@ -181,6 +194,20 @@ impl Time {
         } else {
             Timestamp::Current
         };
+        let locale = match opts.get("formatlocale").map(String::as_str) {
+            None | Some("") => FormatLocale::Default,
+            Some(value) if value.eq_ignore_ascii_case("local") => FormatLocale::Local,
+            Some(value) => {
+                if !locale_valid(value) {
+                    crate::debug::push_log(
+                        "Error",
+                        source.to_owned(),
+                        format!("Invalid FormatLocale: {value}"),
+                    );
+                }
+                FormatLocale::Named(value.to_owned())
+            }
+        };
         let zone = if matches!(timestamp, Timestamp::Current) {
             match opts.get("timezone") {
                 Some(value) if !value.eq_ignore_ascii_case("local") => {
@@ -198,6 +225,7 @@ impl Time {
             locale,
             zone,
             timestamp,
+            source: source.to_owned(),
         })
     }
 
@@ -229,8 +257,8 @@ impl Time {
             Some(mask) if mask.eq_ignore_ascii_case("locale-time") => {
                 windows_locale_date(&time.naive_local(), true)
             }
-            Some(mask) => format_time(mask, &time, &self.locale),
-            None => format_time("%H:%M:%S", &time, &self.locale),
+            Some(mask) => format_time(mask, &time, &self.locale, &self.source),
+            None => format_time("%H:%M:%S", &time, &self.locale, &self.source),
         };
         let value = if self.format.is_some() {
             super::string::prefix(&formatted)
@@ -243,6 +271,20 @@ impl Time {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn locale_valid(name: &str) -> bool {
+    let name = wide(name);
+    // SAFETY: name is NUL-terminated and the returned locale is freed exactly once here.
+    unsafe {
+        let locale = _wcreate_locale(LC_TIME, name.as_ptr());
+        if locale.is_null() {
+            false
+        } else {
+            _free_locale(locale);
+            true
+        }
+    }
 }
 
 fn c_format_l(name: &str, format: &[u16], tm: &Tm, buffer: &mut [u16]) -> Option<usize> {
@@ -269,7 +311,12 @@ fn c_format_l(name: &str, format: &[u16], tm: &Tm, buffer: &mut [u16]) -> Option
     Some(len)
 }
 
-fn format_time(format: &str, time: &DateTime<FixedOffset>, locale: &FormatLocale) -> String {
+fn format_time(
+    format: &str,
+    time: &DateTime<FixedOffset>,
+    locale: &FormatLocale,
+    source: &str,
+) -> String {
     let naive = time.naive_local();
     let tm = Tm {
         tm_sec: naive.second() as i32,
@@ -295,7 +342,11 @@ fn format_time(format: &str, time: &DateTime<FixedOffset>, locale: &FormatLocale
         };
         // SAFETY: errno is a valid thread-local pointer.
         if unsafe { *crt_errno() } == EINVAL {
-            crate::debug::push_log("Error", "Time", format!("Format={format} invalid"));
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!("Time: \"Format={format}\" invalid"),
+            );
             return String::new();
         }
         len
@@ -736,6 +787,82 @@ mod tests {
             ("timestamp".into(), "-1".into()),
         ]);
         assert_eq!(Time::parse(&opts)?.read(now, Locale::en_US).1, "00:05:06");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_timestamp_logs_rainmeter_validation_errors() -> Result<()> {
+        let cases = [
+            (
+                "time-invalid-locale-log-test",
+                Options::from([
+                    ("timestamp".into(), "2024-01-01".into()),
+                    ("timestampformat".into(), "%Y-%m-%d".into()),
+                    ("timestamplocale".into(), "@".into()),
+                ]),
+                "Invalid TimeStampLocale: @",
+            ),
+            (
+                "time-invalid-zone-log-test",
+                Options::from([
+                    ("timestamp".into(), "2024-01-01 Nowhere Time".into()),
+                    ("timestampformat".into(), "%Y-%m-%d %Z".into()),
+                ]),
+                "Invalid time zone in TimeStamp: 2024-01-01 Nowhere Time",
+            ),
+            (
+                "time-invalid-date-log-test",
+                Options::from([
+                    ("timestamp".into(), "2023-02-29".into()),
+                    ("timestampformat".into(), "%Y-%m-%d".into()),
+                ]),
+                "Parsing error: %Y-%m-%d",
+            ),
+            (
+                "time-invalid-format-log-test",
+                Options::from([
+                    ("timestamp".into(), "2024".into()),
+                    ("timestampformat".into(), "%Q".into()),
+                ]),
+                "Invalid TimeStampFormat: %Q",
+            ),
+        ];
+        for (source, opts, message) in cases {
+            let time = Time::parse_in(&opts, source)?;
+            assert_eq!(time.read(Local::now(), Locale::en_US).1, "00:00:00");
+            assert!(
+                crate::debug::test_log_entries()
+                    .iter()
+                    .any(|(logged_source, logged)| {
+                        logged_source == source && logged == message
+                    }),
+                "{message}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_format_locale_logs_and_uses_default_locale() -> Result<()> {
+        let source = "time-invalid-format-locale-log-test";
+        let opts = Options::from([
+            ("format".into(), "%A %#H".into()),
+            ("formatlocale".into(), "@".into()),
+            ("timestamp".into(), "11644473600".into()),
+        ]);
+        assert_eq!(
+            Time::parse_in(&opts, source)?
+                .read(Local::now(), Locale::en_US)
+                .1,
+            "Thursday 0"
+        );
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(logged_source, logged)| {
+                    logged_source == source && logged == "Invalid FormatLocale: @"
+                })
+        );
         Ok(())
     }
 

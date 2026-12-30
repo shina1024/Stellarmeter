@@ -368,7 +368,7 @@ impl Measure {
             "freediskspace" => Source::Storage(Storage::disk(opts)?),
             "recyclemanager" => Source::Storage(Storage::recycle(opts, section_name)),
             "calc" => Source::Calc(calc::Calc::parse(opts)?),
-            "time" => Source::Time(time::Time::parse(opts)?),
+            "time" => Source::Time(time::Time::parse_in(opts, section_name)?),
             kind => bail!("unsupported measure {kind}"),
         };
         let invert = crate::section::enabled(opts, "invertmeasure");

@@ -476,6 +476,13 @@ mod tests {
         let reading = &measures.values["time"];
         assert_eq!(reading.value, 0.);
         assert_eq!(reading.text.as_deref().unwrap_or(""), "");
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "time" && message == "Time: \"Format=%Q\" invalid"
+                })
+        );
         Ok(())
     }
 
