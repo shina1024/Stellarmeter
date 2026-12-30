@@ -1,5 +1,5 @@
 use crate::{ini::Options, skin::Skin};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 
 pub struct Prompt {
     pub name: String,
@@ -20,14 +20,11 @@ pub struct Batch {
 
 impl Batch {
     pub fn new(skin: &mut Skin, name: String, batch: &str) -> Result<Self> {
-        let batch = batch.trim();
-        let commands = if !batch.is_empty()
-            && !batch.contains(char::is_whitespace)
-            && !batch.eq_ignore_ascii_case("ExecuteBatch")
-        {
+        let batch = trim_space_tab(batch);
+        let commands = if !batch.contains(' ') {
             vec![InputAction::Variable(batch.to_ascii_lowercase())]
         } else {
-            batch_commands(batch, &skin.ini.resolve(&name)?)?
+            batch_commands(batch, &skin.ini.resolve(&name)?)
                 .into_iter()
                 .map(InputAction::Command)
                 .collect()
@@ -78,11 +75,14 @@ impl Batch {
                     &skin.ini,
                     &resolver,
                 );
-                if resolved.is_empty()
-                    || (key == "fontsize"
-                        && !crate::formula::number(&resolved).is_ok_and(|size| size > 0.))
-                {
+                if resolved.is_empty() {
                     continue;
+                }
+                if key == "fontsize" {
+                    let size = crate::measure::string::parse_float(&resolved, 0.0);
+                    if size.is_nan() || size <= 0.0 {
+                        continue;
+                    }
                 }
                 opts.insert(key, resolved);
             }
@@ -156,38 +156,53 @@ fn split_overrides(raw: &str) -> Result<(&str, Options)> {
     Ok((raw[..action_end].trim_end(), opts))
 }
 
-fn batch_commands(batch: &str, opts: &Options) -> Result<Vec<String>> {
-    let mut args = batch.split_whitespace();
-    ensure!(
-        args.next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("executebatch")),
-        "expected ExecuteBatch"
-    );
-    let range = args.next().unwrap_or("All");
-    let index = |s: &str| -> Result<usize> { Ok(usize::try_from(crate::formula::integer(s)?)?) };
-    let (start, end) = if range.eq_ignore_ascii_case("all") {
-        (1, usize::MAX)
-    } else {
-        let mut ends = crate::meter::split_outside_formulas(range, '-');
-        let first = index(ends.next().context("missing batch range")?)?;
-        let last = ends.next().map(index).transpose()?.unwrap_or(first);
-        ensure!(ends.next().is_none(), "invalid batch range");
-        (first, last)
+fn trim_space_tab(value: &str) -> &str {
+    value.trim_matches([' ', '\t'])
+}
+
+fn batch_commands(batch: &str, opts: &Options) -> Vec<String> {
+    let args = trim_space_tab(batch);
+    let Some(space) = args.find(' ') else {
+        return Vec::new();
     };
-    ensure!(
-        start > 0 && start <= end && args.next().is_none(),
-        "invalid batch"
-    );
-    let mut chosen: Vec<_> = opts
-        .iter()
-        .filter_map(|(k, v)| {
-            let i = k.strip_prefix("command")?.parse::<usize>().ok()?;
-            (start..=end).contains(&i).then_some((i, v.clone()))
-        })
-        .collect();
-    chosen.sort_unstable_by_key(|(i, _)| *i);
-    ensure!(!chosen.is_empty(), "no matching InputText command");
-    Ok(chosen.into_iter().map(|(_, v)| v).collect())
+    if !args[..space].eq_ignore_ascii_case("ExecuteBatch") {
+        return Vec::new();
+    }
+    let mut range = &args[space + 1..];
+    if let Some(end) = range.find(' ') {
+        range = &range[..end];
+    }
+    let range = trim_space_tab(range);
+    let (start, end) = if range.is_empty() || range.eq_ignore_ascii_case("all") {
+        (1, 1_000_000_000)
+    } else {
+        let (from, to) = if let Some(dash) = range.find('-') {
+            (
+                crate::measure::string::parse_int(&range[..dash], 0),
+                crate::measure::string::parse_int(&range[dash + 1..], 0),
+            )
+        } else {
+            let value = crate::measure::string::parse_int(range, 0);
+            (value, value)
+        };
+        if from > 0 && to > 0 {
+            (from, to)
+        } else {
+            (1, 1_000_000_000)
+        }
+    };
+    let mut chosen = Vec::new();
+    for i in start..=end {
+        let name = format!("command{i}");
+        let Some(value) = opts.get(&name) else {
+            break;
+        };
+        if value.is_empty() {
+            break;
+        }
+        chosen.push(value.clone());
+    }
+    chosen
 }
 
 #[cfg(test)]
@@ -208,17 +223,47 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn batch_selects_numbered_commands_in_order() -> Result<()> {
+    fn batch_selects_numbered_commands_in_order() {
         let opts = Options::from([
             ("command12".into(), "third".into()),
             ("command2".into(), "second".into()),
             ("command1".into(), "first".into()),
         ]);
+        assert_eq!(batch_commands("ExecuteBatch 2-12", &opts), ["second"]);
+        assert!(batch_commands("ExecuteBatch 8", &opts).is_empty());
+    }
+
+    #[test]
+    fn batch_ranges_match_rainmeter_fallbacks_and_boundaries() {
+        let opts = Options::from([
+            ("command1".into(), "first".into()),
+            ("command2".into(), "second".into()),
+            ("command3".into(), "third".into()),
+        ]);
         assert_eq!(
-            batch_commands("ExecuteBatch 2-12", &opts)?,
+            batch_commands("ExecuteBatch 2-3", &opts),
             ["second", "third"]
         );
-        assert!(batch_commands("ExecuteBatch 8", &opts).is_err());
-        Ok(())
+        assert_eq!(
+            batch_commands("ExecuteBatch (1+1)-3", &opts),
+            ["second", "third"]
+        );
+        assert_eq!(
+            batch_commands("ExecuteBatch 2-3 ignored", &opts),
+            ["second", "third"]
+        );
+        assert!(batch_commands("ExecuteBatch 3-2", &opts).is_empty());
+        for range in ["0-2", "2-0", "abc", "(3-2)"] {
+            assert_eq!(
+                batch_commands(&format!("ExecuteBatch {range}"), &opts),
+                ["first", "second", "third"],
+                "{range}"
+            );
+        }
+        assert_eq!(
+            batch_commands("ExecuteBatch   2-3", &opts),
+            ["first", "second", "third"]
+        );
+        assert!(batch_commands("Unknown 2-3", &opts).is_empty());
     }
 }

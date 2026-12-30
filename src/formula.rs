@@ -166,24 +166,6 @@ fn double_to_i32(value: f64) -> i32 {
     }
 }
 
-pub fn integer(raw: &str) -> Result<i32> {
-    let raw = raw.trim();
-    if raw.starts_with('(') {
-        let n = number(raw)?.trunc();
-        ensure!(
-            (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n),
-            "integer out of range"
-        );
-        return Ok(n as i32);
-    }
-    let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
-    let count = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if count == 0 {
-        return Ok(0);
-    }
-    Ok(raw[..raw.len() - digits.len() + count].parse()?)
-}
-
 pub fn number(value: &str) -> Result<f64> {
     let value = value.trim();
     if value.starts_with('(') {

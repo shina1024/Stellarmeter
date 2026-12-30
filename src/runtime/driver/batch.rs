@@ -33,8 +33,10 @@ impl Skin {
         match prompt.action {
             InputAction::Variable(key) => {
                 self.measures.set_input(&prompt.name, value.clone())?;
-                work.pending
-                    .push(Step::Apply(Box::new(Bang::Variable(key, value))));
+                if !key.is_empty() {
+                    work.pending
+                        .push(Step::Apply(Box::new(Bang::Variable(key, value))));
+                }
             }
             InputAction::Command(command) => {
                 self.measures.set_input(&prompt.name, value)?;

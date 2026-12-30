@@ -68,20 +68,38 @@ impl NumericFormat {
         if let Some(base) = self.base
             && !self.percent
         {
-            for suffix in [" k", " M", " G", " T"] {
-                if value < base && !(self.minimum_kilo && unit.is_empty()) {
-                    break;
-                }
-                value /= base;
-                unit = suffix;
-            }
-            if unit.is_empty() {
+            let kilo = base;
+            let mega = kilo * base;
+            let giga = mega * base;
+            let tera = giga * base;
+            if value >= tera {
+                value /= tera;
+                unit = " T";
+            } else if value >= giga {
+                value /= giga;
+                unit = " G";
+            } else if value >= mega {
+                value /= mega;
+                unit = " M";
+            } else if self.minimum_kilo || value >= kilo {
+                value /= kilo;
+                unit = " k";
+            } else {
                 unit = " ";
             }
         }
-        reading
-            .substitutions
-            .apply(format!("{:.*}{unit}", self.decimals, value))
+        let number = if value.is_nan() {
+            if value.is_sign_negative() {
+                "-nan".to_owned()
+            } else {
+                "nan".to_owned()
+            }
+        } else {
+            format!("{:.*}", self.decimals, value)
+        };
+        let text = format!("{number}{unit}");
+        let text: String = text.chars().take(127).collect();
+        reading.substitutions.apply(text)
     }
 }
 
@@ -134,6 +152,43 @@ mod tests {
 
         let prefix = Options::from([("scale".into(), "2abc".into())]);
         assert_eq!(NumericFormat::parse(&prefix)?.format(&reading(3.))?, "2");
+        Ok(())
+    }
+
+    #[test]
+    fn non_finite_values_and_buffer_limits_match_rainmeter_fmt() -> Result<()> {
+        let reading = |value| Reading {
+            value,
+            ..Default::default()
+        };
+        let plain = Options::from([("numofdecimals".into(), "0".into())]);
+        let plain = NumericFormat::parse(&plain)?;
+        assert_eq!(plain.format(&reading(f64::NAN))?, "nan");
+        assert_eq!(plain.format(&reading(-f64::NAN))?, "-nan");
+        assert_eq!(plain.format(&reading(f64::INFINITY))?, "inf");
+        assert_eq!(plain.format(&reading(f64::NEG_INFINITY))?, "-inf");
+
+        let auto = Options::from([
+            ("autoscale".into(), "1".into()),
+            ("numofdecimals".into(), "0".into()),
+        ]);
+        let auto = NumericFormat::parse(&auto)?;
+        assert_eq!(auto.format(&reading(f64::NAN))?, "nan ");
+        assert_eq!(auto.format(&reading(f64::INFINITY))?, "inf T");
+
+        let zero = Options::from([
+            ("scale".into(), "0".into()),
+            ("numofdecimals".into(), "0".into()),
+        ]);
+        assert_eq!(NumericFormat::parse(&zero)?.format(&reading(3.))?, "inf");
+
+        let long = Options::from([
+            ("scale".into(), "1e-200".into()),
+            ("numofdecimals".into(), "0".into()),
+        ]);
+        let text = NumericFormat::parse(&long)?.format(&reading(1.))?;
+        assert_eq!(text.len(), 127);
+        assert!(text.bytes().all(|byte| byte.is_ascii_digit()), "{text:?}");
         Ok(())
     }
 }

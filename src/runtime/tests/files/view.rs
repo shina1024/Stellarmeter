@@ -186,6 +186,50 @@ fn fileview_follows_folders_and_refreshes_on_explicit_update() -> Result<()> {
 }
 
 #[test]
+fn fileview_commands_match_rainmeter_parent_child_and_unknown_rules() -> Result<()> {
+    let (dir, mut skin) = directory("")?;
+    skin.tick(morning())?;
+    let parent = dir.path();
+    let effects = run(&mut skin, "name", "Open")?;
+    assert_eq!(Path::new(&effects.open[0][0]), parent);
+    let effects = run(&mut skin, "name", "Properties")?;
+    assert_eq!(Path::new(&effects.properties[0]), parent);
+    let effects = run(&mut skin, "name", "ContextMenu")?;
+    assert_eq!(Path::new(&effects.context_menus[0]), parent);
+
+    for (measure, command) in [
+        ("name", "Open extra"),
+        ("name", "IndexUpfoo"),
+        ("Main", "Unknown"),
+        ("Main", "PageUp extra"),
+        ("Main", "PreviousFolder extra"),
+    ] {
+        let effects = run(&mut skin, measure, command)?;
+        assert!(effects.open.is_empty(), "{command}");
+        assert!(effects.properties.is_empty(), "{command}");
+        assert!(effects.context_menus.is_empty(), "{command}");
+        assert_eq!(
+            layer(&skin, "output").text,
+            "..|nested|..|alpha.txt",
+            "{command}"
+        );
+    }
+
+    run(&mut skin, "Main", "PageDown")?;
+    run(&mut skin, "Main", "IndexUp 1abc")?;
+    assert_eq!(
+        layer(&skin, "output").text,
+        "nested|alpha.txt|nested|alpha.txt"
+    );
+    run(&mut skin, "Main", "IndexDown 1abc")?;
+    assert_eq!(
+        layer(&skin, "output").text,
+        "alpha.txt|list.TXT|alpha.txt|alpha.txt"
+    );
+    Ok(())
+}
+
+#[test]
 fn fileview_filters_sorting_and_recursion_follow_the_parent_settings() -> Result<()> {
     for (extra, totals, text) in [
         (

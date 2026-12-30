@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::InputAction;
 use crate::ini::Ini;
 use anyhow::Context;
 
@@ -121,5 +122,103 @@ fn command_only_batches_do_not_prompt_and_cannot_recurse_forever() -> Result<()>
         .err()
         .context("loop not stopped")?;
     assert!(error.to_string().contains("command limit"));
+    Ok(())
+}
+
+#[test]
+fn bare_execute_batch_prompts_as_a_variable() -> Result<()> {
+    let mut skin = fixture("Command1=[!SetVariable Done yes]")?;
+    let effects = skin.execute(
+        r#"[!CommandMeasure Entry "ExecuteBatch"]"#,
+        "label",
+        morning(),
+    )?;
+    let prompt = effects.editor.context("expected variable prompt")?;
+    assert!(matches!(
+        &prompt.action,
+        InputAction::Variable(key) if key == "executebatch"
+    ));
+    assert_eq!(skin.ini.variable("done"), None);
+    let done = skin.submit_input(*prompt, "value".into(), morning())?;
+    assert!(done.editor.is_none());
+    assert_eq!(skin.ini.variable("executebatch"), Some("value"));
+    assert_eq!(skin.ini.variable("done"), None);
+    Ok(())
+}
+
+#[test]
+fn empty_inputtext_command_prompts_without_setting_a_variable() -> Result<()> {
+    let mut skin = fixture("")?;
+    let effects = skin.execute(r#"[!CommandMeasure Entry ""]"#, "label", morning())?;
+    let prompt = effects.editor.context("expected empty variable prompt")?;
+    assert!(matches!(
+        &prompt.action,
+        InputAction::Variable(key) if key.is_empty()
+    ));
+    let done = skin.submit_input(*prompt, "ignored".into(), morning())?;
+    assert!(done.editor.is_none());
+    assert_eq!(
+        skin.measures.values["entry"].text.as_deref(),
+        Some("ignored")
+    );
+    assert!(!skin.ini.section("variables")?.contains_key(""));
+    Ok(())
+}
+
+#[test]
+fn invalid_batch_ranges_fall_back_to_all() -> Result<()> {
+    for range in ["0-2", "2-0", "nope", "(3-2)", "  2-3"] {
+        let mut skin =
+            fixture("Command1=[!SetVariable First one]\nCommand2=[!SetVariable Second two]")?;
+        let effects = skin.execute(
+            &format!(r#"[!CommandMeasure Entry "ExecuteBatch {range}"]"#),
+            "label",
+            morning(),
+        )?;
+        assert!(effects.editor.is_none(), "{range}");
+        assert_eq!(skin.ini.variable("first"), Some("one"), "{range}");
+        assert_eq!(skin.ini.variable("second"), Some("two"), "{range}");
+    }
+    Ok(())
+}
+
+#[test]
+fn batch_ignores_extra_arguments_and_stops_at_the_first_missing_command() -> Result<()> {
+    let mut skin =
+        fixture("Command1=[!SetVariable First one]\nCommand2=[!SetVariable Second two]")?;
+    skin.execute(
+        r#"[!CommandMeasure Entry "ExecuteBatch 2 ignored"]"#,
+        "label",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("first"), None);
+    assert_eq!(skin.ini.variable("second"), Some("two"));
+
+    let mut skin =
+        fixture("Command1=[!SetVariable First one]\nCommand3=[!SetVariable Third three]")?;
+    skin.execute(
+        r#"[!CommandMeasure Entry "ExecuteBatch All"]"#,
+        "label",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("first"), Some("one"));
+    assert_eq!(skin.ini.variable("third"), None);
+    Ok(())
+}
+
+#[test]
+fn decreasing_or_unknown_batches_do_nothing() -> Result<()> {
+    let mut skin =
+        fixture("Command1=[!SetVariable First one]\nCommand2=[!SetVariable Second two]")?;
+    for command in ["ExecuteBatch 3-2", "Unknown 1"] {
+        let effects = skin.execute(
+            &format!(r#"[!CommandMeasure Entry "{command}"]"#),
+            "label",
+            morning(),
+        )?;
+        assert!(effects.editor.is_none(), "{command}");
+        assert_eq!(skin.ini.variable("first"), None, "{command}");
+        assert_eq!(skin.ini.variable("second"), None, "{command}");
+    }
     Ok(())
 }

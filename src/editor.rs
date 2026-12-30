@@ -8,9 +8,8 @@ mod window;
 pub(crate) use self::buffer::Buffer;
 use crate::{
     Widget,
-    formula::{integer, number},
+    measure::string::{parse_float, parse_int},
     meter::color,
-    section::enabled,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -55,19 +54,20 @@ pub struct Editor {
 }
 
 fn input_buffer(opts: &crate::ini::Options) -> Buffer {
+    let password = opts
+        .get("password")
+        .is_some_and(|raw| parse_int(raw, 0) != 0);
     let mut buffer = Buffer {
-        multiline: !enabled(opts, "password"),
+        multiline: !password,
         newline_units: 2,
         ..Default::default()
     };
     buffer.replace(None, opts.get("defaultvalue").map_or("", String::as_str));
     buffer.anchor = 0;
-    buffer.limit = opts
-        .get("inputlimit")
-        .and_then(|s| integer(s).ok())
-        .unwrap_or_default()
-        .max(0) as usize;
-    buffer.numeric = enabled(opts, "inputnumber");
+    buffer.limit = opts.get("inputlimit").map_or(0, |s| parse_int(s, 0)).max(0) as usize;
+    buffer.numeric = opts
+        .get("inputnumber")
+        .is_some_and(|raw| parse_int(raw, 0) != 0);
     buffer
 }
 
@@ -75,9 +75,7 @@ impl Editor {
     pub fn new(prompt: Prompt, focus: FocusHandle) -> Result<Self> {
         let opts = &prompt.options;
         let dimension = |key: &str, default: i32| -> Result<Pixels> {
-            let value = opts
-                .get(key)
-                .map_or(default, |s| integer(s).unwrap_or_default());
+            let value = opts.get(key).map_or(default, |s| parse_int(s, 0));
             ensure!(value.unsigned_abs() <= 16384, "invalid InputText {key}");
             Ok(px(value as f32))
         };
@@ -85,17 +83,17 @@ impl Editor {
         let buffer = input_buffer(opts);
         let font_size = opts
             .get("fontsize")
-            .and_then(|raw| number(raw).ok())
+            .map(|raw| parse_float(raw, 0.))
             .filter(|n| *n > 0.)
             .unwrap_or(8.25);
         ensure!(font_size <= 16384., "invalid InputText FontSize");
         let style = opts
             .get("stringstyle")
-            .map(|s| s.trim().to_ascii_lowercase())
+            .map(|s| s.trim_matches([' ', '\t']).to_ascii_lowercase())
             .unwrap_or_default();
         let alignment = match opts
             .get("stringalign")
-            .map(|s| s.trim().to_ascii_lowercase())
+            .map(|s| s.trim_matches([' ', '\t']).to_ascii_lowercase())
             .as_deref()
         {
             Some("right") => 1.,
@@ -134,7 +132,9 @@ impl Editor {
                 .unwrap_or_else(|| "Microsoft Sans Serif".into()),
             bold: matches!(style.as_str(), "bold" | "bolditalic"),
             font_size: px(font_size as f32 * (96. / 72.)),
-            dismiss: crate::section::enabled_or(opts, "focusdismiss", true),
+            dismiss: opts
+                .get("focusdismiss")
+                .is_none_or(|raw| parse_int(raw, 0) != 0),
             topmost: topmost(opts),
             layout: None,
             multi: None,
@@ -155,7 +155,7 @@ fn submitted(buffer: &Buffer) -> String {
 }
 
 fn topmost(opts: &crate::ini::Options) -> Option<bool> {
-    match opts.get("topmost").map(|s| s.trim()) {
+    match opts.get("topmost").map(|s| s.trim_matches([' ', '\t'])) {
         Some("1") => Some(true),
         Some("0") => Some(false),
         _ => None,
@@ -495,11 +495,33 @@ mod tests {
     }
 
     #[test]
+    fn input_text_numeric_options_use_rainmeter_parse_int() {
+        let buffer = input_buffer(&crate::ini::Options::from([
+            ("password".into(), " (1+1)".into()),
+            ("inputnumber".into(), " (1+1)".into()),
+            ("inputlimit".into(), " (1+2)".into()),
+        ]));
+        assert!(!buffer.multiline);
+        assert!(buffer.numeric);
+        assert_eq!(buffer.limit, 3);
+
+        let buffer = input_buffer(&crate::ini::Options::from([
+            ("password".into(), "abc".into()),
+            ("inputnumber".into(), "abc".into()),
+            ("inputlimit".into(), "abc".into()),
+        ]));
+        assert!(buffer.multiline);
+        assert!(!buffer.numeric);
+        assert_eq!(buffer.limit, 0);
+    }
+
+    #[test]
     fn topmost_option_uses_numeric_values() {
         let opts =
             |value: &str| crate::ini::Options::from([("topmost".to_string(), value.to_string())]);
         assert_eq!(topmost(&opts("1")), Some(true));
         assert_eq!(topmost(&opts("0")), Some(false));
+        assert_eq!(topmost(&opts(" \t1\t ")), Some(true));
         assert_eq!(topmost(&opts("2")), None);
         assert_eq!(topmost(&opts("AUTO")), None);
         assert_eq!(topmost(&crate::ini::Options::new()), None);

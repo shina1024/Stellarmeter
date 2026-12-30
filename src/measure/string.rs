@@ -192,6 +192,27 @@ pub(crate) fn parse_int(value: &str, default: i32) -> i32 {
     default
 }
 
+pub(crate) fn parse_float(value: &str, default: f64) -> f64 {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    if value.is_empty() {
+        return default;
+    }
+    if value.starts_with('(') {
+        return crate::formula::number(value).unwrap_or(default);
+    }
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and end points to a valid output pointer.
+    unsafe {
+        *_errno() = 0;
+        let mut end = std::ptr::null();
+        let number = wcstod(text.as_ptr(), &mut end);
+        if end != text.as_ptr() && *_errno() != ERANGE {
+            return number;
+        }
+    }
+    default
+}
+
 pub(crate) fn read_int_prefix(value: &str) -> i32 {
     let text = wide(value);
     // SAFETY: text is NUL-terminated and wcstol accepts a null end pointer.
@@ -312,6 +333,19 @@ mod tests {
         assert_eq!(parse_int("  (1+1)", 7), 2);
         assert_eq!(parse_int("(1+", 7), 7);
         assert_eq!(parse_int("2147483648", 7), 7);
+    }
+
+    #[test]
+    fn parse_float_matches_rainmeter_parse_double_defaults() {
+        assert_eq!(parse_float("", 7.), 7.);
+        assert_eq!(parse_float("   ", 7.), 7.);
+        assert_eq!(parse_float("abc", 7.), 7.);
+        assert_eq!(parse_float("2.5 ms", 7.), 2.5);
+        assert_eq!(parse_float("  -3.9", 7.), -3.9);
+        assert_eq!(parse_float("(1+2)", 7.), 3.);
+        assert_eq!(parse_float("  (1+2)", 7.), 3.);
+        assert_eq!(parse_float("(1+", 7.), 7.);
+        assert_eq!(parse_float("1e400", 7.), 7.);
     }
 
     #[test]

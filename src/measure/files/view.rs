@@ -4,7 +4,7 @@ pub(super) use field::Selection;
 
 use super::{folder::Totals, walk};
 use crate::ini::Options;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::{
     fs::Metadata,
     os::windows::fs::MetadataExt,
@@ -269,82 +269,126 @@ impl Listing {
         command: &str,
     ) -> Result<super::Navigation> {
         use super::Navigation;
-        let command = command.trim();
-        let (verb, argument) = match command.split_once(char::is_whitespace) {
-            Some((verb, rest)) => (verb, rest.trim()),
-            None => (command, ""),
-        };
-        let verb = verb.to_ascii_lowercase();
-        let parent = || self.folder.parent().map(Path::to_owned).unwrap_or_default();
-        let target = || {
-            if argument.is_empty() {
-                self.folder.clone()
-            } else {
-                PathBuf::from(argument.trim_matches('"'))
-            }
-        };
         if let Some(selection) = selection {
             let Some(entry) = selection.entry(self) else {
                 return Ok(Navigation::Ignore);
             };
-            match verb.as_str() {
-                "open" => return Ok(Navigation::Open(entry.full_path())),
-                "properties" => return Ok(Navigation::Properties(entry.full_path())),
-                "contextmenu" => return Ok(Navigation::ContextMenu(entry.full_path())),
-                "followpath" if self.recursive == Recursion::Files => {
+            if command.eq_ignore_ascii_case("open") {
+                return Ok(Navigation::Open(self.entry_command_path(entry)));
+            }
+            if command.eq_ignore_ascii_case("properties") {
+                return Ok(Navigation::Properties(self.entry_command_path(entry)));
+            }
+            if command.eq_ignore_ascii_case("contextmenu") {
+                return Ok(Navigation::ContextMenu(self.entry_command_path(entry)));
+            }
+            if command.eq_ignore_ascii_case("followpath") {
+                if self.recursive == Recursion::Files {
                     return Ok(Navigation::Ignore);
                 }
-                "followpath" if !entry.folder => return Ok(Navigation::Open(entry.full_path())),
-                "followpath" => {
-                    let path = if entry.name == ".." {
-                        parent()
-                    } else {
-                        entry.full_path()
-                    };
-                    return Ok(Navigation::Read(Some(path)));
+                if !entry.folder {
+                    return Ok(Navigation::Open(entry.full_path()));
                 }
-                _ => bail!("unsupported FileView child command {command}"),
+                let path = if entry.name == ".." {
+                    self.parent_folder()
+                } else {
+                    entry.full_path()
+                };
+                return Ok(Navigation::Read(Some(path)));
+            }
+            return Ok(Navigation::Ignore);
+        }
+        if self.entries.len() > self.count {
+            if command.eq_ignore_ascii_case("pageup") {
+                return Ok(self.page(self.offset.saturating_sub(self.count)));
+            }
+            if command.eq_ignore_ascii_case("pagedown") {
+                let last = self.entries.len().saturating_sub(self.count);
+                return Ok(self.page(self.offset.saturating_add(self.count).min(last)));
+            }
+            if let Some(rest) = strip_prefix_ignore_ascii_case(command, "indexup")
+                && (rest.is_empty() || rest.starts_with(' '))
+            {
+                let shift = if rest.is_empty() {
+                    1
+                } else {
+                    crate::measure::string::read_int_prefix(&rest[1..]).max(1)
+                };
+                return Ok(self.page(self.offset.saturating_sub(shift as usize)));
+            }
+            if let Some(rest) = strip_prefix_ignore_ascii_case(command, "indexdown")
+                && (rest.is_empty() || rest.starts_with(' '))
+            {
+                let shift = if rest.is_empty() {
+                    1
+                } else {
+                    crate::measure::string::read_int_prefix(&rest[1..]).max(1)
+                };
+                let last = self.entries.len().saturating_sub(self.count);
+                return Ok(self.page(self.offset.saturating_add(shift as usize).min(last)));
             }
         }
-        let step = argument
-            .split_ascii_whitespace()
-            .next()
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(1)
-            .max(1);
-        if matches!(verb.as_str(), "properties" | "contextmenu") {
-            let navigation = if verb == "properties" {
-                Navigation::Properties(target())
-            } else {
-                Navigation::ContextMenu(target())
-            };
-            return Ok(
-                if self.folder.as_os_str().is_empty() && argument.is_empty() {
-                    Navigation::Ignore
-                } else {
-                    navigation
-                },
-            );
+        if command.eq_ignore_ascii_case("update") {
+            return Ok(Navigation::Read(None));
         }
-        let last = self.entries.len().saturating_sub(self.count);
-        let offset = match verb.as_str() {
-            "update" => return Ok(Navigation::Read(None)),
-            "previousfolder" if self.recursive == Recursion::Files => {
+        if command.eq_ignore_ascii_case("contextmenu") {
+            return Ok(if self.folder.as_os_str().is_empty() {
+                Navigation::Ignore
+            } else {
+                Navigation::ContextMenu(self.folder.clone())
+            });
+        }
+        if command.eq_ignore_ascii_case("properties") {
+            return Ok(if self.folder.as_os_str().is_empty() {
+                Navigation::Ignore
+            } else {
+                Navigation::Properties(self.folder.clone())
+            });
+        }
+        if self.recursive != Recursion::Files && command.eq_ignore_ascii_case("previousfolder") {
+            return Ok(Navigation::Read(Some(self.parent_folder())));
+        }
+        if let Some(space) = command.find(' ') {
+            let argument = &command[space + 1..];
+            if argument.is_empty() {
                 return Ok(Navigation::Ignore);
             }
-            "previousfolder" => return Ok(Navigation::Read(Some(parent()))),
-            "pageup" => self.offset.saturating_sub(self.count),
-            "pagedown" => self.offset.saturating_add(self.count).min(last),
-            "indexup" => self.offset.saturating_sub(step),
-            "indexdown" => self.offset.saturating_add(step).min(last),
-            _ => bail!("unsupported FileView command {command}"),
-        };
-        Ok(if offset == self.offset {
-            Navigation::Ignore
+            if strip_prefix_ignore_ascii_case(command, "contextmenu").is_some() {
+                return Ok(Navigation::ContextMenu(PathBuf::from(argument)));
+            }
+            if strip_prefix_ignore_ascii_case(command, "properties").is_some() {
+                return Ok(Navigation::Properties(PathBuf::from(argument)));
+            }
+        }
+        Ok(Navigation::Ignore)
+    }
+
+    fn parent_folder(&self) -> PathBuf {
+        self.folder.parent().map(Path::to_owned).unwrap_or_default()
+    }
+
+    fn entry_command_path(&self, entry: &Entry) -> PathBuf {
+        if entry.name == ".." {
+            self.parent_folder()
+        } else {
+            entry.full_path()
+        }
+    }
+
+    fn page(&self, offset: usize) -> super::Navigation {
+        if offset == self.offset {
+            super::Navigation::Ignore
         } else {
             let mut page = self.clone();
             page.offset = offset;
-            Navigation::Page(page)
-        })
+            super::Navigation::Page(page)
+        }
     }
+}
+
+fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    value
+        .get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &value[prefix.len()..])
 }
