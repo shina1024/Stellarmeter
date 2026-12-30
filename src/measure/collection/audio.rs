@@ -49,7 +49,7 @@ impl Measures {
             let Source::Audio(audio) = &mut measure.source else {
                 return Ok(None);
             };
-            audio.command(command);
+            audio.command(&name, command);
             let mut text = None;
             let (raw, total) = audio.read(&mut text)?;
             (name, measure.reading(raw, total, text)?)

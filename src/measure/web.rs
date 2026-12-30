@@ -930,7 +930,7 @@ impl Web {
         self.pending_download = None;
         self.active_download = None;
         self.download_error = false;
-        self.remove_downloaded_file();
+        self.downloaded_file = None;
     }
 
     pub fn take_request(&mut self, allow_web: bool) -> Option<Arc<Request>> {
@@ -1887,6 +1887,38 @@ mod tests {
             Some(unique.as_str())
         );
         assert_eq!(fs::read(&path)?, bytes);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn reset_clears_download_path_without_deleting_cached_file() -> Result<()> {
+        let bytes = b"cached image bytes".to_vec();
+        let (address, server) = serve_once(bytes, "200 OK")?;
+        let unique = format!(
+            "webparser-reset-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        );
+        let mut web = Web::parse(&Options::from([
+            ("url".into(), format!("http://{address}/{unique}")),
+            ("download".into(), "1".into()),
+        ]))?;
+        web.tick();
+        let request = web.take_request(true).context("request")?;
+        let response = request.fetch()?;
+        server.join().unwrap();
+        let Response::Downloaded(path) = response else {
+            panic!("expected downloaded file");
+        };
+        let path = PathBuf::from(path);
+        web.finish_download(&request, path.to_string_lossy().into_owned());
+        assert!(path.exists());
+        web.reset();
+        assert!(web.value.is_empty());
+        assert!(path.exists());
         fs::remove_file(path)?;
         Ok(())
     }

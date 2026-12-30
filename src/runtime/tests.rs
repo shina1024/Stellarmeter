@@ -251,6 +251,33 @@ fn missing_command_measure_logs_not_found_and_continues() -> Result<()> {
 }
 
 #[test]
+fn legacy_command_measure_logs_warning_and_runs() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Timer]
+Measure=ActionTimer
+ActionList1=Done
+Done=[!SetVariable Ran yes]
+[Label]
+Meter=String
+Text=ok
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let effects = skin.execute(r#"[!CommandMeasure "Timer Execute 1"]"#, "label", morning())?;
+    assert!(matches!(
+        effects.timers.as_slice(),
+        [crate::timer::Request::Execute { .. }]
+    ));
+    assert!(
+        crate::debug::test_log_messages()
+            .iter()
+            .any(|message| message == "!CommandMeasure: Two parameters required, only one given")
+    );
+    Ok(())
+}
+
+#[test]
 fn changed_option_precedes_style_until_cleared() -> Result<()> {
     let mut skin = example()?;
     skin.execute(

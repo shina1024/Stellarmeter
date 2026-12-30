@@ -186,6 +186,24 @@ fn fileview_unknown_commands_log_rainmeter_warnings() -> Result<()> {
 }
 
 #[test]
+fn fileview_commands_run_while_parent_is_disabled_or_paused() -> Result<()> {
+    let (dir, mut skin) = directory("")?;
+    skin.tick(morning())?;
+    for state in ["!DisableMeasure Main", "!PauseMeasure Main"] {
+        skin.execute(state, "output", morning())?;
+        let effects = run(&mut skin, "name", "Open")?;
+        assert_eq!(Path::new(&effects.open[0][0]), dir.path(), "{state}");
+        let effects = run(&mut skin, "Main", "Properties")?;
+        assert_eq!(
+            Path::new(&effects.properties[0]),
+            dir.path().join("data"),
+            "{state}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn fileview_follows_folders_and_refreshes_on_explicit_update() -> Result<()> {
     let (dir, mut skin) = directory("")?;
     skin.tick(morning())?;

@@ -507,6 +507,11 @@ impl Bang {
                 let (name, action) = combined
                     .split_once(' ')
                     .context("invalid arguments for !CommandMeasure")?;
+                crate::debug::push_log(
+                    "Warning",
+                    current.to_owned(),
+                    "!CommandMeasure: Two parameters required, only one given",
+                );
                 if let Some(group) = group_selector(name) {
                     Self::CommandGroup(group.into(), action.into())
                 } else {

@@ -202,12 +202,18 @@ impl Audio {
         }
     }
 
-    pub fn command(&mut self, command: &str) {
+    pub fn command(&mut self, name: &str, command: &str) {
         match parse_command(command) {
             Ok(action) => self.action(action),
-            Err(AudioCommandError::Unknown) => eprintln!("Audio: Unknown bang"),
+            Err(AudioCommandError::Unknown) => {
+                let message = "Audio: Unknown bang";
+                crate::debug::push_log("Warning", name.to_owned(), message);
+                eprintln!("{message}");
+            }
             Err(AudioCommandError::IncorrectArguments) => {
-                eprintln!("Audio: Incorrect number of arguments for bang")
+                let message = "Audio: Incorrect number of arguments for bang";
+                crate::debug::push_log("Warning", name.to_owned(), message);
+                eprintln!("{message}");
             }
         }
     }
@@ -642,5 +648,23 @@ mod tests {
         assert_eq!(parse_leading_i32("+7"), Some(7));
         assert_eq!(parse_leading_i32("abc"), None);
         assert_eq!(parse_leading_i32("2147483648"), None);
+    }
+
+    #[test]
+    fn command_warnings_are_written_to_debug_log() {
+        let mut audio = Audio::default();
+        audio.command("audio-measure", "Unknown");
+        audio.command("audio-measure", "SetVolume nope");
+        let messages = crate::debug::test_log_messages();
+        assert!(
+            messages
+                .iter()
+                .any(|message| message == "Audio: Unknown bang")
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message == "Audio: Incorrect number of arguments for bang")
+        );
     }
 }

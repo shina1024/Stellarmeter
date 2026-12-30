@@ -62,6 +62,13 @@ impl Skin {
             .iter()
             .position(|l| l.section.name.eq_ignore_ascii_case(name) && l.meter.edit.is_some())
             .with_context(|| format!("unknown TextEdit meter [{name}]"))?;
+        if matches!(command, TextEdit::Focus) && !self.accurate_text() {
+            let name = self.layers[index].section.name.clone();
+            let message = format!("!TextEdit:Focus: [{name}] does not accept input");
+            crate::debug::push_log("Warning", name, message.clone());
+            eprintln!("{message}");
+            return Ok(());
+        }
         if matches!(command, TextEdit::Focus | TextEdit::Select(_, _)) {
             self.focus_field(index, work)?;
         }

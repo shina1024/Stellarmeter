@@ -46,14 +46,14 @@ impl Measures {
             return Ok(None);
         };
         let root = file.parent().unwrap_or(name).to_owned();
-        let Some((section, measure)) = self.entries.iter_mut().find(|(s, _)| s.name == root) else {
+        let Some((_, measure)) = self.entries.iter_mut().find(|(s, _)| s.name == root) else {
             return Ok(None);
         };
         let Source::File(owner) = &mut measure.source else {
             return Ok(None);
         };
         let empty = || Some(FileCommand::Changed(Vec::new()));
-        if section.enabled("disabled") || section.enabled("paused") || owner.pending() {
+        if owner.pending() {
             return Ok(empty());
         }
         match action {

@@ -330,3 +330,18 @@ fn text_edit_group_bangs_apply_to_matching_edit_meters() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn focus_without_accurate_text_logs_warning_and_is_ignored() -> Result<()> {
+    let ini = Ini::parse(b"[Rainmeter]\nAccurateText=0\n[Entry]\nMeter=TextEdit\nW=140\nH=32")?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    skin.execute("[!TextEdit:Focus Entry]", "entry", morning())?;
+    assert_eq!(skin.focused, None);
+    assert!(
+        crate::debug::test_log_messages()
+            .iter()
+            .any(|message| message == "!TextEdit:Focus: [entry] does not accept input")
+    );
+    Ok(())
+}
