@@ -13,8 +13,8 @@ pub use window::WindowEvent;
 enum Step {
     Batch(crate::editor::Batch),
     Action(String, Vec<String>, crate::bang::Input),
-    Script(Box<Bang>),
-    Apply(Box<Bang>),
+    Script(String, Box<Bang>),
+    Apply(String, Box<Bang>),
     Initialize(usize),
     Start(Option<Target>),
     Resume(Box<Pass>),
@@ -47,7 +47,7 @@ impl Work {
                 ScriptCommand::Raw(text) => self.action(name, &text)?,
                 ScriptCommand::Parsed(bang) => {
                     self.count(name, 1)?;
-                    self.pending.push(Step::Script(bang));
+                    self.pending.push(Step::Script(name.into(), bang));
                 }
             }
         }
@@ -189,23 +189,23 @@ impl Work {
                         self.script(&init.name, init.commands)?;
                     }
                 }
-                Step::Script(bang) => {
+                Step::Script(name, bang) => {
                     if !matches!(*bang, Bang::Delay(_))
                         && let Err(error) = skin.apply(*bang, &mut self, clock, measure)
                     {
                         let message = format!("{error:#}");
-                        crate::debug::push_log("Error", "Bang", message.clone());
-                        eprintln!("[Bang] {message}");
+                        crate::debug::push_log("Error", name.clone(), message.clone());
+                        eprintln!("[{name}] {message}");
                     }
                     if self.effects.close {
                         break;
                     }
                 }
-                Step::Apply(bang) => {
+                Step::Apply(name, bang) => {
                     if let Err(error) = skin.apply(*bang, &mut self, clock, measure) {
                         let message = format!("{error:#}");
-                        crate::debug::push_log("Error", "Bang", message.clone());
-                        eprintln!("[Bang] {message}");
+                        crate::debug::push_log("Error", name.clone(), message.clone());
+                        eprintln!("[{name}] {message}");
                     }
                     if self.effects.close {
                         break;
@@ -300,7 +300,7 @@ impl Work {
                         self.pending
                             .push(Step::Action(name.clone(), commands, input));
                     }
-                    self.pending.push(Step::Apply(Box::new(bang)));
+                    self.pending.push(Step::Apply(name.clone(), Box::new(bang)));
                     self.script(&name, inline)?;
                 }
             }

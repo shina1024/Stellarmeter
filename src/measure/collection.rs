@@ -966,6 +966,12 @@ impl Measures {
             .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
     }
 
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|(section, _)| section.name.eq_ignore_ascii_case(name))
+    }
+
     pub fn loop_command(&mut self, name: &str, action: &str) -> Result<bool> {
         let Some((section, measure)) = self
             .entries

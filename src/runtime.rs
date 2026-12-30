@@ -267,11 +267,14 @@ impl Skin {
             Bang::Command(name, action) => {
                 match self.command_measure(&name, &action, work, clock, measure) {
                     Ok(true) => {}
-                    Ok(false) => crate::debug::push_log(
-                        "Warning",
-                        name.clone(),
-                        "!CommandMeasure: Not supported",
-                    ),
+                    Ok(false) => {
+                        let message = if self.measures.contains(&name) {
+                            "!CommandMeasure: Not supported".to_owned()
+                        } else {
+                            format!("!CommandMeasure: [{name}] not found")
+                        };
+                        crate::debug::push_log("Warning", name.clone(), message);
+                    }
                     Err(error) => {
                         let message = format!("{error:#}");
                         crate::debug::push_log("Error", name.clone(), message.clone());

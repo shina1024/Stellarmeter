@@ -234,6 +234,23 @@ fn malformed_multi_bang_text_does_not_abort_valid_actions() -> Result<()> {
 }
 
 #[test]
+fn missing_command_measure_logs_not_found_and_continues() -> Result<()> {
+    let mut skin = example()?;
+    skin.execute(
+        r#"[!CommandMeasure Missing "Nope"][!SetVariable After yes]"#,
+        "amount",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    assert!(
+        crate::debug::test_log_messages()
+            .iter()
+            .any(|message| message == "!CommandMeasure: [missing] not found")
+    );
+    Ok(())
+}
+
+#[test]
 fn changed_option_precedes_style_until_cleared() -> Result<()> {
     let mut skin = example()?;
     skin.execute(

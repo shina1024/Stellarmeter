@@ -34,8 +34,10 @@ impl Skin {
             InputAction::Variable(key) => {
                 self.measures.set_input(&prompt.name, value.clone())?;
                 if !key.is_empty() {
-                    work.pending
-                        .push(Step::Apply(Box::new(Bang::Variable(key, value))));
+                    work.pending.push(Step::Apply(
+                        prompt.name,
+                        Box::new(Bang::Variable(key, value)),
+                    ));
                 }
             }
             InputAction::Command(command) => {
