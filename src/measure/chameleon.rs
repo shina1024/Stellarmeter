@@ -228,6 +228,9 @@ fn decode_file(path: &Path) -> Option<image::RgbaImage> {
     if is_psd(path) {
         return decode_psd(path);
     }
+    if is_pic(path) {
+        return decode_pic(path);
+    }
     let format = image::ImageReader::open(path)
         .ok()
         .and_then(|reader| reader.with_guessed_format().ok())
@@ -271,6 +274,15 @@ fn is_psd(path: &Path) -> bool {
         .and_then(|mut file| file.read_exact(&mut magic))
         .is_ok()
         && &magic == b"8BPS"
+}
+
+fn is_pic(path: &Path) -> bool {
+    let mut header = [0u8; 92];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && &header[..4] == b"\x53\x80\xF6\x34"
+        && &header[88..92] == b"PICT"
 }
 
 fn read_u16be(data: &[u8], pos: &mut usize) -> Option<u16> {
@@ -409,6 +421,148 @@ fn decode_psd(path: &Path) -> Option<image::RgbaImage> {
         }
     }
     image::RgbaImage::from_raw(width, height, out)
+}
+
+#[derive(Clone, Copy)]
+struct PicPacket {
+    kind: u8,
+    channel: u8,
+}
+
+fn pic_read_val(
+    data: &[u8],
+    pos: &mut usize,
+    channel: u8,
+    dest: &mut [u8],
+    at: usize,
+) -> Option<()> {
+    let mut mask = 0x80u8;
+    for index in 0..4 {
+        if channel & mask != 0 {
+            dest[at + index] = *data.get(*pos)?;
+            *pos += 1;
+        }
+        mask >>= 1;
+    }
+    Some(())
+}
+
+fn pic_copy_val(channel: u8, dest: &mut [u8], at: usize, src: &[u8; 4]) {
+    let mut mask = 0x80u8;
+    for (index, value) in src.iter().enumerate() {
+        if channel & mask != 0 {
+            dest[at + index] = *value;
+        }
+        mask >>= 1;
+    }
+}
+
+fn decode_pic(path: &Path) -> Option<image::RgbaImage> {
+    let data = std::fs::read(path).ok()?;
+    let mut pos = 92;
+    let width = usize::from(read_u16be(&data, &mut pos)?);
+    let height = usize::from(read_u16be(&data, &mut pos)?);
+    if pos >= data.len() {
+        return None;
+    }
+    read_u32be(&data, &mut pos)?;
+    read_u16be(&data, &mut pos)?;
+    read_u16be(&data, &mut pos)?;
+    crate::raster::check_size(width.try_into().ok()?, height.try_into().ok()?).ok()?;
+    let pixels = width.checked_mul(height)?;
+    let mut out = vec![0xff; pixels.checked_mul(4)?];
+    let mut packets = Vec::with_capacity(10);
+    loop {
+        if packets.len() == 10 {
+            return None;
+        }
+        let chained = *data.get(pos)?;
+        pos += 1;
+        let size = *data.get(pos)?;
+        pos += 1;
+        let kind = *data.get(pos)?;
+        pos += 1;
+        let channel = *data.get(pos)?;
+        pos += 1;
+        if pos >= data.len() || size != 8 {
+            return None;
+        }
+        packets.push(PicPacket { kind, channel });
+        if chained == 0 {
+            break;
+        }
+    }
+    for row in 0..height {
+        for packet in &packets {
+            let mut at = row.checked_mul(width)?.checked_mul(4)?;
+            match packet.kind {
+                0 => {
+                    for _ in 0..width {
+                        pic_read_val(&data, &mut pos, packet.channel, &mut out, at)?;
+                        at += 4;
+                    }
+                }
+                1 => {
+                    let mut left = width;
+                    while left > 0 {
+                        let mut count = usize::from(*data.get(pos)?);
+                        pos += 1;
+                        if pos >= data.len() {
+                            return None;
+                        }
+                        if count > left {
+                            count = left;
+                        }
+                        let mut value = [0u8; 4];
+                        pic_read_val(&data, &mut pos, packet.channel, &mut value, 0)?;
+                        for _ in 0..count {
+                            pic_copy_val(packet.channel, &mut out, at, &value);
+                            at += 4;
+                        }
+                        left -= count;
+                    }
+                }
+                2 => {
+                    let mut left = width;
+                    while left > 0 {
+                        let mut count = usize::from(*data.get(pos)?);
+                        pos += 1;
+                        if pos >= data.len() {
+                            return None;
+                        }
+                        if count >= 128 {
+                            if count == 128 {
+                                count = usize::from(read_u16be(&data, &mut pos)?);
+                            } else {
+                                count -= 127;
+                            }
+                            if count > left {
+                                return None;
+                            }
+                            let mut value = [0u8; 4];
+                            pic_read_val(&data, &mut pos, packet.channel, &mut value, 0)?;
+                            for _ in 0..count {
+                                pic_copy_val(packet.channel, &mut out, at, &value);
+                                at += 4;
+                            }
+                        } else {
+                            count += 1;
+                            if count > left {
+                                return None;
+                            }
+                            for _ in 0..count {
+                                pic_read_val(&data, &mut pos, packet.channel, &mut out, at)?;
+                                at += 4;
+                            }
+                        }
+                        left -= count;
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width.try_into().ok()?, height.try_into().ok()?, out)
 }
 
 fn shell_icon(path: &Path) -> Option<image::RgbaImage> {
@@ -822,6 +976,57 @@ mod tests {
         assert_eq!(image.get_pixel(0, 0).0, [200, 200, 200, 0]);
         assert_eq!(image.get_pixel(1, 0).0, [145, 145, 145, 128]);
         assert_eq!(image.get_pixel(0, 1).0, [200, 200, 200, 255]);
+        Ok(())
+    }
+
+    fn pic_header(width: u16, height: u16) -> Vec<u8> {
+        let mut data = vec![0u8; 92];
+        data[..4].copy_from_slice(b"\x53\x80\xF6\x34");
+        data[88..92].copy_from_slice(b"PICT");
+        data.extend_from_slice(&width.to_be_bytes());
+        data.extend_from_slice(&height.to_be_bytes());
+        data.extend_from_slice(&0u32.to_be_bytes());
+        data.extend_from_slice(&0u16.to_be_bytes());
+        data.extend_from_slice(&0u16.to_be_bytes());
+        data
+    }
+
+    #[test]
+    fn pic_uncompressed_pure_rle_and_mixed_rle_match_stb_image() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut raw = pic_header(2, 2);
+        raw.extend_from_slice(&[1, 8, 0, 0xE0, 0, 8, 0, 0x10]);
+        raw.extend_from_slice(&[10, 20, 30, 40, 50, 60, 128, 255]);
+        raw.extend_from_slice(&[70, 80, 90, 100, 110, 120, 64, 0]);
+        let raw_path = dir.path().join("raw.pic");
+        std::fs::write(&raw_path, raw)?;
+        let image = decode_file(&raw_path).context("missing raw PIC")?;
+        assert_eq!(image.get_pixel(0, 0).0, [10, 20, 30, 128]);
+        assert_eq!(image.get_pixel(1, 0).0, [40, 50, 60, 255]);
+        assert_eq!(image.get_pixel(0, 1).0, [70, 80, 90, 64]);
+        assert_eq!(image.get_pixel(1, 1).0, [100, 110, 120, 0]);
+
+        let mut pure = pic_header(4, 1);
+        pure.extend_from_slice(&[0, 8, 1, 0xE0]);
+        pure.extend_from_slice(&[2, 10, 20, 30, 2, 40, 50, 60]);
+        let pure_path = dir.path().join("pure.pic");
+        std::fs::write(&pure_path, pure)?;
+        let image = decode_file(&pure_path).context("missing pure RLE PIC")?;
+        assert_eq!(image.get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [10, 20, 30, 255]);
+        assert_eq!(image.get_pixel(2, 0).0, [40, 50, 60, 255]);
+        assert_eq!(image.get_pixel(3, 0).0, [40, 50, 60, 255]);
+
+        let mut mixed = pic_header(4, 1);
+        mixed.extend_from_slice(&[0, 8, 2, 0xE0]);
+        mixed.extend_from_slice(&[1, 1, 2, 3, 4, 5, 6, 128, 0, 2, 7, 8, 9]);
+        let mixed_path = dir.path().join("mixed.pic");
+        std::fs::write(&mixed_path, mixed)?;
+        let image = decode_file(&mixed_path).context("missing mixed RLE PIC")?;
+        assert_eq!(image.get_pixel(0, 0).0, [1, 2, 3, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [4, 5, 6, 255]);
+        assert_eq!(image.get_pixel(2, 0).0, [7, 8, 9, 255]);
+        assert_eq!(image.get_pixel(3, 0).0, [7, 8, 9, 255]);
         Ok(())
     }
 }
