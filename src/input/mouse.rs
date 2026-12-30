@@ -117,6 +117,37 @@ fn cursor_enabled(opts: &Options, config: &Options, actions: &MouseActions, butt
     button || actions.has_enabled_button_action(opts)
 }
 
+fn is_rainmeter_cursor(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "arrow"
+            | "hand"
+            | "text"
+            | "help"
+            | "busy"
+            | "cross"
+            | "pen"
+            | "no"
+            | "size_all"
+            | "size_nesw"
+            | "size_ns"
+            | "size_nwse"
+            | "size_we"
+            | "uparrow"
+            | "wait"
+    )
+}
+
+pub(crate) fn validate_cursor_name(opts: &Options, source: &str) {
+    let Some(raw) = opts.get("mouseactioncursorname").map(String::as_str) else {
+        return;
+    };
+    if raw.is_empty() || raw.contains('.') || is_rainmeter_cursor(raw) {
+        return;
+    }
+    crate::measure::invalid_enum(source, "MouseActionCursorName", raw);
+}
+
 fn builtin_cursor(name: &str) -> Option<CursorStyle> {
     let normalized = name.trim().to_ascii_lowercase().replace(['_', '-'], "");
     Some(match normalized.as_str() {
@@ -552,6 +583,37 @@ LeftMouseUpAction=hidden
             None
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cursor_name_validation_matches_rainmeter_enum_names() {
+        validate_cursor_name(
+            &Options::from([("mouseactioncursorname".into(), "Bogus".into())]),
+            "cursor-name-invalid-test",
+        );
+        validate_cursor_name(
+            &Options::from([("mouseactioncursorname".into(), "Size_WE".into())]),
+            "cursor-name-valid-test",
+        );
+        validate_cursor_name(
+            &Options::from([("mouseactioncursorname".into(), "custom.cur".into())]),
+            "cursor-name-custom-test",
+        );
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "cursor-name-invalid-test"
+                && message == "MouseActionCursorName=Bogus is not valid"
+        }));
+        assert!(
+            !entries
+                .iter()
+                .any(|(source, _)| source == "cursor-name-valid-test")
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|(source, _)| source == "cursor-name-custom-test")
+        );
     }
 
     #[test]

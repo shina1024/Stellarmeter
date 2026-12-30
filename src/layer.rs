@@ -26,7 +26,12 @@ pub struct Layer {
 
 impl Layer {
     pub fn new(section: Section, prev: Option<&Self>, values: &Readings) -> Result<Self> {
-        let meter = Meter::parse(&section.options, prev.map(|p| &p.meter), values)?;
+        let meter = Meter::parse_named(
+            &section.options,
+            prev.map(|p| &p.meter),
+            values,
+            &section.name,
+        )?;
         let mouse_actions = MouseActions::new(&section.options);
         Ok(Self {
             meter,
@@ -98,8 +103,15 @@ impl Layer {
         }
         let mut changed = false;
         let old_meter = &self.meter;
+        let section_name = self.section.name.clone();
         if let Some(mut new) = self.section.update(ini, values, custom, |opts| {
-            Meter::parse_refresh(opts, prev.map(|p| &p.meter), old_meter, values)
+            Meter::parse_refresh_named(
+                opts,
+                prev.map(|p| &p.meter),
+                old_meter,
+                values,
+                &section_name,
+            )
         })? {
             if let (Kind::Graph(next), Kind::Graph(old)) = (&mut new.kind, &mut self.meter.kind) {
                 next.inherit(old);

@@ -150,14 +150,47 @@ impl Label {
         (self.size * 1.17).round().max(1.)
     }
 
+    #[cfg(test)]
     pub(super) fn parse(opts: &Options, values: &Readings) -> Result<Self> {
-        Self::parse_inherit(opts, values, None)
+        Self::parse_named(opts, values, "Meter")
     }
 
+    pub(super) fn parse_named(opts: &Options, values: &Readings, source: &str) -> Result<Self> {
+        Self::parse_inherit_with(opts, values, None, source, true)
+    }
+
+    #[cfg(test)]
     pub(super) fn parse_inherit(
         opts: &Options,
         values: &Readings,
         old: Option<&Self>,
+    ) -> Result<Self> {
+        Self::parse_inherit_with(opts, values, old, "Meter", true)
+    }
+
+    pub(super) fn parse_inherit_named(
+        opts: &Options,
+        values: &Readings,
+        old: Option<&Self>,
+        source: &str,
+    ) -> Result<Self> {
+        Self::parse_inherit_with(opts, values, old, source, true)
+    }
+
+    pub(super) fn parse_inherit_silent(
+        opts: &Options,
+        values: &Readings,
+        old: Option<&Self>,
+    ) -> Result<Self> {
+        Self::parse_inherit_with(opts, values, old, "", false)
+    }
+
+    fn parse_inherit_with(
+        opts: &Options,
+        values: &Readings,
+        old: Option<&Self>,
+        source: &str,
+        validate: bool,
     ) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
         let bindings = super::bindings(opts, values)?;
@@ -176,6 +209,13 @@ impl Label {
             (Align::Left, false)
         };
         let clip = opts.get("clipstring").map_or(0, |raw| read_int(raw, 0));
+        if validate && !(0..=2).contains(&clip) {
+            crate::debug::push_log(
+                "Error",
+                source.to_owned(),
+                format!("ClipString={clip} is not valid"),
+            );
+        }
         let limit = |name: &str, fixed: &str| -> Option<f32> {
             if opts.get(fixed).is_some_and(|value| !value.is_empty()) {
                 return None;
@@ -198,9 +238,20 @@ impl Label {
                 (old.clip_wrap, old.auto_clip, old.max_width, old.max_height)
             }),
         };
-        let style = get("stringstyle").to_ascii_lowercase();
-        let bold = matches!(style.as_str(), "bold" | "bolditalic");
-        let italic = matches!(style.as_str(), "italic" | "bolditalic");
+        let style_raw = get("stringstyle");
+        let style = style_raw.to_ascii_lowercase();
+        let (bold, italic) = match style.as_str() {
+            "" | "normal" => (false, false),
+            "bold" => (true, false),
+            "italic" => (false, true),
+            "bolditalic" => (true, true),
+            _ => {
+                if validate {
+                    crate::measure::invalid_enum(source, "StringStyle", style_raw);
+                }
+                (false, false)
+            }
+        };
         let default_weight = if bold { 700 } else { 400 };
         let (mut weight, mut explicit_weight) = match opts.get("fontweight") {
             Some(raw) => {
@@ -221,10 +272,30 @@ impl Label {
             explicit_weight = true;
         }
         let effect_color = || color(opts, "fonteffectcolor", 0xff);
-        let effect = match get("stringeffect").to_ascii_lowercase().as_str() {
+        let effect_raw = get("stringeffect");
+        let effect = match effect_raw.to_ascii_lowercase().as_str() {
+            "" | "none" => TextEffect::None,
             "shadow" => TextEffect::Shadow(effect_color()?),
             "border" => TextEffect::Border(effect_color()?),
-            _ => TextEffect::None,
+            _ => {
+                if validate {
+                    crate::measure::invalid_enum(source, "StringEffect", effect_raw);
+                }
+                TextEffect::None
+            }
+        };
+        let case_raw = get("stringcase");
+        let case = match case_raw.to_ascii_lowercase().as_str() {
+            "" | "none" => "none".to_owned(),
+            "upper" => "upper".to_owned(),
+            "lower" => "lower".to_owned(),
+            "proper" => "proper".to_owned(),
+            _ => {
+                if validate {
+                    crate::measure::invalid_enum(source, "StringCase", case_raw);
+                }
+                "none".to_owned()
+            }
         };
         let template = match get("text") {
             "" if !bindings.is_empty() => "%1",
@@ -237,7 +308,7 @@ impl Label {
             trailing_spaces: crate::section::enabled(opts, "trailingspaces"),
             bindings,
             numeric: NumericFormat::parse(opts)?,
-            case: get("stringcase").to_ascii_lowercase(),
+            case,
             italic,
             editable: get("meter").eq_ignore_ascii_case("textedit"),
             wrap: clip_wrap,
@@ -504,6 +575,38 @@ mod tests {
         assert!(matches!(next.vertical, Vertical::Bottom));
         assert!(!next.wrap);
         assert!(!next.auto_clip);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_string_enums_fall_back_and_log() -> Result<()> {
+        let values = Readings::new();
+        let opts = Options::from([
+            ("text".into(), "hi".into()),
+            ("stringstyle".into(), "Bogus".into()),
+            ("stringcase".into(), "Bogus".into()),
+            ("stringeffect".into(), "Bogus".into()),
+            ("clipstring".into(), "3".into()),
+        ]);
+        let label = Label::parse_named(&opts, &values, "label-enum-fallback-test")?;
+        assert!(!label.bold);
+        assert!(!label.italic);
+        assert!(matches!(label.effect, TextEffect::None));
+        assert_eq!(label.text(&values)?, "hi");
+        assert!(!label.wrap);
+        assert!(!label.auto_clip);
+
+        let entries = crate::debug::test_log_entries();
+        for message in [
+            "StringStyle=Bogus is not valid",
+            "StringCase=Bogus is not valid",
+            "StringEffect=Bogus is not valid",
+            "ClipString=3 is not valid",
+        ] {
+            assert!(entries.iter().any(|(source, logged)| {
+                source == "label-enum-fallback-test" && logged == message
+            }));
+        }
         Ok(())
     }
 }

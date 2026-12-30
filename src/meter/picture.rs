@@ -62,6 +62,21 @@ pub fn path(opts: &Options, name: &str) -> PathBuf {
     path
 }
 
+pub(super) fn validate_flip(opts: &Options, key: &str, option: &str, source: &str) {
+    let Some(raw) = opts.get(key).map(String::as_str) else {
+        return;
+    };
+    if raw.is_empty()
+        || matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "none" | "horizontal" | "vertical" | "both"
+        )
+    {
+        return;
+    }
+    crate::measure::invalid_enum(source, option, raw);
+}
+
 fn filename(opts: &Options, bindings: &[String], values: &Readings) -> Result<String> {
     let mut name = opts.get("imagename").cloned().unwrap_or_default();
     let Some(first) = bindings.first() else {

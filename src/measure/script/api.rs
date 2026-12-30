@@ -392,7 +392,7 @@ fn update_meters(
         let kind = options.get("meter").map(String::as_str).unwrap_or_default();
         if !kind.eq_ignore_ascii_case("string")
             && !kind.eq_ignore_ascii_case("textedit")
-            && let Some((w, h)) = crate::meter::preview_size(&options, values)?
+            && let Some((w, h)) = crate::meter::preview_size(&options, values, &name)?
         {
             size = [w as i32, h as i32];
         } else {
@@ -404,6 +404,7 @@ fn update_meters(
                     old_size,
                     ini.accurate_text(),
                     measure,
+                    &name,
                 )?
             {
                 size = preview;

@@ -2,6 +2,10 @@ use super::*;
 use crate::{ini::Ini, measure::Reading};
 
 fn graph(hist: bool, raw: &str) -> Result<(Graph, Readings)> {
+    graph_named(hist, raw, "Meter")
+}
+
+fn graph_named(hist: bool, raw: &str, source: &str) -> Result<(Graph, Readings)> {
     let values = Readings::from([
         (
             "one".into(),
@@ -22,7 +26,7 @@ fn graph(hist: bool, raw: &str) -> Result<(Graph, Readings)> {
     ]);
     let ini = Ini::parse(format!("[graph]\nMeasureName=One\nMeasureName2=Two\n{raw}").as_bytes())?;
     Ok((
-        Graph::parse(ini.section("graph")?, &values, hist, None)?,
+        Graph::parse_named(ini.section("graph")?, &values, hist, None, source)?,
         values,
     ))
 }
@@ -153,6 +157,73 @@ fn invalid_enums_fall_back_to_rainmeter_defaults() -> Result<()> {
         assert!(!lines.left);
         assert!(!lines.horizontal);
         assert!(!lines.fixed_stroke());
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_enums_log_with_section_name() -> Result<()> {
+    let (lines, _) = graph_named(
+        false,
+        "GraphStart=Middle\nGraphOrientation=Diagonal\nTransformStroke=Diagonal\nLineJoin=Diagonal\nMiterLimit=0",
+        "graph-enum-fallback-test",
+    )?;
+    assert!(!lines.left);
+    assert!(!lines.horizontal);
+    assert!(!lines.fixed_stroke());
+
+    let _ = graph_named(
+        false,
+        "GraphStart=\nGraphOrientation=\nTransformStroke=\nLineJoin=",
+        "graph-empty-enum-test",
+    )?;
+
+    let entries = crate::debug::test_log_entries();
+    for message in [
+        "GraphStart=Middle is not valid",
+        "GraphOrientation=Diagonal is not valid",
+        "TransformStroke=Diagonal is not valid",
+        "LineJoin=Diagonal is not valid",
+        "MiterLimit must be positive",
+    ] {
+        assert!(
+            entries.iter().any(|(source, logged)| {
+                source == "graph-enum-fallback-test" && logged == message
+            })
+        );
+    }
+    let empty = entries
+        .iter()
+        .filter(|(source, _)| source == "graph-empty-enum-test")
+        .collect::<Vec<_>>();
+    assert_eq!(empty.len(), 1);
+    assert_eq!(empty[0].1, "LineJoin= is not valid");
+    Ok(())
+}
+
+#[test]
+fn invalid_histogram_image_flips_log_prefixed_options() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    image::RgbaImage::new(4, 8).save(&first)?;
+    image::RgbaImage::new(4, 8).save(&second)?;
+    let raw = format!(
+        "PrimaryImage={}\nSecondaryImage={}\nBothImage={}\nPrimaryImageFlip=Bogus\nSecondaryImageFlip=Bogus\nBothImageFlip=Bogus",
+        first.display(),
+        second.display(),
+        first.display()
+    );
+    let _ = graph_named(true, &raw, "graph-imageflip-fallback-test")?;
+    let entries = crate::debug::test_log_entries();
+    for message in [
+        "PrimaryImageFlip=Bogus is not valid",
+        "SecondaryImageFlip=Bogus is not valid",
+        "BothImageFlip=Bogus is not valid",
+    ] {
+        assert!(entries.iter().any(|(source, logged)| {
+            source == "graph-imageflip-fallback-test" && logged == message
+        }));
     }
     Ok(())
 }

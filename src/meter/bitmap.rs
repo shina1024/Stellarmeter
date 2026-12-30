@@ -33,7 +33,18 @@ pub struct Bitmap {
 }
 
 impl Bitmap {
+    #[cfg(test)]
     pub fn parse(opts: &Options, values: &Readings, w: &mut f32, h: &mut f32) -> Result<Self> {
+        Self::parse_named(opts, values, w, h, "Meter")
+    }
+
+    pub(super) fn parse_named(
+        opts: &Options,
+        values: &Readings,
+        w: &mut f32,
+        h: &mut f32,
+        source: &str,
+    ) -> Result<Self> {
         let key = opts
             .get("measurename")
             .context("Bitmap requires MeasureName")?
@@ -52,19 +63,26 @@ impl Bitmap {
             transitions >= 0 && transitions < count,
             "invalid BitmapFrames or BitmapTransitionFrames"
         );
+        if opts
+            .get("bitmapimage")
+            .is_some_and(|value| !value.is_empty())
+        {
+            super::picture::validate_flip(opts, "imageflip", "ImageFlip", source);
+        }
         let strip = Strip::parse_optional(opts, "bitmapimage", count as u32)?;
         let extend = crate::section::enabled(opts, "bitmapextend");
         let zero = crate::section::enabled(opts, "bitmapzeroframe");
         let digits = integer("bitmapdigits", 0)?;
         let separation = integer("bitmapseparation", 0)?;
-        let align = match opts
-            .get("bitmapalign")
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("right") => Align::Right,
-            Some("center") => Align::Center,
-            _ => Align::Left,
+        let align_raw = opts.get("bitmapalign").map(String::as_str).unwrap_or("");
+        let align = match align_raw.to_ascii_lowercase().as_str() {
+            "" | "left" => Align::Left,
+            "right" => Align::Right,
+            "center" => Align::Center,
+            _ => {
+                crate::measure::invalid_enum(source, "BitmapAlign", align_raw);
+                Align::Left
+            }
         };
         if let Some(strip) = &strip {
             let extra = ((digits - 1) * separation).max(0);

@@ -49,9 +49,18 @@ pub struct Graph {
     pub drawing: Arc<Drawing>,
 }
 
-fn pair(opts: &Options, name: &str, yes: &str) -> bool {
-    opts.get(name)
-        .is_some_and(|value| value.eq_ignore_ascii_case(yes))
+fn enum_bool(opts: &Options, option: &str, yes: &str, no: &str, source: &str) -> bool {
+    let key = option.to_ascii_lowercase();
+    let raw = opts.get(&key).map(String::as_str).unwrap_or("");
+    let value = raw.to_ascii_lowercase();
+    if value.is_empty() || value == no {
+        false
+    } else if value == yes {
+        true
+    } else {
+        crate::measure::invalid_enum(source, option, raw);
+        false
+    }
 }
 
 fn ceiling(peak: f64) -> f64 {
@@ -59,11 +68,22 @@ fn ceiling(peak: f64) -> f64 {
 }
 
 impl Graph {
+    #[cfg(test)]
     pub fn parse(
         opts: &Options,
         values: &Readings,
         hist: bool,
         prev: Option<&Self>,
+    ) -> Result<Self> {
+        Self::parse_named(opts, values, hist, prev, "Meter")
+    }
+
+    pub(super) fn parse_named(
+        opts: &Options,
+        values: &Readings,
+        hist: bool,
+        prev: Option<&Self>,
+        source: &str,
     ) -> Result<Self> {
         let enabled = |key: &str| crate::section::enabled(opts, key);
         let float = |key: &str, default: f64| {
@@ -129,10 +149,9 @@ impl Graph {
                 max: 1.,
             });
         }
-        let transform_stroke = opts
-            .get("transformstroke")
-            .is_some_and(|value| value.eq_ignore_ascii_case("fixed"));
-        let horizontal = pair(opts, "graphorientation", "horizontal");
+        let transform_stroke =
+            !hist && enum_bool(opts, "TransformStroke", "fixed", "normal", source);
+        let horizontal = enum_bool(opts, "GraphOrientation", "horizontal", "vertical", source);
         let kind = if hist {
             let previous = prev.and_then(|previous| match &previous.kind {
                 GraphKind::Histogram { images, .. } => Some((images, previous.horizontal)),
@@ -146,24 +165,28 @@ impl Graph {
                 {
                     images.clone()
                 }
-                _ => images::Images::load(opts, count)?,
+                _ => images::Images::load(opts, count, source)?,
             };
             GraphKind::Histogram {
                 overlap: Fill::solid(color(opts, "bothcolor", 0xffff00ff)?),
                 images,
             }
         } else {
-            let join = match opts
-                .get("linejoin")
-                .map(|v| v.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("miterorbevel") => LineJoin::Miter,
-                Some("bevel") => LineJoin::Bevel,
-                Some("round") => LineJoin::Round,
-                _ => LineJoin::MiterClip,
+            let join_raw = opts.get("linejoin").map(String::as_str).unwrap_or("MITER");
+            let join = match join_raw.to_ascii_lowercase().as_str() {
+                "miter" => LineJoin::MiterClip,
+                "miterorbevel" => LineJoin::Miter,
+                "bevel" => LineJoin::Bevel,
+                "round" => LineJoin::Round,
+                _ => {
+                    crate::measure::invalid_enum(source, "LineJoin", join_raw);
+                    LineJoin::MiterClip
+                }
             };
             let miter = float("miterlimit", 10.) as f32;
+            if miter <= 0. {
+                crate::debug::push_log("Error", source.to_owned(), "MiterLimit must be positive");
+            }
             let stroke = StrokeOptions::default()
                 .with_line_width(float("linewidth", 1.).max(1.) as f32)
                 .with_line_join(join)
@@ -185,12 +208,12 @@ impl Graph {
             measures,
             kind,
             auto: enabled("autoscale"),
-            left: pair(opts, "graphstart", "left"),
+            left: enum_bool(opts, "GraphStart", "left", "right", source),
             horizontal,
             flip: enabled("flip"),
             grid_max: f64::MIN,
             size: None,
-            fixed_stroke: !hist && transform_stroke,
+            fixed_stroke: transform_stroke,
             anti_alias: enabled("antialias"),
             drawing: Arc::default(),
         })

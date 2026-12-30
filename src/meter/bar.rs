@@ -17,6 +17,7 @@ pub struct Bar {
 }
 
 impl Bar {
+    #[cfg(test)]
     pub fn parse(
         opts: &Options,
         values: &Readings,
@@ -24,21 +25,36 @@ impl Bar {
         w: &mut f32,
         h: &mut f32,
     ) -> Result<Self> {
+        Self::parse_named(opts, values, prev, w, h, "Meter")
+    }
+
+    pub(super) fn parse_named(
+        opts: &Options,
+        values: &Readings,
+        prev: Option<&Self>,
+        w: &mut f32,
+        h: &mut f32,
+        source: &str,
+    ) -> Result<Self> {
         let key = opts
             .get("measurename")
             .context("missing Bar measure")?
             .to_ascii_lowercase();
         ensure!(values.contains_key(&key), "unknown bar measure {key}");
-        let vertical = !matches!(
-            opts.get("barorientation")
-                .map(|s| s.to_ascii_lowercase())
-                .as_deref(),
-            Some("horizontal")
-        );
+        let orientation = opts.get("barorientation").map(String::as_str).unwrap_or("");
+        let vertical = match orientation.to_ascii_lowercase().as_str() {
+            "" | "vertical" => true,
+            "horizontal" => false,
+            _ => {
+                crate::measure::invalid_enum(source, "BarOrientation", orientation);
+                true
+            }
+        };
         let flip = crate::section::enabled(opts, "flip");
         let border = opts.get("barborder").map_or(0, |raw| read_int(raw, 0)) as f32;
         let color = color(opts, "barcolor", 0x008000ff)?;
         let image = if let Some(name) = opts.get("barimage").filter(|n| !n.is_empty()) {
+            picture::validate_flip(opts, "imageflip", "ImageFlip", source);
             picture::load_optional(&picture::path(opts, name), opts)?
                 .map(|pixels| {
                     *w = pixels.width() as f32;
@@ -296,6 +312,47 @@ mod tests {
         assert_eq!((missing.w, missing.h), (5., 7.));
         let removed = meter("W=8\nH=9", &values, Some(&missing))?;
         assert_eq!((removed.w, removed.h), (8., 9.));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_bar_enums_fall_back_and_log() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        RgbaImage::new(10, 3).save(dir.path().join("strip.png"))?;
+        let values = Readings::from([("load".into(), Reading::default())]);
+        let opts = Options::from([
+            ("measurename".into(), "Load".into()),
+            ("barimage".into(), "strip.png".into()),
+            (
+                "imagepath".into(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            ("barorientation".into(), "Bogus".into()),
+            ("imageflip".into(), "Bogus".into()),
+        ]);
+        let mut w = 12.;
+        let mut h = 20.;
+        let bar = Bar::parse_named(
+            &opts,
+            &values,
+            None,
+            &mut w,
+            &mut h,
+            "bar-enum-fallback-test",
+        )?;
+        assert_eq!((w, h), (10., 3.));
+        assert!(bar.has_image());
+        assert_eq!(bar.area(10., 3., 0.5), [0., 1.5, 10., 1.5]);
+
+        let entries = crate::debug::test_log_entries();
+        for message in [
+            "BarOrientation=Bogus is not valid",
+            "ImageFlip=Bogus is not valid",
+        ] {
+            assert!(entries.iter().any(|(source, logged)| {
+                source == "bar-enum-fallback-test" && logged == message
+            }));
+        }
         Ok(())
     }
 }

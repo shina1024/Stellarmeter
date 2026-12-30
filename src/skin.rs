@@ -91,6 +91,7 @@ impl Skin {
     fn build(mut ini: Ini, root: &Path, defer_native: bool) -> Result<Self> {
         ini.section_mut("rainmeter");
         let config = context::resolve_config(&ini)?;
+        crate::input::validate_cursor_name(&config, "Rainmeter");
         let mouse_actions = MouseActions::new(&config);
         let drag_groups = parse_drag_groups(config.get("draggroup").map(String::as_str));
         let selected_color = parse_selected_color(&config, crate::config::selected_color())?;
@@ -523,6 +524,22 @@ mod tests {
         assert_eq!(skin.drag_groups, ["alpha", "beta"]);
         skin.execute("!SetOption Rainmeter SelectedColor 445566", "label", clock)?;
         assert_eq!(skin.selected_color, 0x112233FF);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_skin_cursor_name_logs_rainmeter_section() -> Result<()> {
+        let ini = Ini::parse(
+            b"[Rainmeter]\nMouseActionCursorName=Bogus\n[Label]\nMeter=String\nW=10\nH=10\nText=hi\n",
+        )?;
+        let _ = Skin::from_ini(ini, Path::new("."))?;
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "Rainmeter" && message == "MouseActionCursorName=Bogus is not valid"
+                })
+        );
         Ok(())
     }
 }

@@ -31,8 +31,24 @@ pub struct Button {
 }
 
 impl Button {
+    #[cfg(test)]
     pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Self> {
+        Self::parse_named(opts, w, h, "Meter")
+    }
+
+    pub(super) fn parse_named(
+        opts: &Options,
+        w: &mut f32,
+        h: &mut f32,
+        source: &str,
+    ) -> Result<Self> {
         let padding = super::padding(opts)?.map(|value| value as f32);
+        if opts
+            .get("buttonimage")
+            .is_some_and(|value| !value.is_empty())
+        {
+            super::picture::validate_flip(opts, "imageflip", "ImageFlip", source);
+        }
         let strip = Strip::parse_optional(opts, "buttonimage", 3)?;
         if let Some(strip) = &strip {
             *w = strip.w as f32;

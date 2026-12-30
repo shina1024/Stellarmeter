@@ -12,6 +12,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Point, ScrollEvent, Window, canvas, div, fill, point, prelude::*, px, rgba, size,
 };
+pub(crate) use mouse::validate_cursor_name;
 pub use mouse::{cursor, cursor_handle, load_cursor_file};
 use std::{cell::RefCell, collections::HashMap};
 

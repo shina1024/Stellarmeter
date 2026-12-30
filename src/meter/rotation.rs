@@ -92,13 +92,18 @@ pub struct Rotator {
 }
 
 impl Rotator {
+    #[cfg(test)]
     pub fn parse(opts: &Options, _values: &Readings) -> Result<Self> {
-        let pixels = opts
-            .get("imagename")
-            .filter(|name| !name.is_empty())
-            .map(|name| super::picture::load_optional(&super::picture::path(opts, name), opts))
-            .transpose()?
-            .flatten();
+        Self::parse_named(opts, _values, "Meter")
+    }
+
+    pub(super) fn parse_named(opts: &Options, _values: &Readings, source: &str) -> Result<Self> {
+        let pixels = if let Some(name) = opts.get("imagename").filter(|name| !name.is_empty()) {
+            super::picture::validate_flip(opts, "imageflip", "ImageFlip", source);
+            super::picture::load_optional(&super::picture::path(opts, name), opts)?
+        } else {
+            None
+        };
         let rotation = Rotation::parse(opts)?;
         Ok(Self {
             pixels,

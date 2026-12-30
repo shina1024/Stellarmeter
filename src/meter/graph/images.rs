@@ -16,7 +16,7 @@ pub(super) struct Images {
 }
 
 impl Images {
-    pub(super) fn load(opts: &Options, count: usize) -> Result<Self> {
+    pub(super) fn load(opts: &Options, count: usize, source: &str) -> Result<Self> {
         let names = ["primary", "secondary", "both"];
         let key = |prefix: &str| {
             opts.get(&format!("{prefix}image"))
@@ -52,6 +52,13 @@ impl Images {
             let Some(name) = key(prefix) else {
                 continue;
             };
+            let option = match *prefix {
+                "primary" => "PrimaryImageFlip",
+                "secondary" => "SecondaryImageFlip",
+                "both" => "BothImageFlip",
+                _ => unreachable!(),
+            };
+            picture::validate_flip(opts, &format!("{prefix}imageflip"), option, source);
             let settings = opts
                 .iter()
                 .filter_map(|(key, value)| {

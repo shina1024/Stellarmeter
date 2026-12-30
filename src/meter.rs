@@ -191,17 +191,38 @@ impl Meter {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
-        Self::parse_inner(opts, prev, None, values)
+        Self::parse_named(opts, prev, values, "Meter")
     }
 
+    pub(crate) fn parse_named(
+        opts: &Options,
+        prev: Option<&Self>,
+        values: &Readings,
+        source: &str,
+    ) -> Result<Self> {
+        Self::parse_inner(opts, prev, None, values, source)
+    }
+
+    #[cfg(test)]
     pub(crate) fn parse_refresh(
         opts: &Options,
         prev: Option<&Self>,
         old: &Self,
         values: &Readings,
     ) -> Result<Self> {
-        Self::parse_inner(opts, prev, Some(old), values)
+        Self::parse_refresh_named(opts, prev, old, values, "Meter")
+    }
+
+    pub(crate) fn parse_refresh_named(
+        opts: &Options,
+        prev: Option<&Self>,
+        old: &Self,
+        values: &Readings,
+        source: &str,
+    ) -> Result<Self> {
+        Self::parse_inner(opts, prev, Some(old), values, source)
     }
 
     fn parse_inner(
@@ -209,7 +230,9 @@ impl Meter {
         prev: Option<&Self>,
         old: Option<&Self>,
         values: &Readings,
+        source: &str,
     ) -> Result<Self> {
+        crate::input::validate_cursor_name(opts, source);
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
         let mut w = read_int(get("w"), 0) as f32;
         let mut h = read_int(get("h"), 0) as f32;
@@ -229,9 +252,11 @@ impl Meter {
                     Kind::String(label) => Some(label),
                     _ => None,
                 });
-                let mut label = Label::parse_inherit(opts, values, old_label)?;
+                let mut label = Label::parse_inherit_named(opts, values, old_label, source)?;
                 if variant == "textedit" {
-                    edit = Some(Box::new(textedit::Field::parse(opts, values, &mut label)?));
+                    edit = Some(Box::new(textedit::Field::parse_named(
+                        opts, values, &mut label, source,
+                    )?));
                 }
                 if label.auto_width {
                     w = 1.;
@@ -247,7 +272,7 @@ impl Meter {
                     Kind::Graph(graph) if hist => Some(graph.as_ref()),
                     _ => None,
                 });
-                let mut graph = graph::Graph::parse(opts, values, hist, previous)?;
+                let mut graph = graph::Graph::parse_named(opts, values, hist, previous, source)?;
                 if hist {
                     if let Some(size) = graph.image_size() {
                         (w, h) = size;
@@ -262,11 +287,13 @@ impl Meter {
                 Kind::Graph(Box::new(graph))
             }
             "roundline" => Kind::Roundline(roundline::Roundline::parse(opts, values)?),
-            "button" => Kind::Button(button::Button::parse(opts, &mut w, &mut h)?),
-            "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse(
-                opts, values, &mut w, &mut h,
+            "button" => Kind::Button(button::Button::parse_named(opts, &mut w, &mut h, source)?),
+            "bitmap" => Kind::Bitmap(Box::new(bitmap::Bitmap::parse_named(
+                opts, values, &mut w, &mut h, source,
             )?)),
-            "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse(opts, values)?)),
+            "rotator" => Kind::Rotator(Box::new(rotation::Rotator::parse_named(
+                opts, values, source,
+            )?)),
             "shape" => Kind::Shape(std::sync::Arc::new(shape::parse(
                 opts, &mut w, &mut h, matrix,
             )?)),
@@ -276,9 +303,13 @@ impl Meter {
                     Kind::Bar(bar) => Some(bar),
                     _ => None,
                 });
-                Kind::Bar(bar::Bar::parse(opts, values, previous, &mut w, &mut h)?)
+                Kind::Bar(bar::Bar::parse_named(
+                    opts, values, previous, &mut w, &mut h, source,
+                )?)
             }
             "image" => {
+                picture::validate_flip(opts, "imageflip", "ImageFlip", source);
+                picture::validate_flip(opts, "maskimageflip", "MaskImageFlip", source);
                 let dynamic_name = opts.contains_key("imagename")
                     && crate::section::enabled(opts, "dynamicvariables");
                 let has_image = ["imagename", "measurename"]
@@ -389,12 +420,16 @@ impl Meter {
     }
 }
 
-pub fn preview_size(opts: &Options, values: &Readings) -> Result<Option<(f32, f32)>> {
+pub(crate) fn preview_size(
+    opts: &Options,
+    values: &Readings,
+    source: &str,
+) -> Result<Option<(f32, f32)>> {
     let kind = opts.get("meter").map(String::as_str).unwrap_or_default();
     if kind.eq_ignore_ascii_case("string") || kind.eq_ignore_ascii_case("textedit") {
         return Ok(None);
     }
-    let mut meter = Meter::parse(opts, None, values)?;
+    let mut meter = Meter::parse_named(opts, None, values, source)?;
     if let Kind::Image(picture) = &mut meter.kind
         && let Some((w, h)) = picture.update(opts, values)?
     {
@@ -404,12 +439,13 @@ pub fn preview_size(opts: &Options, values: &Readings) -> Result<Option<(f32, f3
     Ok(Some((meter.w, meter.h)))
 }
 
-pub fn preview_string(
+pub(crate) fn preview_string(
     opts: &Options,
     values: &Readings,
     old_size: [i32; 2],
     accurate: bool,
     measure: &TextMeasure<'_>,
+    source: &str,
 ) -> Result<Option<[i32; 2]>> {
     let textedit = opts
         .get("meter")
@@ -422,9 +458,9 @@ pub fn preview_string(
     } else {
         opts
     };
-    let mut label = Label::parse(parse_opts, values)?;
+    let mut label = Label::parse_named(parse_opts, values, source)?;
     if textedit {
-        let field = textedit::Field::parse(parse_opts, values, &mut label)?;
+        let field = textedit::Field::parse_named(parse_opts, values, &mut label, source)?;
         if let Some(placeholder) = field.placeholder() {
             return preview_label(
                 placeholder,
@@ -466,4 +502,48 @@ fn preview_label(
         size[1] = (h + top + bottom) as i32;
     }
     Ok(Some(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_option_enums_log_with_section_name() -> Result<()> {
+        let values = Readings::new();
+        let opts = Options::from([
+            ("meter".into(), "String".into()),
+            ("w".into(), "10".into()),
+            ("h".into(), "10".into()),
+            ("text".into(), "hi".into()),
+            ("mouseactioncursorname".into(), "Bogus".into()),
+        ]);
+        let meter = Meter::parse_named(&opts, None, &values, "meter-cursor-fallback-test")?;
+        assert!(matches!(meter.kind, Kind::String(_)));
+
+        let opts = Options::from([
+            ("meter".into(), "Image".into()),
+            ("w".into(), "10".into()),
+            ("h".into(), "10".into()),
+            ("imageflip".into(), "Bogus".into()),
+            ("maskimageflip".into(), "Bogus".into()),
+        ]);
+        let meter = Meter::parse_named(&opts, None, &values, "meter-imageflip-fallback-test")?;
+        assert!(matches!(meter.kind, Kind::Solid));
+
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "meter-cursor-fallback-test"
+                && message == "MouseActionCursorName=Bogus is not valid"
+        }));
+        for message in [
+            "ImageFlip=Bogus is not valid",
+            "MaskImageFlip=Bogus is not valid",
+        ] {
+            assert!(entries.iter().any(|(source, logged)| {
+                source == "meter-imageflip-fallback-test" && logged == message
+            }));
+        }
+        Ok(())
+    }
 }

@@ -289,3 +289,39 @@ fn extended_bitmap_skin_uses_custom_hit_test_and_mouse_regions() -> Result<()> {
     assert!(!skin.hit_test(0, 100., 37.));
     Ok(())
 }
+
+#[test]
+fn invalid_bitmap_enums_fall_back_and_log() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("digits.png");
+    RgbaImage::new(20, 12).save(&path)?;
+    let readings = Readings::from([("test".into(), Reading::default())]);
+    let opts = Options::from([
+        ("measurename".into(), "Test".into()),
+        ("bitmapimage".into(), path.to_string_lossy().into_owned()),
+        ("bitmapframes".into(), "2".into()),
+        ("bitmapalign".into(), "Bogus".into()),
+        ("imageflip".into(), "Bogus".into()),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    let bitmap = Bitmap::parse_named(
+        &opts,
+        &readings,
+        &mut w,
+        &mut h,
+        "bitmap-enum-fallback-test",
+    )?;
+    assert_eq!(bitmap.align, Align::Left);
+    assert_eq!((w, h), (10., 12.));
+
+    let entries = crate::debug::test_log_entries();
+    for message in [
+        "BitmapAlign=Bogus is not valid",
+        "ImageFlip=Bogus is not valid",
+    ] {
+        assert!(entries.iter().any(|(source, logged)| {
+            source == "bitmap-enum-fallback-test" && logged == message
+        }));
+    }
+    Ok(())
+}
