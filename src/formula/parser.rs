@@ -1,28 +1,34 @@
 use super::{Binary, Formula};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 // Comparisons and logical operators share a level. Power and bitwise operations
 // are left-associative at the same level. Match two-character tokens first.
 const OPERATORS: &[(&str, u8, Binary)] = &[
-    ("**", 5, f64::powf),
-    ("<<", 5, |x, y| (x as i64).wrapping_shl(y as u32) as f64),
-    (">>", 5, |x, y| (x as i64).wrapping_shr(y as u32) as f64),
-    ("<>", 2, |x, y| f64::from(x != y)),
-    ("<=", 2, |x, y| f64::from(x <= y)),
-    (">=", 2, |x, y| f64::from(x >= y)),
-    ("&&", 2, |x, y| f64::from(x != 0. && y != 0.)),
-    ("||", 2, |x, y| f64::from(x != 0. || y != 0.)),
-    ("=", 2, |x, y| f64::from(x == y)),
-    ("<", 2, |x, y| f64::from(x < y)),
-    (">", 2, |x, y| f64::from(x > y)),
-    ("+", 3, |x, y| x + y),
-    ("-", 3, |x, y| x - y),
-    ("*", 4, |x, y| x * y),
-    ("/", 4, |x, y| x / y),
-    ("%", 4, |x, y| x % y),
-    ("^", 5, |x, y| ((x as i64) ^ (y as i64)) as f64),
-    ("&", 5, |x, y| ((x as i64) & (y as i64)) as f64),
-    ("|", 5, |x, y| ((x as i64) | (y as i64)) as f64),
+    ("**", 5, |x, y| Ok(x.powf(y))),
+    ("<<", 5, |x, y| Ok((x as i64).wrapping_shl(y as u32) as f64)),
+    (">>", 5, |x, y| Ok((x as i64).wrapping_shr(y as u32) as f64)),
+    ("<>", 2, |x, y| Ok(f64::from(x != y))),
+    ("<=", 2, |x, y| Ok(f64::from(x <= y))),
+    (">=", 2, |x, y| Ok(f64::from(x >= y))),
+    ("&&", 2, |x, y| Ok(f64::from(x != 0. && y != 0.))),
+    ("||", 2, |x, y| Ok(f64::from(x != 0. || y != 0.))),
+    ("=", 2, |x, y| Ok(f64::from(x == y))),
+    ("<", 2, |x, y| Ok(f64::from(x < y))),
+    (">", 2, |x, y| Ok(f64::from(x > y))),
+    ("+", 3, |x, y| Ok(x + y)),
+    ("-", 3, |x, y| Ok(x - y)),
+    ("*", 4, |x, y| Ok(x * y)),
+    ("/", 4, |x, y| {
+        if y == 0. {
+            bail!("Division by 0")
+        } else {
+            Ok(x / y)
+        }
+    }),
+    ("%", 4, |x, y| Ok(x % y)),
+    ("^", 5, |x, y| Ok(((x as i64) ^ (y as i64)) as f64)),
+    ("&", 5, |x, y| Ok(((x as i64) & (y as i64)) as f64)),
+    ("|", 5, |x, y| Ok(((x as i64) | (y as i64)) as f64)),
 ];
 
 pub fn parse(input: &str) -> Result<Formula> {
@@ -118,21 +124,43 @@ impl Parser<'_> {
     }
 
     fn literal(&mut self) -> Result<f64> {
-        for (prefix, base) in [("0b", 2), ("0o", 8), ("0x", 16)] {
-            if let Some(suffix) = self.rest.strip_prefix(prefix) {
-                let n = suffix
-                    .find(|c: char| !c.is_digit(base))
-                    .unwrap_or(suffix.len());
-                self.rest = &suffix[n..];
-                return Ok(u64::from_str_radix(&suffix[..n], base)? as f64);
-            }
-        }
-        let end = self
-            .rest
-            .find(|c: char| !c.is_ascii_digit() && c != '.')
-            .unwrap_or(self.rest.len());
-        let (token, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        token.parse::<f64>().context("invalid numeric literal")
+        let text = wide(self.rest);
+        let start = text.as_ptr();
+        let mut end: *const u16 = std::ptr::null();
+        let (value, consumed) = if self.rest.starts_with("0x") {
+            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
+            let value = unsafe { wcstoll(start, &mut end, 16) };
+            (value as f64, unsafe { end.offset_from(start) } as usize)
+        } else if self.rest.starts_with("0o") {
+            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
+            let value = unsafe { wcstoll(start.add(2), &mut end, 8) };
+            (
+                value as f64,
+                2 + unsafe { end.offset_from(start.add(2)) } as usize,
+            )
+        } else if self.rest.starts_with("0b") {
+            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
+            let value = unsafe { wcstoll(start.add(2), &mut end, 2) };
+            (
+                value as f64,
+                2 + unsafe { end.offset_from(start.add(2)) } as usize,
+            )
+        } else {
+            // SAFETY: text is NUL-terminated; wcstod stops inside it and sets end.
+            let value = unsafe { wcstod(start, &mut end) };
+            (value, unsafe { end.offset_from(start) } as usize)
+        };
+        ensure!(consumed > 0, "invalid numeric literal");
+        self.rest = &self.rest[consumed..];
+        Ok(value)
     }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe extern "C" {
+    fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
+    fn wcstoll(s: *const u16, end: *mut *const u16, base: i32) -> i64;
 }

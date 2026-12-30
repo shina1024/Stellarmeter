@@ -4,7 +4,7 @@ use anyhow::{Result, bail, ensure};
 use std::f64::consts::{E, PI};
 
 type Unary = fn(f64) -> f64;
-type Binary = fn(f64, f64) -> f64;
+type Binary = fn(f64, f64) -> Result<f64>;
 
 pub enum Formula {
     Constant(f64),
@@ -38,28 +38,30 @@ impl Formula {
     }
 
     pub fn eval(&self, lookup: &mut impl FnMut(&str) -> Result<f64>) -> Result<f64> {
-        let value = match self {
-            Self::Constant(n) => *n,
-            Self::Reference(name) => lookup(name)?,
-            Self::Unary(op, arg) => op(arg.eval(lookup)?),
+        match self {
+            Self::Constant(n) => Ok(*n),
+            Self::Reference(name) => lookup(name),
+            Self::Unary(op, arg) => Ok(op(arg.eval(lookup)?)),
             Self::Binary(op, left, right) => op(left.eval(lookup)?, right.eval(lookup)?),
             Self::Select(condition, yes, no) => {
-                if condition.eval(lookup)? != 0. {
-                    yes.eval(lookup)?
-                } else {
-                    no.eval(lookup)?
-                }
+                let condition = condition.eval(lookup)?;
+                let yes = yes.eval(lookup)?;
+                let no = no.eval(lookup)?;
+                if condition != 0. { Ok(yes) } else { Ok(no) }
             }
             Self::Clamp(x, low, high) => {
                 let x = x.eval(lookup)?;
                 let low = low.eval(lookup)?;
                 let high = high.eval(lookup)?;
-                ensure!(low <= high, "invalid Clamp limits");
-                x.clamp(low, high)
+                Ok(if x < low {
+                    low
+                } else if x > high {
+                    high
+                } else {
+                    x
+                })
             }
-        };
-        ensure!(value.is_finite(), "non-finite formula result");
-        Ok(value)
+        }
     }
 
     fn named(name: String) -> Self {
@@ -88,25 +90,36 @@ impl Formula {
                     "log" => f64::log10,
                     "ln" => f64::ln,
                     "sqrt" => f64::sqrt,
-                    "sgn" => |x| if x == 0. { 0. } else { x.signum() },
-                    "frac" => f64::fract,
+                    "sgn" => |x| {
+                        if x > 0. {
+                            1.
+                        } else if x < 0. {
+                            -1.
+                        } else {
+                            0.
+                        }
+                    },
+                    "frac" => |x: f64| {
+                        if x.is_infinite() {
+                            0.0_f64.copysign(x)
+                        } else {
+                            x.fract()
+                        }
+                    },
                     "trunc" => f64::trunc,
                     "floor" => f64::floor,
                     "ceil" => f64::ceil,
-                    "round" => f64::round,
+                    "round" => |x| round_with_sharpness(x, 0.),
                     _ => bail!("unknown unary function {name}"),
                 };
                 Ok(Self::Unary(op, Box::new(args.remove(0))))
             }
             2 => {
                 let op: Binary = match name {
-                    "min" => f64::min,
-                    "max" => f64::max,
-                    "atan2" => f64::atan2,
-                    "round" => |value, precision| {
-                        let scale = 10_f64.powf(precision.trunc());
-                        (value * scale).round() / scale
-                    },
+                    "min" => |a, b| Ok(if a < b { a } else { b }),
+                    "max" => |a, b| Ok(if a > b { a } else { b }),
+                    "atan2" => |y, x| Ok(y.atan2(x)),
+                    "round" => |value, precision| Ok(round_with_sharpness(value, precision)),
                     _ => bail!("unknown binary function {name}"),
                 };
                 Ok(Self::Binary(
@@ -122,6 +135,34 @@ impl Formula {
             )),
             _ => bail!("invalid argument count for {name}"),
         }
+    }
+}
+
+fn round_with_sharpness(value: f64, precision: f64) -> f64 {
+    let mut sharpness = double_to_i32(precision);
+    let mut coefficient = 10.0;
+    if sharpness < 0 {
+        coefficient = 0.1;
+        sharpness = sharpness.wrapping_neg();
+    }
+    let steps = sharpness.clamp(0, 400) as usize;
+    let mut x = value;
+    for _ in 0..steps {
+        x *= coefficient;
+    }
+    x += if x >= 0.0 { 0.5 } else { -0.5 };
+    x = if x >= 0.0 { x.floor() } else { x.ceil() };
+    for _ in 0..steps {
+        x /= coefficient;
+    }
+    x
+}
+
+fn double_to_i32(value: f64) -> i32 {
+    if value.is_finite() && value >= f64::from(i32::MIN) && value < 2_147_483_648. {
+        value as i32
+    } else {
+        i32::MIN
     }
 }
 
@@ -183,16 +224,13 @@ mod tests {
     }
 
     #[test]
-    fn references_and_nested_conditionals_evaluate_only_the_selected_branch() -> Result<()> {
+    fn nested_conditionals_evaluate_both_branches_like_rainmeter() -> Result<()> {
         let formula = Formula::parse("Cpu > 0 ? (CPU < 5 ? 1 : 2) : 1/0")?;
-        assert_eq!(
-            formula.eval(&mut |name| {
-                assert_eq!(name, "cpu");
-                Ok(3.)
-            })?,
-            1.
-        );
+        assert!(formula.eval(&mut |_| Ok(3.)).is_err());
         assert!(formula.eval(&mut |_| Ok(0.)).is_err());
+        let formula = Formula::parse("Cpu > 0 ? (CPU < 5 ? 1 : 2) : 3")?;
+        assert_eq!(formula.eval(&mut |_| Ok(3.))?, 1.);
+        assert_eq!(formula.eval(&mut |_| Ok(0.))?, 3.);
         Ok(())
     }
 
@@ -209,12 +247,77 @@ mod tests {
             "0xG",
             ".5",
             "0/0",
-            "sqrt(-1)",
+            "1/0",
+            "1/-0",
         ] {
             assert!(number(&format!("({input})")).is_err(), "{input}");
         }
         assert!(Formula::parse(&"(".repeat(5000)).is_err());
         assert!(Formula::parse(&"1+".repeat(2000)).is_err());
+    }
+
+    #[test]
+    fn non_finite_and_rounding_results_match_rainmeter() -> Result<()> {
+        let eval = |input: &str| -> Result<f64> {
+            Formula::parse(input)?.eval(&mut |name| bail!("unknown {name}"))
+        };
+        for (input, expected) in [
+            ("-2**2", 4.),
+            ("2**-1", 0.5),
+            ("1e5", 100000.),
+            ("1.5e2", 150.),
+            ("1e-3", 0.001),
+            ("1E5", 100000.),
+            ("0X10", 16.),
+            ("0x10", 16.),
+            ("0b101", 5.),
+            ("0o10", 8.),
+            ("5.", 5.),
+            ("~2**2", 9.),
+            ("2--3", 5.),
+            ("2*-3", -6.),
+            ("1<<31", 2147483648.),
+            ("2^3", 1.),
+            ("-10%3", -1.),
+            ("round(1.005, 2)", 1.),
+            ("round(2.675, 2)", 2.68),
+            ("round(12.345, 2)", 12.35),
+            ("round(-1.005, 2)", -1.),
+            ("round(1234, -2)", 1200.),
+            ("round(1250, -2)", 1300.),
+            ("round(1.5)", 2.),
+            ("round(-1.5)", -2.),
+            ("round(1.5, 1e20)", 2.),
+            ("round(1.2345, 3)", 1.2349999999999999),
+            ("clamp(5, 10, 0)", 10.),
+            ("clamp(1, 0%0, 5)", 1.),
+            ("sgn(0%0)", 0.),
+            ("sgn(-0)", 0.),
+            ("frac(1e308*10)", 0.),
+            ("min(0%0, 5)", 5.),
+            ("max(0%0, 5)", 5.),
+            ("ln(0)", f64::NEG_INFINITY),
+            ("1e308*10", f64::INFINITY),
+            ("2**1024", f64::INFINITY),
+            ("1e400", f64::INFINITY),
+        ] {
+            assert_eq!(eval(input)?, expected, "{input}");
+        }
+        for input in [
+            "1%0",
+            "0%0",
+            "sqrt(-1)",
+            "ln(-1)",
+            "asin(2)",
+            "(-8)**0.5",
+            "clamp(0%0, 1, 5)",
+            "min(5, 0%0)",
+            "max(5, 0%0)",
+        ] {
+            assert!(eval(input)?.is_nan(), "{input}");
+        }
+        assert!(eval("round(-0)")?.is_sign_positive());
+        Ok(())
     }
 
     #[test]

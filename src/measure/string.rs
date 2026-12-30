@@ -5,6 +5,8 @@ use windows::{
     core::PCWSTR,
 };
 
+const ERANGE: i32 = 34;
+
 pub struct Text {
     pub value: String,
     pub number: f64,
@@ -55,6 +57,7 @@ impl NumberFormat {
 
 unsafe extern "C" {
     fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
+    fn _errno() -> *mut i32;
 }
 
 fn separator(kind: u32) -> Result<String> {
@@ -72,6 +75,21 @@ fn wide(text: &str) -> Vec<u16> {
 fn wide_to_number(text: &[u16]) -> f64 {
     // SAFETY: text is NUL-terminated and wcstod does not retain the pointer.
     unsafe { wcstod(text.as_ptr(), std::ptr::null_mut()) }
+}
+
+pub(crate) fn whole_number(value: &str) -> Option<f64> {
+    let text = wide(value);
+    let mut end: *const u16 = std::ptr::null();
+    // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
+    unsafe {
+        *_errno() = 0;
+        let number = wcstod(text.as_ptr(), &mut end);
+        if *_errno() == ERANGE || end.is_null() {
+            return None;
+        }
+        let consumed = end.offset_from(text.as_ptr()) as usize;
+        (consumed == text.len() - 1).then_some(number)
+    }
 }
 
 fn is_space_like(character: u16) -> bool {
