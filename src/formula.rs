@@ -194,6 +194,14 @@ pub fn number(value: &str) -> Result<f64> {
     Ok(n)
 }
 
+pub(crate) fn truncate_i64(value: f64) -> i64 {
+    if value.is_finite() && value < 9_223_372_036_854_775_808. {
+        value as i64
+    } else {
+        i64::MIN
+    }
+}
+
 pub fn format_result(value: f64) -> String {
     format!("{value:.5}")
         .trim_end_matches('0')

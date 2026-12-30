@@ -1,5 +1,4 @@
-use crate::{formula::number, ini::Options};
-use anyhow::{Result, ensure};
+use crate::ini::Options;
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -10,16 +9,14 @@ pub(super) struct Average {
 }
 
 impl Average {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let n = opts.get("averagesize").map_or(Ok(0.), |s| number(s))?;
-        ensure!(
-            (0.0..=u32::MAX as f64).contains(&n) && n.fract() == 0.,
-            "invalid AverageSize"
-        );
-        Ok(Self {
-            size: n as usize,
+    pub fn parse(opts: &Options) -> Self {
+        let size = opts
+            .get("averagesize")
+            .map_or(0, |value| super::string::read_uint(value, 0));
+        Self {
+            size: size as usize,
             ..Self::default()
-        })
+        }
     }
 
     pub fn inherit(&mut self, previous: &mut Self) {
@@ -50,18 +47,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_reading_seeds_the_window_then_oldest_samples_expire() -> Result<()> {
-        let mut avg = Average::parse(&Options::from([("averagesize".into(), "3".into())]))?;
+    fn first_reading_seeds_the_window_then_oldest_samples_expire() {
+        let mut avg = Average::parse(&Options::from([("averagesize".into(), "3".into())]));
         assert_eq!([3., 6., 12., 18.].map(|n| avg.push(n)), [3., 4., 7., 12.]);
-        Ok(())
     }
 
     #[test]
-    fn large_windows_only_allocate_samples_taken() -> Result<()> {
-        let mut avg = Average::parse(&Options::from([("averagesize".into(), "1000000".into())]))?;
+    fn large_windows_only_allocate_samples_taken() {
+        let mut avg = Average::parse(&Options::from([("averagesize".into(), "1000000".into())]));
         assert_eq!(avg.push(5.), 5.);
         assert_eq!(avg.samples.len(), 1);
         assert!(avg.samples.capacity() < 100);
-        Ok(())
+    }
+
+    #[test]
+    fn invalid_and_wrapped_sizes_match_rainmeter_unsigned_reading() {
+        for (raw, expected) in [
+            ("abc", 0),
+            ("4294967296", 0),
+            ("-1", u32::MAX as usize),
+            ("(2.9)", 2),
+        ] {
+            let avg = Average::parse(&Options::from([("averagesize".into(), raw.into())]));
+            assert_eq!(avg.size, expected, "{raw}");
+        }
     }
 }

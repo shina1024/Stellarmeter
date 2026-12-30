@@ -1,11 +1,8 @@
 mod adapter;
 mod addresses;
-use crate::{
-    formula::number,
-    ini::{self, Options},
-};
+use crate::ini::{self, Options};
 pub(super) use adapter::Adapter;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use std::{
     collections::HashMap,
@@ -44,6 +41,7 @@ pub struct Network {
     cumulative: bool,
     bits: bool,
     limit: Option<f64>,
+    observed_max: f64,
 }
 
 #[derive(Default)]
@@ -281,40 +279,47 @@ impl Network {
             Direction::Out => "netoutspeed",
             Direction::Total => "nettotalspeed",
         };
-        let limit = if let Some(max) = opts
+        let max = opts
             .get("maxvalue")
-            .map(|value| number(value))
-            .transpose()?
-            .filter(|value| *value != -1.0)
-        {
-            Some(max)
-        } else if let Some(speed) = opts
-            .get(key)
-            .map(|value| number(value))
-            .transpose()?
-            .filter(|value| *value != -1.0)
-        {
-            Some(speed)
+            .map_or(-1., |value| super::string::read_float(value, -1.));
+        let limit = if max == -1. {
+            let speed = opts
+                .get(key)
+                .map_or(-1., |value| super::string::read_float(value, -1.));
+            if speed == -1. {
+                match direction {
+                    Direction::In => global_in,
+                    Direction::Out => global_out,
+                    Direction::Total => global_in + global_out,
+                }
+            } else {
+                speed
+            }
         } else {
-            Some(match direction {
-                Direction::In => global_in,
-                Direction::Out => global_out,
-                Direction::Total => global_in + global_out,
-            })
+            max
         };
-        ensure!(limit.is_none_or(|n| n >= 0.), "negative network bandwidth");
         Ok(Self {
             direction,
             interface,
             previous: None,
             cumulative: crate::section::enabled(opts, "cumulative"),
             bits: crate::section::enabled(opts, "usebits"),
-            limit,
+            limit: Some(limit),
+            observed_max: 1.,
         })
     }
 
     pub fn divisor(&self) -> f64 {
         if self.bits { 1. } else { 8. }
+    }
+
+    pub fn auto_max(&self) -> bool {
+        self.limit == Some(0.)
+    }
+
+    pub fn observe(&mut self, value: f64) -> f64 {
+        self.observed_max = self.observed_max.max(value);
+        self.observed_max
     }
 
     pub fn read(&mut self, snapshot: &mut Option<Traffic>) -> Result<(f64, f64)> {
@@ -406,7 +411,7 @@ impl Network {
             rate
         };
         let maximum = match self.limit {
-            Some(0.0) => 1.0,
+            Some(0.0) => self.observed_max,
             Some(limit) => limit / self.divisor(),
             None => bandwidth as f64 / self.divisor(),
         };
@@ -489,6 +494,26 @@ mod tests {
             Network::parse_with_global(&sentinel, Direction::In, 8000.0, 1200.0)?.limit,
             Some(8000.0)
         );
+        let invalid = Options::from([("maxvalue".into(), "abc".into())]);
+        assert_eq!(
+            Network::parse_with_global(&invalid, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(0.0)
+        );
+        let overflow = Options::from([("maxvalue".into(), "1e400".into())]);
+        assert_eq!(
+            Network::parse_with_global(&overflow, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(8000.0)
+        );
+        let negative = Options::from([("maxvalue".into(), "-2".into())]);
+        assert_eq!(
+            Network::parse_with_global(&negative, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(-2.0)
+        );
+        let invalid_speed = Options::from([("netinspeed".into(), "abc".into())]);
+        assert_eq!(
+            Network::parse_with_global(&invalid_speed, Direction::In, 8000.0, 1200.0)?.limit,
+            Some(0.0)
+        );
         Ok(())
     }
 
@@ -511,6 +536,9 @@ mod tests {
             }],
         });
         assert_eq!(net.read(&mut sample)?.1, 1.0);
+        assert_eq!(net.observe(0.5), 1.0);
+        assert_eq!(net.observe(12.0), 12.0);
+        assert_eq!(net.observe(3.0), 12.0);
         Ok(())
     }
 

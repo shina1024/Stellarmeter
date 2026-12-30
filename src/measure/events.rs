@@ -1,6 +1,6 @@
 use crate::pattern::Pattern;
 use crate::{
-    formula::{Formula, number},
+    formula::{Formula, number, truncate_i64},
     ini::{Ini, Options},
     measure::Readings,
     section::Section,
@@ -95,6 +95,18 @@ impl Events {
             if let Some(previous) = old.rules.iter().find(|r| r.positive == rule.positive) {
                 rule.previous = previous.previous;
                 rule.failure.clone_from(&previous.failure);
+            }
+        }
+    }
+
+    pub fn reset_state(&mut self) {
+        for rule in &mut self.rules {
+            match rule.test {
+                Test::Formula(..) | Test::Match(..) => rule.previous = None,
+                Test::Equal(value) if value != 0 => rule.previous = Some(false),
+                Test::Above(value) if value <= 0. => rule.previous = Some(false),
+                Test::Below(value) if value >= 0. => rule.previous = Some(false),
+                _ => {}
             }
         }
     }
@@ -224,12 +236,4 @@ fn read_float(options: &Options, key: &str, section: &str) -> f64 {
         };
     }
     super::string::read_float(value, 0.)
-}
-
-fn truncate_i64(value: f64) -> i64 {
-    if value.is_finite() && value < 9_223_372_036_854_775_808. {
-        value as i64
-    } else {
-        i64::MIN
-    }
 }

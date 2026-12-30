@@ -297,7 +297,6 @@ EndValue=8
 Increment=3
 MinValue=0
 MaxValue=1
-AverageSize=4
 [Text]
 Meter=String
 MeasureName=Count
@@ -328,6 +327,34 @@ Text=%1
     assert_eq!(skin.measures.values["count"].value, 8.);
     skin.tick(morning())?;
     assert_eq!(skin.measures.values["count"].fraction, 0.6);
+    Ok(())
+}
+
+#[test]
+fn loop_reset_publishes_start_without_advancing_average() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Count]
+Measure=Loop
+StartValue=0
+EndValue=10
+Increment=2
+AverageSize=2
+[Text]
+Meter=String
+MeasureName=Count
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["count"].value, 1.);
+    skin.execute("[!Loop:Reset Count][!UpdateMeter Text]", "text", morning())?;
+    assert_eq!(skin.measures.values["count"].value, 0.);
+    assert_eq!(layer(&skin, "text").text, "0");
     Ok(())
 }
 

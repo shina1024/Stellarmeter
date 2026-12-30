@@ -85,6 +85,99 @@ fn disabled_conditions_can_wait_for_values_supplied_at_runtime() -> Result<()> {
 }
 
 #[test]
+fn disabling_measures_resets_condition_state_like_rainmeter() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Variables]
+Cond=no
+EqNonZero=no
+EqZero=no
+AbovePositive=no
+AboveZero=no
+BelowZero=no
+BelowNegative=no
+[Cond]
+Measure=Calc
+Formula=5
+IfCondition=1
+IfTrueAction=[!SetVariable Cond yes]
+[EqNonZero]
+Measure=Calc
+Formula=1
+IfEqualValue=1
+IfEqualAction=[!SetVariable EqNonZero yes]
+[EqZero]
+Measure=Calc
+Formula=0
+IfEqualValue=0
+IfEqualAction=[!SetVariable EqZero yes]
+[AbovePositive]
+Measure=Calc
+Formula=6
+IfAboveValue=5
+IfAboveAction=[!SetVariable AbovePositive yes]
+[AboveZero]
+Measure=Calc
+Formula=1
+IfAboveValue=0
+IfAboveAction=[!SetVariable AboveZero yes]
+[BelowZero]
+Measure=Calc
+Formula=-1
+IfBelowValue=0
+IfBelowAction=[!SetVariable BelowZero yes]
+[BelowNegative]
+Measure=Calc
+Formula=-2
+IfBelowValue=-1
+IfBelowAction=[!SetVariable BelowNegative yes]
+[Label]
+Meter=String
+"#,
+    )?;
+    let names = [
+        "cond",
+        "eqnonzero",
+        "eqzero",
+        "abovepositive",
+        "abovezero",
+        "belowzero",
+        "belownegative",
+    ];
+    skin.tick(morning())?;
+    for name in names {
+        assert_eq!(skin.ini.variable(name), Some("yes"), "{name}");
+        skin.ini
+            .section_mut("variables")
+            .insert(name.into(), "no".into());
+    }
+    let disable = names
+        .iter()
+        .map(|name| format!("[!DisableMeasure {name}]"))
+        .collect::<String>();
+    skin.execute(&disable, "label", morning())?;
+    skin.tick(morning())?;
+    assert_eq!(skin.measures.values["cond"].value, 0.);
+    let enable = names
+        .iter()
+        .map(|name| format!("[!EnableMeasure {name}][!UpdateMeasure {name}]"))
+        .collect::<String>();
+    skin.execute(&enable, "label", morning())?;
+    for (name, expected) in [
+        ("cond", "yes"),
+        ("eqnonzero", "yes"),
+        ("eqzero", "no"),
+        ("abovepositive", "no"),
+        ("abovezero", "yes"),
+        ("belowzero", "yes"),
+        ("belownegative", "no"),
+    ] {
+        assert_eq!(skin.ini.variable(name), Some(expected), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn calc_waits_for_dynamic_text_to_become_a_formula_and_recovers() -> Result<()> {
     let mut skin = fixture(
         r#"

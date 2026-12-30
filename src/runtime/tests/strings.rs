@@ -146,9 +146,9 @@ Text=%1 (%2s)
 NumOfDecimals=3
 "#,
     )?;
-    assert_eq!(layer(&skin, "output").text, "latency 25 (0.025s)");
+    assert_eq!(layer(&skin, "output").text, "latency 25 (-0.024s)");
     skin.execute("[!SetVariable Rate 330][!Update]", "output", morning())?;
-    assert_eq!(layer(&skin, "output").text, "latency 330 (0.330s)");
+    assert_eq!(layer(&skin, "output").text, "latency 330 (-0.329s)");
     Ok(())
 }
 

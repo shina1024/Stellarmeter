@@ -57,6 +57,7 @@ impl NumberFormat {
 
 unsafe extern "C" {
     fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
+    fn wcstoul(s: *const u16, end: *mut *const u16, base: i32) -> u32;
     fn _errno() -> *mut i32;
 }
 
@@ -130,18 +131,39 @@ pub(crate) fn prefix(value: &str) -> f64 {
     wide_to_number(&wide(value))
 }
 
-pub(crate) fn read_float(value: &str, default: f64) -> f64 {
+pub(crate) fn read_float_value(value: &str) -> Option<f64> {
     if value.is_empty() {
-        return default;
+        return None;
     }
     if value.starts_with('(') {
-        return crate::formula::number(value).unwrap_or(default);
+        return crate::formula::number(value).ok();
     }
     let text = wide(value);
     // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
     unsafe {
         *_errno() = 0;
         let number = wcstod(text.as_ptr(), std::ptr::null_mut());
+        (*_errno() != ERANGE).then_some(number)
+    }
+}
+
+pub(crate) fn read_float(value: &str, default: f64) -> f64 {
+    read_float_value(value).unwrap_or(default)
+}
+
+pub(crate) fn read_uint(value: &str, default: u32) -> u32 {
+    if value.is_empty() {
+        return default;
+    }
+    if value.starts_with('(') {
+        return crate::formula::number(value)
+            .map_or(default, |value| crate::formula::truncate_i64(value) as u32);
+    }
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
+    unsafe {
+        *_errno() = 0;
+        let number = wcstoul(text.as_ptr(), std::ptr::null_mut(), 10);
         if *_errno() != ERANGE {
             return number;
         }
@@ -182,5 +204,16 @@ mod tests {
         assert_eq!(read_float("0x10", 7.), 16.);
         assert_eq!(read_float("(1+2)", 7.), 3.);
         assert_eq!(read_float("(1+", 7.), 7.);
+    }
+
+    #[test]
+    fn unsigned_reading_matches_rainmeter_wrapping_and_overflow() {
+        assert_eq!(read_uint("", 7), 7);
+        assert_eq!(read_uint("abc", 7), 0);
+        assert_eq!(read_uint("-1", 7), u32::MAX);
+        assert_eq!(read_uint("4294967296", 7), 7);
+        assert_eq!(read_uint("(2.9)", 7), 2);
+        assert_eq!(read_uint("(-1)", 7), u32::MAX);
+        assert_eq!(read_uint("(1+", 7), 7);
     }
 }

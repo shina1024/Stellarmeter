@@ -764,6 +764,9 @@ impl Measures {
                         0.
                     };
                 }
+                if disabled && !paused {
+                    measure.events.reset_state();
+                }
                 if !commands.is_empty() {
                     pass.sample = frame.sample;
                     return Ok(Some(Interrupted {
@@ -906,7 +909,7 @@ impl Measures {
         };
         let value = counter.reset();
         self.values
-            .insert(name.into(), measure.reading(value, 1., None)?);
+            .insert(name.into(), measure.reading_immediate(value, 1., None)?);
         Ok(true)
     }
 

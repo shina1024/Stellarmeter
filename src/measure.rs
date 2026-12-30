@@ -340,23 +340,21 @@ impl Measure {
             "time" => Source::Time(time::Time::parse(opts)?),
             kind => bail!("unsupported measure {kind}"),
         };
-        let divisor = match &source {
-            Source::Network(net) => net.divisor(),
-            _ => 1.,
-        };
-        let invert =
-            !matches!(source, Source::Text(_)) && crate::section::enabled(opts, "invertmeasure");
+        let invert = crate::section::enabled(opts, "invertmeasure");
         let (min, max, average) = if let Source::Loop(counter) = &source {
             let (min, max) = counter.range();
-            (min, Some(max), average::Average::default())
+            (min, Some(max), average::Average::parse(opts))
         } else {
             (
-                opts.get("minvalue").map_or(Ok(0.), |v| number(v))? / divisor,
-                opts.get("maxvalue")
-                    .map(|v| number(v))
-                    .transpose()?
-                    .map(|v| v / divisor),
-                average::Average::parse(opts)?,
+                opts.get("minvalue")
+                    .map_or(0., |value| string::read_float(value, 0.)),
+                if matches!(&source, Source::Network(_)) {
+                    None
+                } else {
+                    opts.get("maxvalue")
+                        .and_then(|value| string::read_float_value(value))
+                },
+                average::Average::parse(opts),
             )
         };
         let substitutions = match Substitutions::parse(
@@ -551,7 +549,23 @@ impl Measure {
 
     fn reading(&mut self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
         let raw = self.average.push(raw);
-        let max = self.max.unwrap_or(total);
+        self.build_reading(raw, total, text)
+    }
+
+    fn reading_immediate(&mut self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
+        self.build_reading(raw, total, text)
+    }
+
+    fn build_reading(&mut self, raw: f64, total: f64, text: Option<String>) -> Result<Reading> {
+        let auto_max = matches!(&self.source, Source::Network(net) if net.auto_max());
+        let max = if auto_max {
+            match &mut self.source {
+                Source::Network(net) => net.observe(raw),
+                _ => unreachable!(),
+            }
+        } else {
+            self.max.unwrap_or(total)
+        };
         let value = if self.invert {
             max + self.min - raw
         } else {

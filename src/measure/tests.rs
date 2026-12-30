@@ -4,6 +4,57 @@ use chrono::TimeZone;
 use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
 
 #[test]
+fn shared_measure_options_match_rainmeter_float_uint_and_string_inversion() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[MinBad]
+Measure=Calc
+Formula=5
+MinValue=abc
+[MaxBad]
+Measure=Calc
+Formula=5
+MaxValue=abc
+[MaxOverflow]
+Measure=Calc
+Formula=5
+MaxValue=1e400
+[AvgBad]
+Measure=Calc
+Formula=5
+AverageSize=abc
+[TextInv]
+Measure=String
+String=0.25
+InvertMeasure=1
+[LoopAvg]
+Measure=Loop
+StartValue=0
+EndValue=10
+Increment=2
+AverageSize=2
+"#,
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["minbad"].value, 5.);
+    assert_eq!(measures.values["minbad"].min, 0.);
+    assert_eq!(measures.values["maxbad"].max, 0.);
+    assert_eq!(measures.values["maxbad"].fraction, 0.);
+    assert_eq!(measures.values["maxoverflow"].max, 1.);
+    assert_eq!(measures.values["avgbad"].value, 5.);
+    assert_eq!(measures.values["textinv"].value, 0.75);
+    assert_eq!(measures.values["textinv"].text.as_deref(), Some("0.25"));
+    measures.update(&ini, clock, None)?;
+    assert_eq!(measures.values["loopavg"].value, 1.);
+    Ok(())
+}
+
+#[test]
 fn chameleon_reads_cover_art_from_another_measure_and_shares_the_palette() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Cover.ini");
