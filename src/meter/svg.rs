@@ -8,14 +8,15 @@ use tiny_skia::{Pixmap, Transform};
 
 const MAX_SVG_BYTES: u64 = 16 * 1024 * 1024;
 
-struct Attribute {
-    selector: String,
-    name: String,
-    value: String,
+pub(crate) struct Attribute {
+    pub selector: String,
+    pub name: String,
+    pub value: String,
 }
 
 pub(crate) struct SvgDocument {
     pub xml: String,
+    pub attributes: Vec<Attribute>,
     pub intrinsic: (f32, f32),
     pub fit: Fit,
 }
@@ -50,8 +51,9 @@ impl Svg {
         };
         if !raw.is_empty() {
             let padding = super::fill::padding(opts)?;
-            let loaded = load(raw, &parse_attributes(opts), fit).and_then(|(tree, document)| {
-                let (w, h, pixels) = render_tree(&tree, svg.requested, &document, padding)?;
+            let loaded = load(raw, parse_attributes(opts), fit).and_then(|mut document| {
+                let (w, h, pixels) = crate::view::svg_image(&mut document, svg.requested, padding)
+                    .or_else(|_| render_fallback(&mut document, svg.requested, padding))?;
                 Ok((document, w, h, pixels))
             });
             match loaded {
@@ -109,20 +111,23 @@ fn parse_attributes(opts: &Options) -> Vec<Attribute> {
             crate::debug::push_log("Error", "SVG", format!("Invalid parameters: {key}"));
             continue;
         }
+        let value = value.unwrap_or_default();
+        if name.eq_ignore_ascii_case("href")
+            && !value.starts_with('#')
+            && !value.starts_with("data:")
+        {
+            continue;
+        }
         attributes.push(Attribute {
             selector: selector.into(),
             name: name.into(),
-            value: value.unwrap_or_default().into(),
+            value: value.into(),
         });
     }
     attributes
 }
 
-fn load(
-    source: &str,
-    attributes: &[Attribute],
-    fit: Fit,
-) -> Result<(resvg::usvg::Tree, SvgDocument)> {
+fn load(source: &str, attributes: Vec<Attribute>, fit: Fit) -> Result<SvgDocument> {
     let raw = if source.starts_with('<') {
         source.to_owned()
     } else {
@@ -130,7 +135,21 @@ fn load(
         ensure!(metadata.len() <= MAX_SVG_BYTES, "SVG file exceeds 16 MiB");
         std::fs::read_to_string(source).with_context(|| source.to_owned())?
     };
-    let raw = strip_unsupported(&apply_attributes(&raw, attributes)?)?;
+    let xml = strip_unsupported(&raw)?;
+    Ok(SvgDocument {
+        xml,
+        attributes,
+        fit,
+        intrinsic: (300., 150.),
+    })
+}
+
+fn render_fallback(
+    document: &mut SvgDocument,
+    requested: (f32, f32),
+    padding: [i32; 4],
+) -> Result<(f32, f32, RgbaImage)> {
+    let raw = strip_unsupported(&apply_attributes(&document.xml, &document.attributes)?)?;
     let href = resvg::usvg::ImageHrefResolver {
         resolve_string: Box::new(|_, _, _| None),
         ..Default::default()
@@ -138,15 +157,8 @@ fn load(
     let resolvers = resvg::usvg::Resolvers { image_href: href };
     let tree = resvg::usvg::Tree::from_str(&raw, &resvg::usvg::Options::default(), &resolvers)
         .context("invalid SVG image")?;
-    let intrinsic = intrinsic_size(&raw)?;
-    Ok((
-        tree,
-        SvgDocument {
-            xml: raw,
-            intrinsic,
-            fit,
-        },
-    ))
+    document.intrinsic = intrinsic_size(&raw)?;
+    render_tree(&tree, requested, document, padding)
 }
 
 fn intrinsic_size(xml: &str) -> Result<(f32, f32)> {
@@ -171,42 +183,57 @@ fn intrinsic_size(xml: &str) -> Result<(f32, f32)> {
         (width > 0. && height > 0. && width.is_finite() && height.is_finite())
             .then_some((width, height))
     });
-    Ok(match (w, h, view_box) {
-        (None, None, Some(size)) => size,
-        (Some(w), None, Some((vw, vh))) => (w, w * vh / vw),
-        (None, Some(h), Some((vw, vh))) => (h * vw / vh, h),
-        _ => (w.unwrap_or(300.), h.unwrap_or(150.)),
-    })
+    Ok(SvgDocument::dimensions(w, h, view_box))
+}
+
+impl SvgDocument {
+    pub fn dimensions(w: Option<f32>, h: Option<f32>, view_box: Option<(f32, f32)>) -> (f32, f32) {
+        match (w, h, view_box) {
+            (None, None, Some(size)) => size,
+            (Some(w), None, Some((vw, vh))) => (w, w * vh / vw),
+            (None, Some(h), Some((vw, vh))) => (h * vw / vh, h),
+            _ => (w.unwrap_or(300.), h.unwrap_or(150.)),
+        }
+    }
+
+    pub fn meter_size(
+        &self,
+        requested: (f32, f32),
+        [left, top, right, bottom]: [i32; 4],
+    ) -> Result<(f32, f32)> {
+        let (natural_w, natural_h) = self.intrinsic;
+        let (natural_w, natural_h) = (natural_w.trunc(), natural_h.trunc());
+        ensure!(natural_w >= 1. && natural_h >= 1., "invalid SVG dimensions");
+        let (mut w, mut h) = requested;
+        match (w > 0., h > 0.) {
+            (false, false) => (w, h) = (natural_w, natural_h),
+            (true, false) => {
+                h = ((w + (left + right) as f32) * natural_h / natural_w)
+                    .trunc()
+                    .max(1.)
+            }
+            (false, true) => {
+                w = ((h + (top + bottom) as f32) * natural_w / natural_h)
+                    .trunc()
+                    .max(1.)
+            }
+            (true, true) => {}
+        }
+        ensure!(
+            w.is_finite() && h.is_finite() && w > 0. && h > 0. && w <= 16384. && h <= 16384.,
+            "invalid SVG meter size"
+        );
+        Ok((w, h))
+    }
 }
 
 fn render_tree(
     tree: &resvg::usvg::Tree,
     requested: (f32, f32),
     document: &SvgDocument,
-    [left, top, right, bottom]: [i32; 4],
+    padding: [i32; 4],
 ) -> Result<(f32, f32, RgbaImage)> {
-    let (natural_w, natural_h) = document.intrinsic;
-    let (natural_w, natural_h) = (natural_w.trunc(), natural_h.trunc());
-    ensure!(natural_w >= 1. && natural_h >= 1., "invalid SVG dimensions");
-    let (mut w, mut h) = requested;
-    match (w > 0., h > 0.) {
-        (false, false) => (w, h) = (natural_w, natural_h),
-        (true, false) => {
-            h = ((w + (left + right) as f32) * natural_h / natural_w)
-                .trunc()
-                .max(1.)
-        }
-        (false, true) => {
-            w = ((h + (top + bottom) as f32) * natural_w / natural_h)
-                .trunc()
-                .max(1.)
-        }
-        (true, true) => {}
-    }
-    ensure!(
-        w.is_finite() && h.is_finite() && w > 0. && h > 0. && w <= 16384. && h <= 16384.,
-        "invalid SVG meter size"
-    );
+    let (w, h) = document.meter_size(requested, padding)?;
     let (pixel_w, pixel_h) = (w.ceil() as u32, h.ceil() as u32);
     raster::check_size(pixel_w, pixel_h)?;
     let mut pixmap = Pixmap::new(pixel_w, pixel_h).context("invalid SVG surface size")?;
@@ -577,8 +604,48 @@ mod tests {
             ],
         )?;
         assert_eq!((w, h), (3., 4.));
-        assert!(svg.document().unwrap().xml.contains("field&apos;s|name"));
+        let document = svg.document().unwrap();
+        let fallback = apply_attributes(&document.xml, &document.attributes)?;
+        assert!(fallback.contains("field&apos;s|name"));
+        assert_eq!(
+            roxmltree::Document::parse(&fallback)?
+                .root_element()
+                .attribute("width"),
+            Some("3")
+        );
         assert_eq!(pixel(&svg, 0, 0), [255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn direct2d_applies_overrides_after_style_and_keeps_rejected_values() -> Result<()> {
+        let raw = r##"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="4"><rect id="styled" width="3" height="4" style="fill:blue"/><rect id="plain" x="3" width="3" height="4" fill="red"/></svg>"##;
+        let (svg, w, h) = parse(
+            raw,
+            &[
+                ("attribute", "styled | fill | #55ee66"),
+                ("attribute2", "plain | fill | not-a-color"),
+                ("attribute3", "plain | width | invalid"),
+                ("attribute4", "svg | width | invalid"),
+            ],
+        )?;
+        assert_eq!((w, h), (6., 4.));
+        assert_eq!(pixel(&svg, 1, 2), [85, 238, 102, 255]);
+        assert_eq!(pixel(&svg, 5, 2), [255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn direct2d_accepts_svg_without_a_namespace_and_uses_the_updated_viewbox() -> Result<()> {
+        let (svg, w, h) = parse(
+            r#"<svg viewBox="0 0 8 4"><rect id="r" width="6" height="3" fill="red"/></svg>"#,
+            &[
+                ("attribute", "svg | viewBox | 0 0 6 3"),
+                ("attribute2", "r | fill | blue"),
+            ],
+        )?;
+        assert_eq!((w, h), (6., 3.));
+        assert_eq!(pixel(&svg, 5, 2), [0, 0, 255, 255]);
         Ok(())
     }
 

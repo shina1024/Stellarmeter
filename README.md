@@ -48,7 +48,7 @@ cargo run -- --allow-script examples/Calendar.ini
 
 - **文字と画像** — フォントによって字形や改行位置が変わります。独自フォント、インライン書式、回転、マスクを含む表示では描画経路が変わり、色や拡大時の見え方に差が出ることがあります。
 - **ローカルフォント** — 64 MiB 以下の TTF・OTF を同じプロセス内のスキンで共有します。差し替え後はアプリを再起動してください。
-- **Container と SVG** — `Container` の入れ子は使えません。SVG の外部画像、`<text>`、フィルター、マスクは描画しません。
+- **Container と SVG** — `Container` の入れ子と SVG の外部画像は使えません。SVG の `<text>`、フィルター、マスクは Rainmeter と同様に描画されません。
 - **テキスト入力** — `TextEdit` の編集には `AccurateText=1` または `SyntaxVersion=2` が必要です。`InputText` は `AlwaysOnTop=2` と併用できません。パスワード表示でもスキンは入力値を読み取れます。
 - **ウィンドウ効果** — Windows 10/11 では旧 Aero Blur 命令に描画効果はありません。FrostedGlass の表示は Windows のバージョンと透明効果の設定に依存します。
 - **操作** — `!LsBoxHook` は受理しても何も行いません。`!SendKey` はメディアキーと音量キーに限ります。`!Delay` の待ち時間は最短 16 ミリ秒です。

@@ -4,6 +4,7 @@ pub(crate) use geometry::{shape_mask, stroke_bounds};
 mod graph;
 mod svg;
 pub(crate) use bitmap::image_effects;
+pub(crate) use svg::svg_image;
 pub(super) mod text;
 use crate::{
     layer::Layer,
@@ -98,11 +99,11 @@ impl Device {
         })
     }
 
-    fn with_canvas(
+    fn with_canvas<T>(
         &self,
         scale: f32,
-        render: impl FnOnce(&Canvas<'_>) -> Result<RgbaImage>,
-    ) -> Result<RgbaImage> {
+        render: impl FnOnce(&Canvas<'_>) -> Result<T>,
+    ) -> Result<T> {
         let dc = unsafe {
             self.device
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
