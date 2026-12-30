@@ -29,11 +29,11 @@ pub struct Svg {
 }
 
 fn source(opts: &Options) -> &str {
-    opts.get("svgimage").map_or("", |value| value.trim())
+    opts.get("svgimage").map_or("", String::as_str)
 }
 
 fn modified(raw: &str) -> Option<SystemTime> {
-    if raw.is_empty() || raw.starts_with('<') {
+    if raw.is_empty() || raw.starts_with("<svg") {
         return None;
     }
     std::fs::metadata(raw).ok()?.modified().ok()
@@ -163,7 +163,7 @@ fn parse_attributes(opts: &Options) -> Vec<Attribute> {
 }
 
 fn load(source: &str, attributes: Vec<Attribute>, fit: Fit) -> Result<SvgDocument> {
-    let raw = if source.starts_with('<') {
+    let raw = if source.starts_with("<svg") {
         source.to_owned()
     } else {
         let metadata = std::fs::metadata(source).with_context(|| source.to_owned())?;
@@ -634,6 +634,27 @@ mod tests {
         assert_eq!(Path::new(&opts["svgimage"]), config.join("shape.svg"));
         let meter = Meter::parse(&opts, None, &Default::default())?;
         assert!(matches!(meter.kind, Kind::Svg(_)));
+        assert_eq!((meter.w, meter.h), (4., 4.));
+        Ok(())
+    }
+
+    #[test]
+    fn svg_image_paths_preserve_non_ascii_whitespace() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let skins = temp.path();
+        let config = skins.join("Demo");
+        fs::create_dir_all(&config)?;
+        let name = "\u{a0}shape.svg";
+        fs::write(
+            config.join(name),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#123456"/></svg>"##,
+        )?;
+        let ini_path = config.join("Demo.ini");
+        fs::write(&ini_path, format!("[Shape]\nMeter=SVG\nSVGImage={name}\n"))?;
+        let ini = crate::ini::Ini::load(&ini_path, Some(skins))?;
+        let opts = ini.resolve("shape")?;
+        assert_eq!(Path::new(&opts["svgimage"]), config.join(name));
+        let meter = Meter::parse(&opts, None, &Default::default())?;
         assert_eq!((meter.w, meter.h), (4., 4.));
         Ok(())
     }

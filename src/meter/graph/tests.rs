@@ -412,6 +412,22 @@ fn missing_or_incomplete_histogram_images_disable_drawing_without_failing() -> R
     Ok(())
 }
 
+#[test]
+fn histogram_image_names_preserve_non_ascii_whitespace() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let name = "\u{a0}band.png";
+    texture(dir.path(), name, 45, 4, 4)?;
+    let base = dir.path().display();
+    let (hist, _) = graph(
+        true,
+        &format!(
+            "PrimaryImagePath={base}\nPrimaryImage={name}\nSecondaryImagePath={base}\nSecondaryImage={name}\nBothImagePath={base}\nBothImage={name}"
+        ),
+    )?;
+    assert_eq!(hist.image_size(), Some((4., 4.)));
+    Ok(())
+}
+
 fn histogram_meter(
     raw: &str,
     values: &Readings,

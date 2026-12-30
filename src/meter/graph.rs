@@ -140,7 +140,7 @@ impl Graph {
             });
             let images = match previous {
                 Some((images, old_horizontal))
-                    if opts.get("primaryimage").is_none_or(|s| s.trim().is_empty())
+                    if opts.get("primaryimage").is_none_or(String::is_empty)
                         && images.primary_configured()
                         && old_horizontal == horizontal =>
                 {

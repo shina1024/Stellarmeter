@@ -445,11 +445,12 @@ impl Ini {
         }) && let Some(dir) = self.builtins.get("currentpath")
         {
             if merged["meter"].eq_ignore_ascii_case("svg") {
-                if let Some(name) = merged.get_mut("svgimage") {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with('<') {
-                        *name = Path::new(dir).join(trimmed).to_string_lossy().into_owned();
-                    }
+                if let Some(name) = merged.get_mut("svgimage")
+                    && !name.is_empty()
+                    && !name.starts_with("<svg")
+                {
+                    let path = Path::new(dir).join(name.as_str());
+                    *name = path.to_string_lossy().into_owned();
                 }
                 return Ok(merged);
             }

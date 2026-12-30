@@ -20,7 +20,7 @@ impl Images {
         let names = ["primary", "secondary", "both"];
         let key = |prefix: &str| {
             opts.get(&format!("{prefix}image"))
-                .filter(|s| !s.trim().is_empty())
+                .filter(|s| !s.is_empty())
         };
         let primary_configured = key("primary").is_some();
         if names.iter().all(|prefix| key(prefix).is_none()) {
