@@ -43,52 +43,66 @@ fn deliver(target: Target, command: Bang) -> Bang {
     Bang::Host(HostAction::Send(target, Box::new(command)))
 }
 
+fn section_bang(name: &str) -> bool {
+    matches!(
+        name,
+        "loop:reset" | "webparser:refetch" | "webparser:clearresults"
+    ) || [
+        "audio:",
+        "nowplaying:",
+        "mouse:",
+        "textedit:",
+        "recyclemanager:",
+        "actiontimer:",
+        "runcommand:",
+        "windowmessage:",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
+fn skin_targetable(name: &str) -> bool {
+    !matches!(
+        name,
+        "activateconfig"
+            | "deactivateconfig"
+            | "toggleconfig"
+            | "deactivateconfiggroup"
+            | "writekeyvalue"
+            | "loadlayout"
+            | "setclip"
+            | "sendkey"
+            | "setwallpaper"
+            | "about"
+            | "debug"
+            | "manage"
+            | "skinmenu"
+            | "traymenu"
+            | "resetstats"
+            | "log"
+            | "refreshapp"
+            | "quit"
+            | "restart"
+            | "editskin"
+            | "lsboxhook"
+            | "setwindowposition"
+            | "skin:load"
+            | "skin:unload"
+            | "skin:toggle"
+            | "skin:edit"
+    )
+}
+
 fn local_arity(name: &str) -> Option<usize> {
     Some(match name.strip_suffix("group").unwrap_or(name) {
         "update" | "redraw" | "refresh" | "deactivateconfig" | "forceenablevisiblemode" => 0,
-        "showmeter"
-        | "hidemeter"
-        | "togglemeter"
-        | "enablemeasure"
-        | "disablemeasure"
-        | "togglemeasure"
-        | "pausemeasure"
-        | "unpausemeasure"
-        | "togglepausemeasure"
-        | "updatemeter"
-        | "updatemeasure"
-        | "sendkey"
-        | "loop:reset"
-        | "webparser:refetch"
-        | "webparser:clearresults"
-        | "runcommand:run"
-        | "runcommand:close"
-        | "runcommand:kill"
-        | "pluginbang"
-        | "recyclemanager:openbin"
-        | "recyclemanager:emptybin"
-        | "recyclemanager:emptybinsilent"
-        | "mouse:startcapture"
-        | "mouse:stopcapture"
-        | "nowplaying:play"
-        | "nowplaying:pause"
-        | "nowplaying:toggleplay"
-        | "nowplaying:stop"
-        | "nowplaying:next"
-        | "nowplaying:previous"
-        | "nowplaying:openplayer"
-        | "nowplaying:closeplayer"
-        | "nowplaying:toggleplayer" => 1,
+        "showmeter" | "hidemeter" | "togglemeter" | "enablemeasure" | "disablemeasure"
+        | "togglemeasure" | "pausemeasure" | "unpausemeasure" | "togglepausemeasure"
+        | "updatemeter" | "updatemeasure" | "sendkey" | "pluginbang" => 1,
         "commandmeasure" | "setvariable" | "disablemouseaction" | "clearmouseaction"
         | "enablemouseaction" | "togglemouseaction" => 2,
         "setupdate" => 1,
-        "nowplaying:setposition"
-        | "nowplaying:setrating"
-        | "nowplaying:setvolume"
-        | "nowplaying:setshuffle"
-        | "nowplaying:setrepeat" => 2,
         "setoption" | "movemeter" => 3,
-        "windowmessage:send" => 4,
         _ => return super::window::arity(name),
     })
 }
@@ -213,10 +227,17 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
     }
 
     if let Some(name) = command.strip_prefix("skin:")
-        && let Some((target, local)) = args.split_first()
-        && local_arity(name).is_some()
+        && (local_arity(name).is_some() || section_bang(name))
     {
+        let Some((target, local)) = args.split_first() else {
+            anyhow::bail!("missing skin target");
+        };
+        ensure!(skin_targetable(name), "bang does not apply to a skin");
         return Ok(deliver(config(target), Bang::local(name, local, current)?));
+    }
+
+    if section_bang(command) {
+        return Bang::local(command, args, current);
     }
 
     let arity = if command == "setwindowposition" && args.len() >= 4 {

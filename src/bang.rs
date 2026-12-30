@@ -899,7 +899,7 @@ mod tests {
         }
         assert!(Bang::parse("!Mouse:Unknown", "current", &values, &ini).is_err());
         let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
-            r"!Mouse:StartCapture Pointer Suite\Clock",
+            r"!Skin:Mouse:StartCapture Suite\Clock Pointer",
             "current",
             &values,
             &ini,
@@ -910,6 +910,15 @@ mod tests {
         assert_eq!(config, r"Suite\Clock");
         assert!(
             matches!(*inner, Bang::Mouse(name, action) if name == "pointer" && action == "StartCapture")
+        );
+        assert!(
+            Bang::parse(
+                r"!Mouse:StartCapture Pointer Suite\Clock",
+                "current",
+                &values,
+                &ini,
+            )
+            .is_err()
         );
         let Bang::MouseGroup(group, action) = Bang::parse(
             "!Mouse:StopCapture Group=Pointers",
@@ -1348,7 +1357,7 @@ mod tests {
             ("player", "setposition +5")
         );
         let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
-            r#"!NowPlaying:SetPosition Player +5 "Suite\Clock""#,
+            r#"!Skin:NowPlaying:SetPosition "Suite\Clock" Player +5"#,
             "current",
             &values,
             &ini,
@@ -1359,6 +1368,15 @@ mod tests {
         assert_eq!(config, r"Suite\Clock");
         assert!(
             matches!(*inner, Bang::NowPlaying(name, action) if name == "player" && action == "setposition +5")
+        );
+        assert!(
+            Bang::parse(
+                r#"!NowPlaying:SetPosition Player +5 "Suite\Clock""#,
+                "current",
+                &values,
+                &ini,
+            )
+            .is_err()
         );
         let Bang::NowPlaying(name, action) =
             Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini)?
@@ -1430,7 +1448,7 @@ mod tests {
             );
         }
         let Bang::Host(HostAction::Send(Target::Name(config), inner)) = Bang::parse(
-            r"!RecycleManager:EmptyBin Bin Suite\Clock",
+            r"!Skin:RecycleManager:EmptyBin Suite\Clock Bin",
             "current",
             &values,
             &ini,
@@ -1441,6 +1459,15 @@ mod tests {
         assert_eq!(config, r"Suite\Clock");
         assert!(
             matches!(*inner, Bang::Command(name, action) if name == "bin" && action == "EmptyBin")
+        );
+        assert!(
+            Bang::parse(
+                r"!RecycleManager:EmptyBin Bin Suite\Clock",
+                "current",
+                &values,
+                &ini,
+            )
+            .is_err()
         );
         let Bang::CommandGroup(group, action) = Bang::parse(
             "!RecycleManager:OpenBin Group=Bins",
@@ -1506,6 +1533,87 @@ mod tests {
             (group.as_str(), action.as_str()),
             ("Windows", "SendMessage 1024 5 6")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn skin_prefix_routes_section_bangs_and_direct_extra_targets_fail() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r"!Skin:Audio:Mute Suite\Clock Speaker")?
+        else {
+            bail!("expected targeted Audio command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::Audio(ref name, crate::measure::AudioAction::Mute) if name == "speaker"
+        ));
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r"!Skin:ActionTimer:Execute Suite\Clock Timer 1")?
+        else {
+            bail!("expected targeted ActionTimer command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::Command(ref name, ref action) if name == "timer" && action == "Execute 1"
+        ));
+
+        let Bang::Host(HostAction::Send(Target::Name(config), inner)) =
+            parse(r"!Skin:TextEdit:SetText Suite\Clock Field text")?
+        else {
+            bail!("expected targeted TextEdit command");
+        };
+        assert_eq!(config, r"Suite\Clock");
+        assert!(matches!(
+            *inner,
+            Bang::TextEdit(ref name, TextEdit::SetText(ref text))
+                if name == "field" && text == "text"
+        ));
+
+        for (command, expected_name, expected_action) in [
+            (r"!Skin:Loop:Reset Suite\Clock Counter", "counter", "Reset"),
+            (
+                r"!Skin:WebParser:Refetch Suite\Clock Feed",
+                "feed",
+                "Update",
+            ),
+            (r"!Skin:RunCommand:Run Suite\Clock Runner", "runner", "Run"),
+            (
+                r"!Skin:WindowMessage:Send Suite\Clock Window 1024 5 6",
+                "window",
+                "SendMessage 1024 5 6",
+            ),
+        ] {
+            let Bang::Host(HostAction::Send(Target::Name(config), inner)) = parse(command)? else {
+                bail!("expected targeted command for {command}");
+            };
+            assert_eq!(config, r"Suite\Clock");
+            assert!(matches!(
+                *inner,
+                Bang::Command(ref name, ref action)
+                    if name == expected_name && action == expected_action
+            ));
+        }
+
+        for command in [
+            r"!Audio:Mute Speaker Suite\Clock",
+            r"!ActionTimer:Execute Timer 1 Suite\Clock",
+            r"!TextEdit:SetText Field text Suite\Clock",
+            r"!Loop:Reset Counter Suite\Clock",
+            r"!WebParser:Refetch Feed Suite\Clock",
+            r"!RunCommand:Run Runner Suite\Clock",
+            r"!WindowMessage:Send Window 1024 5 6 Suite\Clock",
+            r"!Skin:SendKey Suite\Clock MediaPlayPause",
+            r"!Skin:SetWindowPosition Suite\Clock 1 2",
+        ] {
+            assert!(parse(command).is_err(), "expected error for {command}");
+        }
         Ok(())
     }
 

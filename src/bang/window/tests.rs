@@ -201,10 +201,6 @@ fn positions_allow_optional_anchor_and_a_separate_destination() -> Result<()> {
             WindowAction::Position(destination, Some(anchor)),
         ),
         (
-            r#"!Skin:SetWindowPosition "Suite\Clock" 50% 50% 40%R 20B"#,
-            WindowAction::Position(destination, Some(anchor)),
-        ),
-        (
             r#"!SetAnchor 40%R 20B "Suite\Clock""#,
             WindowAction::Anchor(anchor),
         ),
@@ -228,6 +224,7 @@ fn positions_allow_optional_anchor_and_a_separate_destination() -> Result<()> {
         );
     }
     assert!(parse("!SetAnchor 10").is_err());
+    assert!(parse(r#"!Skin:SetWindowPosition "Suite\Clock" 50% 50% 40%R 20B"#).is_err());
     Ok(())
 }
 
