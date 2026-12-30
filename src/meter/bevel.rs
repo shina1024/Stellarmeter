@@ -1,4 +1,4 @@
-use crate::{formula::number, ini::Options};
+use crate::{ini::Options, measure::string::read_int};
 use anyhow::Result;
 
 use super::color;
@@ -18,13 +18,11 @@ pub struct Bevel {
 
 impl Bevel {
     pub fn parse(opts: &Options) -> Result<Option<Self>> {
-        let value = opts
-            .get("beveltype")
-            .map_or(Ok(0.), |raw| number(raw).map(f64::trunc))?;
-        if value == 0. {
+        let value = opts.get("beveltype").map_or(0, |raw| read_int(raw, 0));
+        if value == 0 {
             return Ok(None);
         }
-        let kind = if value == 2. {
+        let kind = if value == 2 {
             BevelKind::Down
         } else {
             BevelKind::Up
@@ -74,6 +72,10 @@ mod tests {
 
         let other = Bevel::parse(&opts(&[("beveltype", "3")]))?.expect("other bevel");
         assert_eq!(other.kind, BevelKind::Up);
+
+        assert!(Bevel::parse(&opts(&[("beveltype", "abc")]))?.is_none());
+        let prefixed = Bevel::parse(&opts(&[("beveltype", "2abc")]))?.expect("prefixed bevel");
+        assert_eq!(prefixed.kind, BevelKind::Down);
         Ok(())
     }
 }

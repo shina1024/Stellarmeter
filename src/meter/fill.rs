@@ -1,4 +1,7 @@
-use crate::{formula::number, ini::Options};
+use crate::{
+    ini::Options,
+    measure::string::{parse_int, read_float},
+};
 use anyhow::{Context, Result};
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -20,7 +23,9 @@ impl Fill {
     pub fn parse(opts: &Options, default: u32) -> Result<Self> {
         let start = color(opts, "solidcolor", default)?;
         let end = color(opts, "solidcolor2", start)?;
-        let angle = opts.get("gradientangle").map_or(Ok(0.), |v| number(v))?;
+        let angle = opts
+            .get("gradientangle")
+            .map_or(0., |raw| read_float(raw, 0.));
         Ok(Self {
             start,
             end,
@@ -128,7 +133,7 @@ fn parse_int4(value: &str, default: i32) -> [i32; 4] {
             }
             token.push(c);
         }
-        *channel = crate::measure::string::parse_int(&token, 0);
+        *channel = parse_int(&token, 0);
     }
     parts
 }
@@ -144,7 +149,9 @@ fn hex_digit(c: char) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{color_value, parse_rect};
+    use super::{Fill, color_value, parse_rect};
+    use crate::ini::Options;
+    use anyhow::Result;
 
     #[test]
     fn colors_match_rainmeter_parse_color() {
@@ -180,5 +187,17 @@ mod tests {
         assert_eq!(parse_rect("10,20,30,40,50"), [10, 20, 30, 40]);
         assert_eq!(parse_rect("10,20"), [10, 20, 0, 0]);
         assert_eq!(parse_rect("10"), [0; 4]);
+    }
+
+    #[test]
+    fn gradient_angle_uses_rainmeter_read_float() -> Result<()> {
+        let angle = |raw: &str| -> Result<f32> {
+            let opts = Options::from([("gradientangle".into(), raw.into())]);
+            Ok(Fill::parse(&opts, 0)?.angle)
+        };
+        assert_eq!(angle("90abc")?, 90.);
+        assert_eq!(angle("abc")?, 0.);
+        assert_eq!(angle("-45")?, 315.);
+        Ok(())
     }
 }

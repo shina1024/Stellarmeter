@@ -1,5 +1,8 @@
 use super::numeric::NumericFormat;
-use crate::{formula::number, ini::Options, measure::Readings};
+use crate::{
+    ini::Options,
+    measure::{Readings, string::read_int},
+};
 use anyhow::Result;
 
 #[derive(PartialEq)]
@@ -51,7 +54,9 @@ pub fn resolve(opts: &Options, values: &Readings, hidden: bool) -> Result<Option
     if text.is_empty() {
         return Ok(None);
     }
-    let width = opts.get("tooltipwidth").map_or(Ok(1000.), |s| number(s))? as i32;
+    let width = opts
+        .get("tooltipwidth")
+        .map_or(1000, |raw| read_int(raw, 1000));
     Ok(Some(Tooltip {
         text,
         title: title.lines().next().unwrap_or_default().into(),
@@ -108,6 +113,20 @@ mod tests {
         );
         opts.insert("tooltiphidden".into(), "1".into());
         assert!(resolve(&opts, &values, false)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_width_uses_rainmeter_read_int_prefix() -> Result<()> {
+        let mut opts = Options::from([
+            ("meter".into(), "String".into()),
+            ("tooltiptext".into(), "tip".into()),
+            ("tooltipwidth".into(), "120abc".into()),
+        ]);
+        let values = Readings::new();
+        assert_eq!(resolve(&opts, &values, false)?.unwrap().width, 120);
+        opts.insert("tooltipwidth".into(), "abc".into());
+        assert_eq!(resolve(&opts, &values, false)?.unwrap().width, 0);
         Ok(())
     }
 }

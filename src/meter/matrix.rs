@@ -1,6 +1,6 @@
 use super::{Align, Kind, Meter};
-use crate::{formula::number, ini::Options};
-use anyhow::{Result, ensure};
+use crate::{ini::Options, measure::string::parse_float};
+use anyhow::Result;
 use tiny_skia::Transform;
 
 pub(super) fn parse(opts: &Options) -> Result<Transform> {
@@ -10,22 +10,25 @@ pub(super) fn parse(opts: &Options) -> Result<Transform> {
     else {
         return Ok(Transform::identity());
     };
-    let mut fields = raw.split(';');
+    let mut fields = Some(raw.as_str());
     let mut values = [0.; 6];
     for value in &mut values {
-        let Some(field) = fields.next() else {
-            anyhow::bail!("expected six TransformationMatrix values");
+        let Some(current) = fields else {
+            return Ok(Transform::identity());
         };
-        *value = number(field.trim())? as f32;
-        ensure!(
-            value.abs() <= 1_000_000.,
-            "TransformationMatrix value out of range"
-        );
+        let (field, next) = match current.split_once(';') {
+            Some((field, next)) => (field, Some(next)),
+            None => (current, None),
+        };
+        *value = parse_float(field.trim(), 0.) as f32;
+        if !value.is_finite() || value.abs() > 1_000_000. {
+            return Ok(Transform::identity());
+        }
+        fields = next;
     }
-    ensure!(
-        fields.next().is_none(),
-        "expected six TransformationMatrix values"
-    );
+    if fields.is_some_and(|rest| !rest.trim().is_empty()) {
+        return Ok(Transform::identity());
+    }
     let [a, b, c, d, x, y] = values;
     Ok(Transform::from_row(a, b, c, d, x, y))
 }
@@ -98,14 +101,15 @@ mod tests {
     }
 
     #[test]
-    fn invalid_matrices_are_rejected() {
+    fn invalid_matrices_fall_back_to_identity() -> Result<()> {
         for matrix in ["0;0;0", "1;0;0;1;0;0;1", "1;0;bad;1;0;0", "1;0;0;1;1e60;0"] {
-            assert!(
-                meter(&format!(
-                    "Meter=Image\nW=1\nH=2\nTransformationMatrix={matrix}"
-                ))
-                .is_err()
-            );
+            let m = meter(&format!(
+                "Meter=Image\nW=1\nH=2\nTransformationMatrix={matrix}"
+            ))?;
+            assert!(m.matrix.is_identity(), "{matrix}");
         }
+        let trailing = meter("Meter=Image\nW=1\nH=2\nTransformationMatrix=2;0;0;1;10;12;")?;
+        assert!(!trailing.matrix.is_identity());
+        Ok(())
     }
 }

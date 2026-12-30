@@ -42,7 +42,6 @@ pub use script::Command as ScriptCommand;
 mod shared_memory;
 mod speedfan;
 pub(crate) mod string;
-pub(crate) use string::prefix as numeric_prefix;
 mod substitute;
 mod syscolor;
 mod sysinfo;

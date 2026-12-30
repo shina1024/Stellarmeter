@@ -1,5 +1,9 @@
 use super::{color, picture};
-use crate::{formula::number, ini::Options, measure::Readings, raster};
+use crate::{
+    ini::Options,
+    measure::{Readings, string::read_int},
+    raster,
+};
 use anyhow::{Context, Result, bail, ensure};
 use tiny_skia::{FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
 
@@ -29,17 +33,12 @@ impl Bar {
             _ => bail!("unknown BarOrientation"),
         };
         let flip = crate::section::enabled(opts, "flip");
-        let border = opts.get("barborder").map_or(Ok(0.), |s| number(s))?.trunc() as f32;
-        ensure!((0.0..=16384.).contains(&border), "invalid BarBorder");
+        let border = opts.get("barborder").map_or(0, |raw| read_int(raw, 0)) as f32;
         let color = color(opts, "barcolor", 0x008000ff)?;
         let image = if let Some(name) = opts.get("barimage").filter(|n| !n.is_empty()) {
             let pixels = raster::load(&picture::path(opts, name), opts)?;
             *w = pixels.width() as f32;
             *h = pixels.height() as f32;
-            ensure!(
-                border * 2. <= if vertical { *h } else { *w },
-                "BarBorder exceeds image length"
-            );
             Some(raster::pixmap(pixels)?)
         } else {
             None
@@ -166,6 +165,14 @@ mod tests {
             assert_eq!(bar.area(12., 20., 0.25), expected);
             assert_eq!(bar.area(12., 20., 1.5), [0., 0., 12., 20.]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn bar_border_uses_rainmeter_read_int_prefixes() -> Result<()> {
+        assert_eq!(parse("BarBorder=2abc", &mut 12., &mut 20.)?.border, 2.);
+        assert_eq!(parse("BarBorder=abc", &mut 12., &mut 20.)?.border, 0.);
+        assert_eq!(parse("BarBorder=-1", &mut 12., &mut 20.)?.border, -1.);
         Ok(())
     }
 

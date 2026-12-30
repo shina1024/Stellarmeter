@@ -1,4 +1,11 @@
-use crate::{formula::number, ini::Options, measure::Readings, raster};
+use crate::{
+    ini::Options,
+    measure::{
+        Readings,
+        string::{read_float, read_int, read_uint},
+    },
+    raster,
+};
 use anyhow::{Context, Result, ensure};
 use gpui::RenderImage;
 use image::RgbaImage;
@@ -9,19 +16,37 @@ use std::{
 
 pub struct Rotation {
     key: Option<String>,
-    remainder: u32,
+    pub(super) remainder: u32,
     pub start: f64,
     pub sweep: f64,
 }
 
 fn option(opts: &Options, name: &str, default: f64) -> Result<f64> {
-    let value = opts.get(name).map_or(Ok(default), |value| number(value))?;
-    ensure!(value.abs() <= 1_000_000., "invalid {name}");
+    let value = opts
+        .get(name)
+        .map_or(default, |raw| read_float(raw, default));
+    ensure!(
+        value.is_finite() && value.abs() <= 1_000_000.,
+        "invalid {name}"
+    );
     Ok(value)
 }
 
 impl Rotation {
     pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
+        Self::parse_with(opts, values, false, TAU)
+    }
+
+    pub fn parse_roundline(opts: &Options, values: &Readings) -> Result<Self> {
+        Self::parse_with(opts, values, true, 62_832. / 10_000.)
+    }
+
+    fn parse_with(
+        opts: &Options,
+        values: &Readings,
+        unsigned_remainder: bool,
+        default_sweep: f64,
+    ) -> Result<Self> {
         let key = opts
             .get("measurename")
             .filter(|name| !name.is_empty())
@@ -29,19 +54,22 @@ impl Rotation {
         if let Some(name) = &key {
             ensure!(values.contains_key(name), "unknown measure {name}");
         }
-        let remainder = opts
-            .get("valueremainder")
-            .or_else(|| opts.get("valuereminder"))
-            .map_or(Ok(0.), |raw| number(raw))?;
-        ensure!(
-            (0.0..=u32::MAX as f64).contains(&remainder),
-            "invalid ValueRemainder"
-        );
+        let remainder = if unsigned_remainder {
+            let value = opts.get("valuereminder").map_or(0, |raw| read_uint(raw, 0));
+            opts.get("valueremainder")
+                .map_or(value, |raw| read_uint(raw, value))
+        } else {
+            let mut value = opts.get("valuereminder").map_or(0, |raw| read_int(raw, 0));
+            value = opts
+                .get("valueremainder")
+                .map_or(value, |raw| read_int(raw, value));
+            value.max(0) as u32
+        };
         Ok(Self {
             key,
-            remainder: remainder as u32,
+            remainder,
             start: option(opts, "startangle", 0.)?,
-            sweep: option(opts, "rotationangle", TAU)?,
+            sweep: option(opts, "rotationangle", default_sweep)?,
         })
     }
 
@@ -146,6 +174,21 @@ mod tests {
         assert!(hand.update(&readings, (40., 30.))?);
         assert!(hand.image.get().is_none());
         assert_eq!(hand.fallback().unwrap().1, (15., 14.));
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_options_use_rainmeter_read_prefixes_and_typo_default_chain() -> Result<()> {
+        let opts = Options::from([
+            ("startangle".into(), "2abc".into()),
+            ("rotationangle".into(), "abc".into()),
+            ("valuereminder".into(), "60".into()),
+            ("valueremainder".into(), String::new()),
+        ]);
+        let rotation = Rotation::parse(&opts, &Readings::new())?;
+        assert_eq!(rotation.start, 2.);
+        assert_eq!(rotation.sweep, 0.);
+        assert_eq!(rotation.remainder, 60);
         Ok(())
     }
 }

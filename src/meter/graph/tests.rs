@@ -140,6 +140,15 @@ fn rejects_unknown_sources_and_unsupported_orientation() {
 }
 
 #[test]
+fn invalid_graph_numbers_use_rainmeter_read_prefixes_and_defaults() -> Result<()> {
+    let (lines, _) = graph(false, "LineCount=abc")?;
+    assert!(lines.series.is_empty());
+    let (lines, _) = graph(false, "LineCount=1abc\nLineWidth=2abc\nMiterLimit=0")?;
+    assert_eq!(lines.series.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn legacy_graph_aliases_fall_back_and_new_options_override() -> Result<()> {
     let (line, _) = graph(false, "HorizontalLines=1\nHorizontalColor=112233")?;
     let GraphKind::Lines {

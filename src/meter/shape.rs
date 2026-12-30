@@ -7,7 +7,7 @@ mod segments;
 mod transform;
 
 use super::fill::{Fill, color_value, components};
-use crate::{formula::number, ini::Options, vector::Drawing};
+use crate::{ini::Options, measure::string::parse_float, vector::Drawing};
 use anyhow::{Context, Result, ensure};
 use lyon::path::Path;
 use lyon::tessellation::{FillRule, LineJoin, StrokeOptions};
@@ -31,11 +31,7 @@ fn value(raw: &str) -> Result<f32> {
     if super::pending_geometry(raw) {
         return Ok(0.);
     }
-    let n = if raw.starts_with('(') {
-        number(raw)?
-    } else {
-        crate::measure::numeric_prefix(raw)
-    } as f32;
+    let n = parse_float(raw, 0.) as f32;
     ensure!(n.abs() <= 1_000_000., "shape argument out of range");
     Ok(n)
 }

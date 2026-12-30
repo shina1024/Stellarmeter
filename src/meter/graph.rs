@@ -1,7 +1,14 @@
 mod draw;
 mod images;
 use super::{Fill, color};
-use crate::{formula::number, ini::Options, measure::Readings, vector::Drawing};
+use crate::{
+    ini::Options,
+    measure::{
+        Readings,
+        string::{read_float, read_int},
+    },
+    vector::Drawing,
+};
 use anyhow::{Context, Result, bail, ensure};
 use lyon::tessellation::{LineJoin, StrokeOptions};
 use std::{collections::VecDeque, sync::Arc};
@@ -55,7 +62,12 @@ fn ceiling(peak: f64) -> f64 {
 impl Graph {
     pub fn parse(opts: &Options, values: &Readings, hist: bool) -> Result<Self> {
         let enabled = |key: &str| crate::section::enabled(opts, key);
-        let read = |key: &str, default: f64| opts.get(key).map_or(Ok(default), |raw| number(raw));
+        let float = |key: &str, default: f64| {
+            opts.get(key)
+                .map_or(default, |raw| read_float(raw, default))
+        };
+        let integer =
+            |key: &str, default: i32| opts.get(key).map_or(default, |raw| read_int(raw, default));
         let secondary = || {
             opts.get("measurename2")
                 .filter(|s| !s.is_empty())
@@ -64,9 +76,7 @@ impl Graph {
         let count = if hist {
             if secondary().is_some() { 2 } else { 1 }
         } else {
-            let count = read("linecount", 1.)?;
-            ensure!(count >= 1. && count.fract() == 0., "invalid LineCount");
-            count as usize
+            integer("linecount", 1).max(0) as usize
         };
         let mut series = Vec::new();
         for index in 1..=count {
@@ -86,7 +96,7 @@ impl Graph {
             let (ink, scale) = if !hist {
                 (
                     color(opts, &format!("linecolor{suffix}"), 0xffffffff)?,
-                    read(&format!("scale{suffix}"), 1.)?,
+                    float(&format!("scale{suffix}"), 1.),
                 )
             } else if index == 1 {
                 (color(opts, "primarycolor", 0x008000ff)?, 1.)
@@ -128,11 +138,15 @@ impl Graph {
                 Some("round") => LineJoin::Round,
                 Some(v) => bail!("invalid LineJoin {v}"),
             };
-            let miter = read("miterlimit", 10.)? as f32;
+            let miter = float("miterlimit", 10.) as f32;
             let stroke = StrokeOptions::default()
-                .with_line_width(read("linewidth", 1.)?.max(1.) as f32)
+                .with_line_width(float("linewidth", 1.).max(1.) as f32)
                 .with_line_join(join)
-                .with_miter_limit(if miter >= 1. { miter } else { 10. });
+                .with_miter_limit(if miter > 0. && miter.is_finite() {
+                    miter
+                } else {
+                    10.
+                });
             let markers = enabled("horizontallines")
                 .then(|| {
                     let fallback = color(opts, "horizontalcolor", 0x000000ff)?;

@@ -1,5 +1,5 @@
 use super::fill::color_value;
-use crate::formula::number;
+use crate::measure::string::parse_float;
 use anyhow::{Context, Result, ensure};
 use lyon::math::{Box2D, point};
 use tiny_skia::{
@@ -87,7 +87,7 @@ fn stops<'a>(
             };
             valid = true;
             Ok((
-                number(at.trim())? as f32,
+                parse_float(at.trim(), 0.) as f32,
                 if shape {
                     super::fill::meter_color(color.trim())?
                 } else {
@@ -191,7 +191,7 @@ impl Ramp {
         parts: impl Iterator<Item = &'a str>,
         gamma: bool,
     ) -> Result<Self> {
-        let angle = number(angle)?.rem_euclid(360.) as f32;
+        let angle = parse_float(angle, 0.).rem_euclid(360.) as f32;
         let parts = parts.filter(|s| !s.is_empty()).collect::<Vec<_>>();
         ensure!(
             parts.len() >= 2,

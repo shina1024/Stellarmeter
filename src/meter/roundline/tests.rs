@@ -7,6 +7,24 @@ use crate::{
 use chrono::{Local, Locale, TimeZone};
 
 #[test]
+fn roundline_options_use_rainmeter_read_prefixes_and_defaults() -> Result<()> {
+    let opts = Options::from([
+        ("linewidth".into(), "2abc".into()),
+        ("linelength".into(), "abc".into()),
+        ("linestart".into(), String::new()),
+        ("rotationangle".into(), String::new()),
+        ("valueremainder".into(), "-1".into()),
+    ]);
+    let line = Roundline::parse(&opts, &Readings::new())?;
+    assert_eq!(line.width, 2.);
+    assert_eq!(line.shifted_length.0, 0.);
+    assert_eq!(line.shifted_start.0, -1.);
+    assert_eq!(line.rotation.sweep, 62_832. / 10_000.);
+    assert_eq!(line.rotation.remainder, u32::MAX);
+    Ok(())
+}
+
+#[test]
 fn dial_uses_windows_seconds_and_wraps_at_noon() -> Result<()> {
     let mut skin = Skin::load(std::path::Path::new("examples/Dial.ini"))?;
     for (time, expected) in [

@@ -1,5 +1,9 @@
 use super::{Fill, color, rotation::Rotation};
-use crate::{formula::number, ini::Options, measure::Readings, vector::Drawing};
+use crate::{
+    ini::Options,
+    measure::{Readings, string::read_float},
+    vector::Drawing,
+};
 use anyhow::{Result, ensure};
 use lyon::{
     math::{Angle, Point, point, vector},
@@ -37,8 +41,10 @@ pub(crate) struct RoundlinePath {
 impl Roundline {
     pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
         let read = |key: &str, default: f64| -> Result<f64> {
-            let n = opts.get(key).map_or(Ok(default), |raw| number(raw))?;
-            ensure!(n.abs() <= 1_000_000., "invalid {key}");
+            let n = opts
+                .get(key)
+                .map_or(default, |raw| read_float(raw, default));
+            ensure!(n.is_finite() && n.abs() <= 1_000_000., "invalid {key}");
             Ok(n)
         };
         let enabled = |key: &str| crate::section::enabled(opts, key);
@@ -49,10 +55,7 @@ impl Roundline {
                 Ok(0.)
             }
         };
-        let mut rotation = Rotation::parse(opts, values)?;
-        if !opts.contains_key("rotationangle") {
-            rotation.sweep = 62_832. / 10_000.;
-        }
+        let rotation = Rotation::parse_roundline(opts, values)?;
         Ok(Self {
             rotation,
             control_angle: crate::section::enabled_or(opts, "controlangle", true),

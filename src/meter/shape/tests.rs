@@ -179,6 +179,13 @@ fn invalid_shapes_are_reported_with_the_option_name() {
 }
 
 #[test]
+fn invalid_shape_numbers_read_as_zero_like_rainmeter() -> Result<()> {
+    assert!(draw("Shape=Rectangle abc,0,10,10").is_ok());
+    assert!(draw("Shape=Rectangle 1e400,0,10,10").is_ok());
+    Ok(())
+}
+
+#[test]
 fn dash_lengths_scale_with_width_and_invalid_cycles_are_rejected() -> Result<()> {
     let dashes = draw("Shape=Line 0,4,40,4 | StrokeWidth 2 | StrokeDashes 3,2")?;
     let geometry = &dashes.meshes[0].geometry;
