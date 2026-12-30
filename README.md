@@ -95,7 +95,7 @@ cargo run -- --allow-script examples/Calendar.ini
 
 | 対象 | 制約 |
 | --- | --- |
-| WebParser | 取得は 4 MiB、12 秒まで。Cookie ストアと永続 HTTP キャッシュはありません。`ProxyServer=/auto` は Windows の静的プロキシ設定を使います。`DownloadFile` の保存先はスキン内の同名フォルダー配下です |
+| WebParser | 取得は 4 MiB、12 秒まで。Cookie は同じプロキシ・TLS 設定の WebParser 間でプロセス内共有され、再起動で失われます。永続 HTTP キャッシュはありません。`ProxyServer=/auto` は Windows の静的プロキシ設定を使います。`DownloadFile` の保存先はスキン内の同名フォルダー配下です |
 | レイアウト | `%LOCALAPPDATA%\Stellarmeter\Layouts` と `%APPDATA%\Rainmeter\Layouts` 内の通常フォルダーが対象です。`@Backup` は保存名に使えません |
 | ファイル走査・Quote | ローカルパスを対象に再解析ポイントを除外します。走査は 1 回 25 万項目、Quote のテキストは 8 MiB までです |
 | `!WriteKeyValue` | `#SKINSPATH#` または `#SETTINGSPATH#` 内の既存のローカルファイル（16 MiB 以下）が対象です。元の文字コードに変換できない場合は書き込みません |

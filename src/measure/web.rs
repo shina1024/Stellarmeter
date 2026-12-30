@@ -5,10 +5,11 @@ use crate::ini::Options;
 use crate::pattern::Pattern;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use ureq::{Agent, Proxy, ProxyProtocol};
@@ -40,6 +41,16 @@ impl ProxySetting {
         }
     }
 }
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AgentKey {
+    proxy: Option<Proxy>,
+    scheme: String,
+    secure: bool,
+    ignore_certificates: bool,
+}
+
+static AGENTS: OnceLock<Mutex<HashMap<AgentKey, Agent>>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FetchFlags {
@@ -210,6 +221,9 @@ impl Request {
                 let url = self.request_url()?;
                 let mut request = agent
                     .get(url.as_str())
+                    .config()
+                    .user_agent(self.user_agent.clone())
+                    .build()
                     .header("User-Agent", self.user_agent.as_str());
                 for (name, value) in &self.headers {
                     request = request.header(name.as_str(), value.as_str());
@@ -245,22 +259,45 @@ impl Request {
     }
 
     fn agent(&self) -> Result<Agent> {
-        let mut builder = Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(12)))
-            .user_agent(self.user_agent.clone());
+        let proxy = self.proxy()?;
+        if self.flags.no_cookies {
+            return self.build_agent(proxy);
+        }
+        let key = AgentKey {
+            proxy: proxy.clone(),
+            scheme: self.url.scheme().to_owned(),
+            secure: self.flags.secure,
+            ignore_certificates: self.flags.ignore_cert_name || self.flags.ignore_cert_date,
+        };
+        let agents = AGENTS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut agents = agents
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(agent) = agents.get(&key) {
+            return Ok(agent.clone());
+        }
+        let agent = self.build_agent(proxy)?;
+        agents.insert(key, agent.clone());
+        Ok(agent)
+    }
+
+    fn proxy(&self) -> Result<Option<Proxy>> {
         match &self.proxy {
-            ProxySetting::Auto => {
-                builder = builder.proxy(auto_proxy(&self.url)?);
-            }
-            ProxySetting::None => {
-                builder = builder.proxy(None);
-            }
+            ProxySetting::Auto => auto_proxy(&self.url),
+            ProxySetting::None => Ok(None),
             ProxySetting::Custom(server) => {
                 let proxy =
                     Proxy::new(server).with_context(|| format!("invalid ProxyServer {server}"))?;
-                builder = builder.proxy(Some(proxy));
+                Ok(Some(proxy))
             }
         }
+    }
+
+    fn build_agent(&self, proxy: Option<Proxy>) -> Result<Agent> {
+        let mut builder = Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(12)))
+            .proxy(proxy)
+            .user_agent(DEFAULT_USER_AGENT);
         if self.flags.secure {
             builder = builder.https_only(true);
         }
@@ -1528,6 +1565,63 @@ mod tests {
         };
         assert_eq!(captures, ["<title>Temp OK</title>", "Temp OK"]);
         assert!(received.contains("cache-control: max-age=0"));
+        Ok(())
+    }
+
+    #[test]
+    fn persists_cookies_between_requests_and_honors_no_cookies() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for index in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                requests.push(read_http_head(&mut stream));
+                let body = format!("response {index}");
+                let set_cookie = match index {
+                    0 => "Set-Cookie: session=abc; Path=/\r\n",
+                    2 => "Set-Cookie: blocked=1; Path=/\r\n",
+                    _ => "",
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n{set_cookie}\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+            requests
+        });
+        let url = Url::parse(&format!("http://localhost:{}/cookie", address.port()))?;
+
+        let mut first = Request::plain(url.clone());
+        first.proxy = ProxySetting::None;
+        first.read_bytes()?;
+
+        let mut second = Request::plain(url.clone());
+        second.proxy = ProxySetting::None;
+        second.user_agent = "Other Agent/1.0".into();
+        second.read_bytes()?;
+
+        let mut third = Request::plain(url.clone());
+        third.proxy = ProxySetting::None;
+        third.flags.no_cookies = true;
+        third.read_bytes()?;
+
+        let mut fourth = Request::plain(url);
+        fourth.proxy = ProxySetting::None;
+        fourth.read_bytes()?;
+
+        let requests = server.join().unwrap();
+        let lower: Vec<_> = requests
+            .iter()
+            .map(|request| request.to_ascii_lowercase())
+            .collect();
+        assert!(!lower[0].contains("\r\ncookie:"));
+        assert!(lower[1].contains("\r\ncookie: session=abc"));
+        assert!(!lower[2].contains("\r\ncookie:"));
+        assert!(lower[3].contains("\r\ncookie: session=abc"));
+        assert!(!lower[3].contains("blocked=1"));
         Ok(())
     }
 
