@@ -45,6 +45,26 @@ fn password_mask_follows_font_changes_and_preserves_utf16_offsets() -> Result<()
 }
 
 #[test]
+fn double_click_selects_the_word_before_a_space_and_the_whole_masked_run() -> Result<()> {
+    let mut skin = fixture("InitialText=東京_1 next")?;
+    let field = entry(&mut skin);
+    field.state.select(4, 0);
+    field.select_word();
+    let b = &field.state.buffer;
+    assert_eq!(&b.text[b.selection()], "東京_1");
+    field.state.select(9, 0);
+    field.select_word();
+    let b = &field.state.buffer;
+    assert_eq!(&b.text[b.selection()], "next");
+    let mut masked = fixture("InitialText=word second\nPassword=1")?;
+    let field = entry(&mut masked);
+    field.state.select(2, 0);
+    field.select_word();
+    assert_eq!(field.state.buffer.selection(), 0..11);
+    Ok(())
+}
+
+#[test]
 fn numeric_edit_flags_control_masking_and_enter_defaults() -> Result<()> {
     let mut skin = fixture("InitialText=test\nPassword=(2-1)\nReadOnly=-1\nMultiline=(3>2)")?;
     let f = entry(&mut skin);

@@ -45,6 +45,41 @@ pub(super) fn hover_changed(
     true
 }
 
+pub(super) fn field_at(
+    skin: &crate::skin::Skin,
+    position: Point<Pixels>,
+    actions: &[&str],
+) -> Option<usize> {
+    if !skin.accurate_text() || !skin.layers.iter().any(|layer| layer.meter.edit.is_some()) {
+        return None;
+    }
+    let x = f32::from(position.x).floor();
+    let y = f32::from(position.y).floor();
+    for (index, layer) in skin.layers.iter().enumerate().rev() {
+        let meter = &layer.meter;
+        let options = &layer.section.options;
+        if !skin.hit_test(index, x, y) {
+            continue;
+        }
+        if meter.edit.is_some() {
+            return Some(index);
+        }
+        if let crate::meter::Kind::Button(button) = &meter.kind
+            && options.get("buttoncommand").is_some_and(|s| !s.is_empty())
+            && button.hit(
+                x - meter.x - meter.padding[0],
+                y - meter.y - meter.padding[1],
+            )
+        {
+            return None;
+        }
+        if layer.mouse_actions.has_action(options, actions, true) {
+            return None;
+        }
+    }
+    None
+}
+
 pub(super) fn action_at<'a>(
     skin: &'a crate::skin::Skin,
     event: &str,
@@ -250,6 +285,42 @@ pub fn expand_mouse(
 mod tests {
     use super::*;
     use gpui::{point, px};
+
+    #[test]
+    fn text_input_is_blocked_only_by_matching_enabled_actions_above_it() -> anyhow::Result<()> {
+        let ini = crate::ini::Ini::parse(
+            br#"
+[Rainmeter]
+AccurateText=1
+[Entry]
+Meter=TextEdit
+W=140
+H=40
+LeftMouseUpAction=ignored
+[Overlay]
+Meter=Shape
+Shape=Rectangle 10,10,40,20 | StrokeWidth 0
+LeftMouseUpAction=block
+MiddleMouseUpAction=other
+"#,
+        )?;
+        let mut skin = crate::skin::Skin::from_ini(ini, Path::new("."))?;
+        let at = point(px(20.), px(15.));
+        assert_eq!(field_at(&skin, at, &["leftmousedownaction"]), Some(0));
+        assert_eq!(field_at(&skin, at, &["leftmouseupaction"]), None);
+        assert_eq!(
+            field_at(&skin, point(px(60.), px(15.)), &["leftmouseupaction"]),
+            Some(0)
+        );
+        skin.layers[1].mouse_actions.apply(
+            crate::mouse_actions::MouseActionMode::Disable,
+            "LeftMouseUpAction",
+        );
+        assert_eq!(field_at(&skin, at, &["leftmouseupaction"]), Some(0));
+        skin.layers[0].hidden = true;
+        assert_eq!(field_at(&skin, at, &["leftmouseupaction"]), None);
+        Ok(())
+    }
 
     #[test]
     fn hover_tracks_overlaps_leave_only_meters_and_visibility_changes() -> anyhow::Result<()> {

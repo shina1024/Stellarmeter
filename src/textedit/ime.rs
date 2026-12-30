@@ -19,19 +19,21 @@ fn window_bounds(rect: Bounds<Pixels>, matrix: tiny_skia::Transform) -> Option<B
 }
 
 impl Widget {
-    fn field_transform(&self) -> Option<tiny_skia::Transform> {
-        let meter = &self.skin.layers.get(self.skin.focused?)?.meter;
+    fn field_transform(&self, index: usize) -> Option<tiny_skia::Transform> {
+        let meter = &self.skin.layers.get(index)?.meter;
         let zoom = self.presentation.zoom;
         Some(meter.content_matrix().post_scale(zoom, zoom))
     }
 
-    pub(super) fn field_byte_at(&self, position: Point<Pixels>) -> Option<usize> {
+    pub(super) fn field_byte_at(&self, index: usize, position: Point<Pixels>) -> Option<usize> {
         let mut local = tiny_skia::Point::from_xy(position.x.into(), position.y.into());
-        self.field_transform()?.invert()?.map_point(&mut local);
-        Some(
-            self.field_layout()?
-                .hit(point(px(local.x), px(local.y)), self.active_field()?),
-        )
+        self.field_transform(index)?.invert()?.map_point(&mut local);
+        let layer = self.skin.layers.get(index)?;
+        let layout = self.fields.layouts.get(&layer.section.name)?;
+        Some(layout.hit(
+            point(px(local.x), px(local.y)),
+            layer.meter.edit.as_deref()?,
+        ))
     }
 
     fn input_buffer(&self) -> Option<&crate::editor::Buffer> {
@@ -115,7 +117,7 @@ impl EntityInputHandler for Widget {
         let layout = self.field_layout()?;
         let mut rect = layout.input_bounds(field, span);
         rect.origin += layout.rect.origin;
-        window_bounds(rect, self.field_transform()?)
+        window_bounds(rect, self.field_transform(self.skin.focused?)?)
     }
 
     fn character_index_for_point(
@@ -125,7 +127,7 @@ impl EntityInputHandler for Widget {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let field = self.active_field()?;
-        let byte = self.field_byte_at(position)?;
+        let byte = self.field_byte_at(self.skin.focused?, position)?;
         Some(field.state.buffer.utf16(0..byte).end)
     }
 }

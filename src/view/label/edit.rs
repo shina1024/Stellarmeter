@@ -150,6 +150,17 @@ impl TextLayout {
             .saturating_sub(1)
     }
 
+    pub fn line_range(&self, field: &Field) -> Range<usize> {
+        if let Some(layout) = &self.native
+            && let Ok(range) = layout.line_range(field)
+        {
+            return range;
+        }
+        let index = field.display_index(field.state.buffer.caret);
+        field.buffer_index(self.row_edge(index, false))
+            ..field.buffer_index(self.row_edge(index, true))
+    }
+
     pub fn row_edge(&self, index: usize, end: bool) -> usize {
         let row = &self.pass.rows[self.row_at(index)];
         if end { row.end() } else { row.start() }

@@ -64,6 +64,21 @@ pub fn bind(
 }
 
 impl Widget {
+    pub fn field_release(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fields.dragging = false;
+        if self.skin.focused != Some(index) {
+            self.place_field_caret(index, position, false);
+            let name = self.skin.layers[index].section.name.clone();
+            self.field_command(&name, TextEdit::Focus, window, cx);
+        }
+    }
+
     pub fn field_click(
         &mut self,
         index: usize,
@@ -74,29 +89,44 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
-        let name = self.skin.layers[index].section.name.clone();
-        self.field_command(&name, TextEdit::Focus, window, cx);
-        if self.skin.focused != Some(index) {
-            return;
-        }
-        if self
-            .skin
-            .layers
-            .get(index)
-            .is_none_or(|layer| layer.section.name != name)
-        {
-            return;
-        }
-        self.prepare_fields(window);
-        self.field_point(e.position, e.modifiers.shift, window, cx);
-        if e.click_count >= 2 {
-            if let Some(field) = self.active_field_mut() {
-                field.state.select_word();
+        self.fields.dragging = false;
+        if e.click_count == 3 {
+            if let Some(field) = self.active_field()
+                && let Some(layout) = self.field_layout()
+            {
+                let range = layout.line_range(field);
+                if let Some(field) = self.active_field_mut() {
+                    field.state.buffer.move_caret(range.start, false);
+                    field.state.buffer.move_caret(range.end, true);
+                    field.state.moved();
+                }
+                self.field_edited(window, cx);
             }
-            self.field_edited(window, cx);
+        } else if e.click_count == 2 {
+            self.place_field_caret(index, e.position, false);
+            let layer = &mut self.skin.layers[index];
+            if let Some(field) = &mut layer.meter.edit {
+                field.select_word();
+            }
+            if self.skin.focused == Some(index) {
+                self.field_edited(window, cx);
+            } else {
+                let name = layer.section.name.clone();
+                self.field_command(&name, TextEdit::Focus, window, cx);
+            }
+        } else {
+            self.field_point(e.position, e.modifiers.shift, window, cx);
+            self.fields.dragging = true;
         }
-        self.fields.dragging = true;
-        cx.stop_propagation();
+    }
+
+    fn place_field_caret(&mut self, index: usize, at: Point<Pixels>, extend: bool) {
+        if let Some(byte) = self.field_byte_at(index, at)
+            && let Some(field) = &mut self.skin.layers[index].meter.edit
+        {
+            field.state.buffer.move_caret(byte, extend);
+            field.state.moved();
+        }
     }
 
     fn field_point(
@@ -106,13 +136,9 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(byte) = self.field_byte_at(at) else {
-            return;
-        };
-        if let Some(field) = self.active_field_mut() {
-            field.state.buffer.move_caret(byte, extend);
-            field.state.moved();
+        if let Some(index) = self.skin.focused {
+            self.place_field_caret(index, at, extend);
+            self.field_edited(window, cx);
         }
-        self.field_edited(window, cx);
     }
 }

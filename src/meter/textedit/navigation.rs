@@ -1,5 +1,15 @@
 use super::State;
 
+impl super::Field {
+    pub fn select_word(&mut self) {
+        if self.password {
+            self.state.select(0, usize::MAX);
+        } else {
+            self.state.select_word();
+        }
+    }
+}
+
 fn class(c: char) -> u8 {
     if c.is_whitespace() {
         0
@@ -22,7 +32,15 @@ impl State {
     }
 
     pub fn select_word(&mut self) {
-        let i = self.buffer.caret;
+        let mut i = self.buffer.caret;
+        if i > 0
+            && self.buffer.text[i..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+        {
+            i = self.buffer.text.floor_char_boundary(i - 1);
+        }
         let mut start = i;
         let mut end = i;
         let text = &self.buffer.text;

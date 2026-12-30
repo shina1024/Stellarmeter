@@ -175,15 +175,24 @@ impl Widget {
                 windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
             }
         }
-        if e.button == MouseButton::Left
-            && let Some(index) = index
-            && self.skin.layers[index].meter.edit.is_some()
-            && {
-                let at = self.logical_point(e.position);
-                self.skin.hit_test(index, at.x.into(), at.y.into())
+        if e.button == MouseButton::Left && !e.modifiers.control {
+            let actions: &[&str] = if e.click_count == 2 {
+                &["leftmousedoubleclickaction", "leftmousedownaction"]
+            } else {
+                &["leftmousedownaction"]
+            };
+            if let Some(field) =
+                mouse::field_at(&self.skin, self.logical_point(e.position), actions)
+            {
+                cx.stop_propagation();
+                if self.skin.focused == Some(field) || e.click_count == 2 {
+                    self.field_click(field, e, window, cx);
+                }
+                return;
             }
-        {
-            self.field_click(index, e, window, cx);
+            if self.skin.focused.is_some() {
+                self.field_command("", crate::bang::TextEdit::Dismiss, window, cx);
+            }
         }
         let button = button_name(e.button);
         if e.click_count == 2
@@ -214,6 +223,18 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         if cx.has_active_drag() {
+            return;
+        }
+        if e.button == MouseButton::Left
+            && !e.modifiers.control
+            && let Some(field) = mouse::field_at(
+                &self.skin,
+                self.logical_point(e.position),
+                &["leftmouseupaction"],
+            )
+        {
+            cx.stop_propagation();
+            self.field_release(field, e.position, window, cx);
             return;
         }
         let right = e.button == MouseButton::Right;

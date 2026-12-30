@@ -211,6 +211,29 @@ impl EditLayout {
         Ok([x, y, 1., height])
     }
 
+    pub(in crate::view) fn line_range(&self, field: &Field) -> Result<std::ops::Range<usize>> {
+        let buffer = &field.state.buffer;
+        let caret = buffer.text[..buffer.caret].encode_utf16().count();
+        let len = buffer.text.encode_utf16().count();
+        let mut count = 0;
+        let query = unsafe { self.layout.GetLineMetrics(None, &mut count) };
+        if count == 0 {
+            query?;
+            return Ok(0..0);
+        }
+        let mut lines = vec![DWRITE_LINE_METRICS::default(); count as usize];
+        unsafe { self.layout.GetLineMetrics(Some(&mut lines), &mut count)? };
+        let mut start = 0;
+        for line in lines {
+            let end = start + line.length as usize;
+            if caret < end || end >= len {
+                return Ok(buffer.bytes(start..end.saturating_sub(line.newlineLength as usize)));
+            }
+            start = end;
+        }
+        Ok(buffer.text.len()..buffer.text.len())
+    }
+
     pub(in crate::view) fn hit(&self, x: f32, y: f32) -> Result<usize> {
         let mut trailing = Default::default();
         let mut inside = Default::default();
@@ -265,6 +288,28 @@ mod tests {
             let index = layout.hit(0., 12.)?;
             assert_eq!(index, field.state.buffer.text.find(line).unwrap());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn triple_click_selects_the_visual_line_without_the_hard_break() -> Result<()> {
+        let ini = Ini::parse(b"[Rainmeter]\nAccurateText=1\n[Entry]\nMeter=TextEdit\nW=290\nH=175\nMultiLine=1\nClipString=1\nFontFace=Segoe UI\nFontSize=20")?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        let meter = &mut skin.layers[0].meter;
+        let Kind::String(label) = &meter.kind else {
+            unreachable!()
+        };
+        let field = meter.edit.as_mut().unwrap();
+        field.set_text(
+            "Hello Winter 123\nSecond line has many words wrapped here.",
+            false,
+        );
+        let text = field.display();
+        let layout = EditLayout::new(label, &text, field, 290., 175., &[])?;
+        field.state.select(5, 0);
+        assert_eq!(&text[layout.line_range(field)?], "Hello Winter 123");
+        field.state.select(20, 0);
+        assert_eq!(&text[layout.line_range(field)?], "Second line has many ");
         Ok(())
     }
 

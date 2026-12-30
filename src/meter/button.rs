@@ -58,7 +58,7 @@ impl Button {
         self.state = previous.state;
     }
 
-    fn hit(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn hit(&self, x: f32, y: f32) -> bool {
         if !(0.0..self.strip.w as f32).contains(&x) || !(0.0..self.strip.h as f32).contains(&y) {
             return false;
         }
