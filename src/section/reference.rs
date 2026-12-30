@@ -67,6 +67,32 @@ pub(super) fn expand_option_with(
         input,
         geometry,
         0,
+        ExpandScope::All,
+    )
+}
+
+pub(super) fn expand_keyed_option_with(
+    caller: &str,
+    input: &str,
+    values: &Readings,
+    ini: &Ini,
+    geometry: &mut bool,
+    custom: Option<&dyn CustomResolver>,
+    size: Option<[i32; 2]>,
+) -> String {
+    expand_with(
+        &Expansion {
+            caller,
+            values,
+            ini,
+            field: None,
+            custom,
+            size,
+        },
+        input,
+        geometry,
+        0,
+        ExpandScope::KeyedOnly,
     )
 }
 
@@ -90,7 +116,14 @@ pub fn expand_input_with(
         input,
         &mut false,
         0,
+        ExpandScope::All,
     )
+}
+
+#[derive(Clone, Copy)]
+enum ExpandScope {
+    All,
+    KeyedOnly,
 }
 
 struct Expansion<'a> {
@@ -102,7 +135,20 @@ struct Expansion<'a> {
     size: Option<[i32; 2]>,
 }
 
-fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth: usize) -> String {
+pub(super) fn contains_keyed(input: &str) -> bool {
+    input
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'[' && matches!(pair[1], b'&' | b'#' | b'%' | b'$' | b'\\'))
+}
+
+fn expand_with(
+    context: &Expansion<'_>,
+    input: &str,
+    geometry: &mut bool,
+    depth: usize,
+    scope: ExpandScope,
+) -> String {
     if !input.contains('[') {
         return input.to_owned();
     }
@@ -118,6 +164,12 @@ fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth:
             && let Some(at) = positions.pop()
         {
             let name = &out[at + 1..];
+            if matches!(scope, ExpandScope::KeyedOnly)
+                && !name.starts_with(['&', '#', '%', '$', '\\', '*'])
+            {
+                out.push(ch);
+                continue;
+            }
             let capture = context.field.and_then(|values| {
                 let key = name.to_ascii_lowercase();
                 let index = if key == "$input" {
@@ -131,7 +183,7 @@ fn expand_with(context: &Expansion<'_>, input: &str, geometry: &mut bool, depth:
             });
             if let Some(v) = capture.or_else(|| resolve(context, name, geometry)) {
                 let v = if depth < 10 && (name.starts_with('#') || name.starts_with('&')) {
-                    expand_with(context, &v, geometry, depth + 1)
+                    expand_with(context, &v, geometry, depth + 1, scope)
                 } else {
                     v
                 };

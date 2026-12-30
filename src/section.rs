@@ -317,6 +317,20 @@ fn resolved(
         {
             continue;
         }
+        if kind.as_deref() == Some("webparser") && key == "url" {
+            if reference::contains_keyed(value) {
+                *value = reference::expand_keyed_option_with(
+                    name,
+                    value,
+                    values,
+                    ini,
+                    &mut geometry,
+                    custom,
+                    size,
+                );
+            }
+            continue;
+        }
         if (key == parent_key || (nowplaying && key == "playername"))
             && value.starts_with('[')
             && !value.starts_with("[&")

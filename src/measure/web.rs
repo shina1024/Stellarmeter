@@ -570,6 +570,11 @@ enum Input {
         name: String,
         pattern: Option<Pattern>,
     },
+    Template {
+        name: String,
+        template: String,
+        request: Arc<Request>,
+    },
     Fetch(Arc<Request>),
 }
 
@@ -580,6 +585,7 @@ struct DownloadedFile {
 
 pub struct Web {
     input: Input,
+    own_template: Option<Arc<Request>>,
     pointer: Option<String>,
     index: usize,
     second: usize,
@@ -661,19 +667,10 @@ impl Web {
         let target = download_file.as_ref().map_or(DownloadTarget::Temp, |path| {
             DownloadTarget::File(path.clone())
         });
-        let input = if source.trim().is_empty() {
-            Input::Idle
-        } else if let Some(name) = source.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            Input::Parent {
-                name: name.to_ascii_lowercase(),
-                pattern,
-            }
-        } else {
-            let url = Url::parse(source)?;
-            ensure!(
-                matches!(url.scheme(), "file" | "http" | "https"),
-                "unsupported WebParser protocol"
-            );
+        let build_request = |url: Url,
+                             pattern: Option<Pattern>,
+                             download_target: Option<DownloadTarget>|
+         -> Result<Request> {
             let user_agent = opts
                 .get("useragent")
                 .map(String::as_str)
@@ -730,19 +727,69 @@ impl Web {
             {
                 headers.push(("Cache-Control".into(), "max-age=0".into()));
             }
-            Input::Fetch(Arc::new(Request {
+            Ok(Request {
                 url,
                 pattern,
                 json: pointer.is_some(),
                 user_agent,
                 headers,
-                download: direct_download.then(|| target.clone()),
+                download: download_target,
                 proxy,
                 flags,
                 code_page,
                 debug,
-                debug_file,
-            }))
+                debug_file: debug_file.clone(),
+            })
+        };
+        let (input, own_template) = if source.trim().is_empty() {
+            (Input::Idle, None)
+        } else if let Some(name) = source
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .filter(|name| !name.contains(['[', ']']))
+        {
+            (
+                Input::Parent {
+                    name: name.to_ascii_lowercase(),
+                    pattern,
+                },
+                None,
+            )
+        } else if let Some((name, _, _)) = bracket_reference(source) {
+            let url = Url::parse(source)?;
+            ensure!(
+                matches!(url.scheme(), "file" | "http" | "https"),
+                "unsupported WebParser protocol"
+            );
+            let name = name.to_ascii_lowercase();
+            if pattern.is_some() || pointer.is_some() {
+                let template = Arc::new(build_request(url, None, None)?);
+                (Input::Parent { name, pattern }, Some(template))
+            } else {
+                let template = Arc::new(build_request(url, None, None)?);
+                (
+                    Input::Template {
+                        name,
+                        template: source.to_owned(),
+                        request: template,
+                    },
+                    None,
+                )
+            }
+        } else if source.contains('[') {
+            (Input::Idle, None)
+        } else {
+            let url = Url::parse(source)?;
+            ensure!(
+                matches!(url.scheme(), "file" | "http" | "https"),
+                "unsupported WebParser protocol"
+            );
+            let request = Arc::new(build_request(
+                url,
+                pattern,
+                direct_download.then(|| target.clone()),
+            )?);
+            (Input::Fetch(request), None)
         };
         let index = |key| -> usize {
             if pointer.is_none() {
@@ -756,6 +803,7 @@ impl Web {
         let interval = (integer("updaterate", 600) as u32).max(1);
         Ok(Self {
             input,
+            own_template,
             pointer,
             index,
             second,
@@ -825,22 +873,41 @@ impl Web {
         } else {
             false
         };
-        let same_parent = matches!(
-            (&self.input, &previous.input),
+        let same_parent = match (&self.input, &previous.input) {
             (
                 Input::Parent {
                     name: next_name,
-                    pattern: next_pattern
+                    pattern: next_pattern,
                 },
                 Input::Parent {
                     name: old_name,
-                    pattern: old_pattern
-                }
-            ) if next_name == old_name
-                && next_pattern.as_ref().map(Pattern::as_str)
-                    == old_pattern.as_ref().map(Pattern::as_str)
-        );
-        if same_download && (same_fetch || same_parent) {
+                    pattern: old_pattern,
+                },
+            ) => {
+                next_name == old_name
+                    && next_pattern.as_ref().map(Pattern::as_str)
+                        == old_pattern.as_ref().map(Pattern::as_str)
+            }
+            (
+                Input::Template {
+                    name: next_name,
+                    template: next_template,
+                    ..
+                },
+                Input::Template {
+                    name: old_name,
+                    template: old_template,
+                    ..
+                },
+            ) => next_name == old_name && next_template == old_template,
+            _ => false,
+        };
+        let same_template = match (&self.own_template, &previous.own_template) {
+            (Some(next), Some(old)) => next.url == old.url,
+            (None, None) => true,
+            _ => false,
+        };
+        if same_download && same_template && (same_fetch || same_parent) {
             self.pending_download = previous.pending_download.take();
             self.active_download = previous.active_download.take();
         }
@@ -913,7 +980,16 @@ impl Web {
     pub fn parent(&self) -> Option<&str> {
         match &self.input {
             Input::Parent { name, .. } => Some(name),
-            Input::Fetch(_) | Input::Idle => None,
+            Input::Template { .. } | Input::Fetch(_) | Input::Idle => None,
+        }
+    }
+
+    pub fn references(&self, name: &str) -> bool {
+        match &self.input {
+            Input::Parent { name: parent, .. } | Input::Template { name: parent, .. } => {
+                parent.eq_ignore_ascii_case(name)
+            }
+            Input::Fetch(_) | Input::Idle => false,
         }
     }
 
@@ -925,7 +1001,8 @@ impl Web {
         match &self.input {
             Input::Idle => false,
             Input::Fetch(_) => true,
-            Input::Parent { pattern, .. } => pattern.is_some(),
+            Input::Parent { pattern, .. } => pattern.is_some() || self.pointer.is_some(),
+            Input::Template { .. } => false,
         }
     }
 
@@ -990,8 +1067,60 @@ impl Web {
         template: Option<&Request>,
         parent_log_substring_errors: bool,
     ) -> ApplyStatus {
+        let template_input = match &self.input {
+            Input::Template {
+                name,
+                template,
+                request,
+            } => Some((name.clone(), template.clone(), request.clone())),
+            _ => None,
+        };
+        if let Some((name, source, request)) = template_input {
+            let Some(data) = data else {
+                return self.apply_status(None, ApplyStatus::Unresolved, template);
+            };
+            let Some(raw) = data.get(self.index) else {
+                if parent_log_substring_errors {
+                    eprintln!("WebParser: Not enough substrings");
+                }
+                return self.apply_status(None, ApplyStatus::MissingSubstring, template);
+            };
+            let Some(value) = substitute_reference(&source, &name, raw) else {
+                return self.apply_status(None, ApplyStatus::Unresolved, template);
+            };
+            return self.apply_status(Some(value), ApplyStatus::Updated, Some(request.as_ref()));
+        }
+        if self.pointer.is_some() && matches!(&self.input, Input::Parent { pattern: None, .. }) {
+            let Some(data) = data else {
+                return self.apply_status(None, ApplyStatus::Unresolved, template);
+            };
+            let Some(raw) = data.get(self.index) else {
+                if parent_log_substring_errors {
+                    eprintln!("WebParser: Not enough substrings");
+                }
+                return self.apply_status(None, ApplyStatus::MissingSubstring, template);
+            };
+            let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+            return match serde_json::from_str::<serde_json::Value>(raw) {
+                Ok(value) => {
+                    let (_, status) = self.apply_json_capture(Some(&value), template);
+                    if status == ApplyStatus::Unresolved {
+                        ApplyStatus::Error
+                    } else {
+                        status
+                    }
+                }
+                Err(_) => {
+                    if !self.download {
+                        self.value = self.error.clone();
+                    }
+                    ApplyStatus::Error
+                }
+            };
+        }
         let (value, status) = match &self.input {
             Input::Idle => return ApplyStatus::Unresolved,
+            Input::Template { .. } => unreachable!("template input handled above"),
             Input::Parent { pattern, .. } => {
                 let Some(data) = data else {
                     return self.apply_status(None, ApplyStatus::Unresolved, template);
@@ -1101,7 +1230,7 @@ impl Web {
     }
 
     fn queue_download(&mut self, raw: &str, template: Option<&Request>) {
-        let result = match template {
+        let result = match self.own_template.as_deref().or(template) {
             Some(template) => self.download_request(raw, template),
             None => self.download_request_default(raw),
         };
@@ -1237,6 +1366,48 @@ fn resolve_download_url(base: &Url, raw: &str) -> Result<Url> {
         "unsupported download protocol"
     );
     Ok(url)
+}
+
+fn bracket_reference(source: &str) -> Option<(&str, usize, usize)> {
+    let mut offset = 0;
+    while let Some(relative) = source[offset..].find('[') {
+        let start = offset + relative;
+        let name_start = start + 1;
+        let relative_end = source[name_start..].find(']')?;
+        let name_end = name_start + relative_end;
+        let name = &source[name_start..name_end];
+        if !name.is_empty() && !name.contains('[') {
+            return Some((name, start, name_end - start + 1));
+        }
+        offset = name_start;
+    }
+    None
+}
+
+fn substitute_reference(template: &str, name: &str, value: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut offset = 0;
+    while let Some(relative) = template[offset..].find('[') {
+        let start = offset + relative;
+        let name_start = start + 1;
+        let name_end = name_start.checked_add(name.len())?;
+        if template
+            .get(name_start..name_end)
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+            && template.as_bytes().get(name_end) == Some(&b']')
+        {
+            let mut output =
+                String::with_capacity(template.len() - (name_end + 1 - start) + value.len());
+            output.push_str(&template[..start]);
+            output.push_str(value);
+            output.push_str(&template[name_end + 1..]);
+            return Some(output);
+        }
+        offset = name_start;
+    }
+    None
 }
 
 fn has_header(headers: &[(String, String)], name: &str) -> bool {
@@ -2080,6 +2251,24 @@ mod tests {
             ApplyStatus::Error
         );
         assert_eq!(nested.value, "bad");
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_url_template_substitutes_capture() -> Result<()> {
+        let mut web = Web::parse(&Options::from([
+            (
+                "url".into(),
+                "https://example.invalid/icons/[Feed].png".into(),
+            ),
+            ("stringindex".into(), "1".into()),
+        ]))?;
+        assert!(web.references("feed"));
+        assert_eq!(
+            web.apply_capture(Some(&["sun".into(), "sun".into()]), None, true),
+            ApplyStatus::Updated
+        );
+        assert_eq!(web.value, "https://example.invalid/icons/sun.png");
         Ok(())
     }
 }

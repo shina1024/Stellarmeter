@@ -376,3 +376,211 @@ Text=%1
     assert!(!target.exists());
     Ok(())
 }
+
+#[test]
+fn embedded_url_templates_substitute_parent_captures_and_reset() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Variables]
+Host=example.invalid
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/feed
+RegExp=(.*)
+[Icon]
+Measure=WebParser
+URL=https://[#Host]/icons/[Feed].png
+StringIndex=1
+[Display]
+Meter=String
+MeasureName=Icon
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec!["sun".into(), "sun".into()])),
+    )?;
+    assert_eq!(
+        layer(&skin, "display").text,
+        "https://example.invalid/icons/sun.png"
+    );
+    assert!(skin.measures.requests(true).is_empty());
+
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec!["other".into()])),
+    )?;
+    assert_eq!(layer(&skin, "display").text, "");
+
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec!["sun".into(), "sun".into()])),
+    )?;
+    skin.execute("!CommandMeasure Feed Reset", "display", morning())?;
+    assert_eq!(skin.measures.values["icon"].text.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn embedded_url_regexp_children_download_relative_to_their_template() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("file.bin");
+    let bytes = vec![1, 2, 3, 4];
+    std::fs::write(&source, &bytes)?;
+    let base = url::Url::from_directory_path(directory.path())
+        .map_err(|()| anyhow::anyhow!("file URL"))?
+        .to_string();
+    let target = directory.path().join("DownloadFile").join("saved.bin");
+    let ini = Ini::parse(
+        format!(
+            r#"
+[Rainmeter]
+Update=-1
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/feed
+RegExp=(.*)
+StringIndex=1
+[Child]
+Measure=WebParser
+URL={base}[Feed]
+RegExp=(.+)
+StringIndex2=1
+Download=1
+DownloadFile={}
+FinishAction=[!SetVariable State done]
+[Display]
+Meter=String
+MeasureName=Child
+Text=%1
+"#,
+            target.display()
+        )
+        .as_bytes(),
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec![
+            "file.bin".into(),
+            "file.bin".into(),
+        ])),
+    )?;
+    let (name, download) = skin.measures.requests(false).pop().unwrap();
+    assert_eq!(name, "child");
+    let response = download.fetch()?;
+    assert!(matches!(response, Response::Downloaded(_)));
+    let changes = skin
+        .measures
+        .receive(&skin.ini, &name, &download, Some(&response))?;
+    skin.after_fetch(changes, morning())?;
+    assert_eq!(skin.ini.variable("state"), Some("done"));
+    assert_eq!(std::fs::read(&target)?, bytes);
+    assert_eq!(
+        layer(&skin, "display").text,
+        target.to_string_lossy().as_ref()
+    );
+    Ok(())
+}
+
+#[test]
+fn embedded_url_regexp_children_parse_parent_captures() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/feed
+RegExp=(.*)
+StringIndex=1
+[Child]
+Measure=WebParser
+URL=https://example.invalid/[Feed]
+RegExp=temp:(\d+)
+StringIndex2=1
+[Display]
+Meter=String
+MeasureName=Child
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec![
+            "temp:42".into(),
+            "temp:42".into(),
+        ])),
+    )?;
+    assert_eq!(layer(&skin, "display").text, "42");
+    assert!(skin.measures.requests(true).is_empty());
+    Ok(())
+}
+
+#[test]
+fn json_pointer_children_parse_regexp_parent_captures() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Rainmeter]
+Update=-1
+[Feed]
+Measure=WebParser
+URL=https://example.invalid/feed
+RegExp=(.*)
+StringIndex=1
+[Child]
+Measure=WebParser
+URL=[Feed]
+JSONPointer=/next
+StringIndex=1
+ErrorString=bad json
+OnRegExpErrorAction=[!SetVariable ChildInvalid yes]
+[Display]
+Meter=String
+MeasureName=Child
+Text=%1
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    let valid = r#"{"next":"Sunset"}"#;
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec![
+            valid.into(),
+            format!("\u{feff}{valid}"),
+        ])),
+    )?;
+    assert_eq!(layer(&skin, "display").text, "Sunset");
+    assert_eq!(skin.ini.variable("childinvalid"), None);
+
+    receive(
+        &mut skin,
+        &job,
+        Some(&Response::Captures(vec![
+            r#"{"other":1}"#.into(),
+            r#"{"other":1}"#.into(),
+        ])),
+    )?;
+    assert_eq!(layer(&skin, "display").text, "bad json");
+    assert_eq!(skin.ini.variable("childinvalid"), Some("yes"));
+    Ok(())
+}

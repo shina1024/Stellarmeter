@@ -53,11 +53,7 @@ impl Measures {
                 let Source::Web(web) = &mut measure.source else {
                     continue;
                 };
-                if section.name == name
-                    || web
-                        .parent()
-                        .is_some_and(|parent| parent.eq_ignore_ascii_case(name))
-                {
+                if section.name == name || web.references(name) {
                     web.reset();
                     self.values
                         .insert(section.name.clone(), measure.web_reading()?);
@@ -229,7 +225,7 @@ impl Measures {
                 let Source::Web(web) = &mut measure.source else {
                     return None;
                 };
-                (enabled(section) && (index == root || web.parent() == Some(name))).then(|| {
+                (enabled(section) && (index == root || web.references(name))).then(|| {
                     (
                         index,
                         web.apply_capture(data, Some(job.as_ref()), log_substring_errors),
