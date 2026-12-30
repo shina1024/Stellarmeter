@@ -107,6 +107,12 @@ pub enum AudioAction {
     ToggleMute,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AudioCommandError {
+    Unknown,
+    IncorrectArguments,
+}
+
 pub struct Audio {
     is_mute: bool,
     master_volume: f32,
@@ -198,8 +204,11 @@ impl Audio {
 
     pub fn command(&mut self, command: &str) {
         match parse_command(command) {
-            Some(action) => self.action(action),
-            None => eprintln!("Audio: Unknown bang"),
+            Ok(action) => self.action(action),
+            Err(AudioCommandError::Unknown) => eprintln!("Audio: Unknown bang"),
+            Err(AudioCommandError::IncorrectArguments) => {
+                eprintln!("Audio: Incorrect number of arguments for bang")
+            }
         }
     }
 
@@ -363,43 +372,52 @@ fn output_index(
     (1..=count).contains(&index).then_some(index)
 }
 
-fn parse_command(command: &str) -> Option<AudioAction> {
+fn parse_command(command: &str) -> std::result::Result<AudioAction, AudioCommandError> {
     if let Some((verb, argument)) = command.split_once(' ') {
-        let value = parse_leading_i32(argument)?;
-        return match verb.to_ascii_lowercase().as_str() {
-            "setoutputindex" => Some(AudioAction::SetOutputIndex {
+        let verb = verb.to_ascii_lowercase();
+        if !matches!(
+            verb.as_str(),
+            "setoutputindex" | "setvolume" | "changevolume"
+        ) {
+            return Err(AudioCommandError::Unknown);
+        }
+        let Some(value) = parse_leading_i32(argument) else {
+            return Err(AudioCommandError::IncorrectArguments);
+        };
+        return match verb.as_str() {
+            "setoutputindex" => Ok(AudioAction::SetOutputIndex {
                 value,
                 relative: false,
                 clamp: true,
             }),
-            "setvolume" => Some(AudioAction::SetVolume {
+            "setvolume" => Ok(AudioAction::SetVolume {
                 value,
                 relative: false,
                 unmute: true,
             }),
-            "changevolume" if value != 0 => Some(AudioAction::SetVolume {
+            "changevolume" if value != 0 => Ok(AudioAction::SetVolume {
                 value,
                 relative: true,
                 unmute: true,
             }),
-            _ => None,
+            _ => Err(AudioCommandError::IncorrectArguments),
         };
     }
     match command.to_ascii_lowercase().as_str() {
-        "togglenext" => Some(AudioAction::SetOutputIndex {
+        "togglenext" => Ok(AudioAction::SetOutputIndex {
             value: 1,
             relative: true,
             clamp: false,
         }),
-        "toggleprevious" => Some(AudioAction::SetOutputIndex {
+        "toggleprevious" => Ok(AudioAction::SetOutputIndex {
             value: -1,
             relative: true,
             clamp: false,
         }),
-        "togglemute" => Some(AudioAction::ToggleMute),
-        "mute" => Some(AudioAction::Mute),
-        "unmute" => Some(AudioAction::Unmute),
-        _ => None,
+        "togglemute" => Ok(AudioAction::ToggleMute),
+        "mute" => Ok(AudioAction::Mute),
+        "unmute" => Ok(AudioAction::Unmute),
+        _ => Err(AudioCommandError::Unknown),
     }
 }
 
@@ -552,7 +570,7 @@ mod tests {
     fn command_measure_actions_match_rainmeter_syntax() {
         assert_eq!(
             parse_command("ToggleNext"),
-            Some(AudioAction::SetOutputIndex {
+            Ok(AudioAction::SetOutputIndex {
                 value: 1,
                 relative: true,
                 clamp: false
@@ -560,7 +578,7 @@ mod tests {
         );
         assert_eq!(
             parse_command("TogglePrevious"),
-            Some(AudioAction::SetOutputIndex {
+            Ok(AudioAction::SetOutputIndex {
                 value: -1,
                 relative: true,
                 clamp: false
@@ -568,7 +586,7 @@ mod tests {
         );
         assert_eq!(
             parse_command("SetOutputIndex 2"),
-            Some(AudioAction::SetOutputIndex {
+            Ok(AudioAction::SetOutputIndex {
                 value: 2,
                 relative: false,
                 clamp: true
@@ -576,7 +594,7 @@ mod tests {
         );
         assert_eq!(
             parse_command("SetOutputIndex +2 trailing"),
-            Some(AudioAction::SetOutputIndex {
+            Ok(AudioAction::SetOutputIndex {
                 value: 2,
                 relative: false,
                 clamp: true
@@ -584,7 +602,7 @@ mod tests {
         );
         assert_eq!(
             parse_command("SetVolume 50"),
-            Some(AudioAction::SetVolume {
+            Ok(AudioAction::SetVolume {
                 value: 50,
                 relative: false,
                 unmute: true
@@ -592,20 +610,30 @@ mod tests {
         );
         assert_eq!(
             parse_command("ChangeVolume -10"),
-            Some(AudioAction::SetVolume {
+            Ok(AudioAction::SetVolume {
                 value: -10,
                 relative: true,
                 unmute: true
             })
         );
-        assert_eq!(parse_command("ChangeVolume 0"), None);
-        assert_eq!(parse_command("ToggleMute"), Some(AudioAction::ToggleMute));
-        assert_eq!(parse_command("Mute"), Some(AudioAction::Mute));
-        assert_eq!(parse_command("Unmute"), Some(AudioAction::Unmute));
-        assert_eq!(parse_command("SetVolume"), None);
-        assert_eq!(parse_command("Unknown"), None);
-        assert_eq!(parse_command(" SetVolume 50"), None);
-        assert_eq!(parse_command("Mute "), None);
+        assert_eq!(
+            parse_command("ChangeVolume 0"),
+            Err(AudioCommandError::IncorrectArguments)
+        );
+        assert_eq!(
+            parse_command("SetVolume nope"),
+            Err(AudioCommandError::IncorrectArguments)
+        );
+        assert_eq!(parse_command("ToggleMute"), Ok(AudioAction::ToggleMute));
+        assert_eq!(parse_command("Mute"), Ok(AudioAction::Mute));
+        assert_eq!(parse_command("Unmute"), Ok(AudioAction::Unmute));
+        assert_eq!(parse_command("SetVolume"), Err(AudioCommandError::Unknown));
+        assert_eq!(parse_command("Unknown"), Err(AudioCommandError::Unknown));
+        assert_eq!(
+            parse_command(" SetVolume 50"),
+            Err(AudioCommandError::Unknown)
+        );
+        assert_eq!(parse_command("Mute "), Err(AudioCommandError::Unknown));
     }
 
     #[test]
