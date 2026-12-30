@@ -1,22 +1,27 @@
 use crate::ini::Ini;
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{LazyLock, Mutex, MutexGuard},
 };
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM},
-        UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
+        },
     },
     core::BOOL,
 };
+
+const RAINMETER_SKIN_CLASS: &str = "RainmeterMeterWindow";
 
 #[derive(Clone)]
 pub(crate) struct ActiveConfig {
     pub name: String,
     pub file: String,
     pub hidden: bool,
+    library: Option<PathBuf>,
 }
 
 impl ActiveConfig {
@@ -25,6 +30,7 @@ impl ActiveConfig {
             name: ini.variable("currentconfig").unwrap_or_default().to_owned(),
             file: ini.variable("currentfile").unwrap_or_default().to_owned(),
             hidden: false,
+            library: ini.library().map(Path::to_path_buf),
         }
     }
 }
@@ -79,6 +85,69 @@ pub(crate) fn window_for(path: &Path) -> Option<HWND> {
 struct Enumeration {
     pending: HashMap<isize, ActiveConfig>,
     ordered: Vec<ActiveConfig>,
+    library: Option<PathBuf>,
+}
+
+fn is_rainmeter_skin(hwnd: HWND) -> bool {
+    let mut buffer = [0u16; 64];
+    // SAFETY: buffer is writable and the window handle is live during enumeration.
+    let len = unsafe { GetClassNameW(hwnd, &mut buffer) }.max(0) as usize;
+    let len = len.min(buffer.len());
+    buffer[..len]
+        .iter()
+        .copied()
+        .eq(RAINMETER_SKIN_CLASS.encode_utf16())
+}
+
+fn window_title(hwnd: HWND) -> Option<String> {
+    // SAFETY: the window handle is live during enumeration.
+    let length = unsafe { GetWindowTextLengthW(hwnd) };
+    if length <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; length as usize + 1];
+    // SAFETY: buffer is writable for the requested length and the window handle is live.
+    let copied = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+    (copied > 0).then(|| String::from_utf16_lossy(&buffer[..copied as usize]))
+}
+
+fn same_component(left: Component<'_>, right: Component<'_>) -> bool {
+    left.as_os_str().to_string_lossy().to_lowercase()
+        == right.as_os_str().to_string_lossy().to_lowercase()
+}
+
+fn strip_library(title: &str, library: &Path) -> Option<(String, String)> {
+    let last = title.rfind(['\\', '/'])?;
+    let file = title[last + 1..].to_owned();
+    let mut directory = Path::new(&title[..last]).components();
+    for part in library.components() {
+        let candidate = directory.next()?;
+        if !same_component(candidate, part) {
+            return None;
+        }
+    }
+    let mut config = Vec::new();
+    for part in directory {
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        config.push(name.to_string_lossy().into_owned());
+    }
+    Some((config.join("\\"), file))
+}
+
+fn external_config(hwnd: HWND, library: &Path) -> Option<ActiveConfig> {
+    if !is_rainmeter_skin(hwnd) {
+        return None;
+    }
+    let (name, file) = strip_library(&window_title(hwnd)?, library)?;
+    Some(ActiveConfig {
+        name,
+        file,
+        // SAFETY: the window handle is live during enumeration.
+        hidden: !unsafe { IsWindowVisible(hwnd) }.as_bool(),
+        library: None,
+    })
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
@@ -87,8 +156,12 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
     if let Some(mut config) = state.pending.remove(&(hwnd.0 as isize)) {
         config.hidden = !unsafe { IsWindowVisible(hwnd) }.as_bool();
         state.ordered.push(config);
+    } else if let Some(library) = state.library.as_deref()
+        && let Some(config) = external_config(hwnd, library)
+    {
+        state.ordered.push(config);
     }
-    BOOL::from(!state.pending.is_empty())
+    BOOL::from(!state.pending.is_empty() || state.library.is_some())
 }
 
 pub(crate) fn active_configs(current: &ActiveConfig) -> Vec<ActiveConfig> {
@@ -98,8 +171,9 @@ pub(crate) fn active_configs(current: &ActiveConfig) -> Vec<ActiveConfig> {
             .map(|(&hwnd, entry)| (hwnd, entry.config.clone()))
             .collect(),
         ordered: Vec::new(),
+        library: current.library.clone(),
     };
-    if !state.pending.is_empty() {
+    if !state.pending.is_empty() || state.library.is_some() {
         // SAFETY: EnumWindows finishes all callbacks before state is accessed again or dropped.
         unsafe {
             let _ = EnumWindows(

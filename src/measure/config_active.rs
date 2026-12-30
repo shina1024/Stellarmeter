@@ -4,47 +4,78 @@ use crate::{
     ini::{Ini, Options},
 };
 
-pub(super) enum ConfigActive {
-    Named(String),
+#[derive(Clone, Copy)]
+enum Kind {
+    Skin,
+    Config,
     Count,
-    Indexed { index: usize, config: bool },
+}
+
+pub(super) struct ConfigActive {
+    config_name: String,
+    index: usize,
+    kind: Kind,
+}
+
+fn normalize(name: &str) -> String {
+    let mut name = name.to_owned();
+    while name.contains(r"\\") {
+        name = name.replace(r"\\", r"\");
+    }
+    name
 }
 
 fn find<'a>(configs: &'a [ActiveConfig], name: &str) -> Option<&'a ActiveConfig> {
-    let name = name.replace(r"\\", r"\");
+    let name = normalize(name);
     configs.iter().find(|entry| same_name(&entry.name, &name))
 }
 
 impl ConfigActive {
     pub fn parse(opts: &Options) -> Self {
-        if let Some(name) = opts.get("configname").filter(|name| !name.is_empty()) {
-            return Self::Named(name.clone());
-        }
-        let kind = opts.get("type").map_or("Skin", String::as_str);
-        if kind.eq_ignore_ascii_case("Count") {
-            return Self::Count;
-        }
-        Self::Indexed {
+        let kind = match opts.get("type").map(String::as_str) {
+            Some(kind) if kind.eq_ignore_ascii_case("Count") => Kind::Count,
+            Some(kind) if kind.eq_ignore_ascii_case("Config") => Kind::Config,
+            _ => Kind::Skin,
+        };
+        Self {
+            config_name: opts.get("configname").cloned().unwrap_or_default(),
             index: opts
                 .get("index")
                 .and_then(|value| crate::formula::number(value).ok())
                 .unwrap_or(1.) as usize,
-            config: kind.eq_ignore_ascii_case("Config"),
+            kind,
         }
     }
 
     pub fn read(&self, ini: &Ini, text: &mut Option<String>) -> (f64, f64) {
         let configs = active_configs(&ActiveConfig::current(ini));
-        let value = match self {
-            Self::Named(name) => find(&configs, name).map(|c| &c.file),
-            Self::Count => return (configs.len() as f64, 1.),
-            Self::Indexed { index, config } => index
-                .checked_sub(1)
-                .and_then(|i| configs.get(i))
-                .map(|c| if *config { &c.name } else { &c.file }),
+        let target = if self.config_name.is_empty() {
+            self.index.checked_sub(1).and_then(|i| configs.get(i))
+        } else {
+            find(&configs, &self.config_name)
         };
-        *text = Some(value.cloned().unwrap_or_default());
-        (if value.is_some() { 1. } else { -1. }, 1.)
+        let Some(target) = target else {
+            *text = Some(String::new());
+            return (-1., 1.);
+        };
+        match self.kind {
+            Kind::Count => {
+                *text = Some(String::new());
+                (configs.len() as f64, 1.)
+            }
+            Kind::Skin => {
+                *text = Some(target.file.clone());
+                (1., 1.)
+            }
+            Kind::Config => {
+                *text = Some(if self.config_name.is_empty() {
+                    target.name.clone()
+                } else {
+                    self.config_name.clone()
+                });
+                (1., 1.)
+            }
+        }
     }
 }
 

@@ -450,6 +450,86 @@ Text=[&Status:ConfigVariantName(Suite\Panel)]|[&Status:IsActive(Suite\Other)]|[&
 }
 
 #[test]
+fn config_active_sees_external_rainmeter_windows_and_matches_plugin_options() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let skins = root.path().join("Skins");
+    let dir = skins.join("Suite").join("Panel");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("Blue.ini");
+    std::fs::write(
+        &path,
+        r#"
+[Status]
+Measure=Plugin
+Plugin=Plugins\ConfigActive.dll
+ConfigName=suite\PANEL
+[External]
+Measure=Plugin
+Plugin=ConfigActive
+ConfigName=Suite\Other
+[ExternalConfig]
+Measure=Plugin
+Plugin=ConfigActive
+ConfigName=suite\other
+Type=Config
+[ExternalCount]
+Measure=Plugin
+Plugin=ConfigActive
+ConfigName=Suite\Other
+Type=Count
+[MissingCount]
+Measure=Plugin
+Plugin=ConfigActive
+ConfigName=Suite\Missing
+Type=Count
+[Check]
+Measure=Calc
+Formula=[&Status:IsActive(Suite\Panel)]+[&Status:LoadedCount()]
+DynamicVariables=1
+[Text]
+Meter=String
+DynamicVariables=1
+Text=[&Status:ConfigVariantName(Suite\Panel)]|[&External:IsActive(Suite\Other)]|[&Status:IsHidden(Suite\Other)]
+"#,
+    )?;
+    let external_dir = skins.join("Suite").join("Other");
+    std::fs::create_dir_all(&external_dir)?;
+    let external_path = external_dir.join("Red.ini");
+    std::fs::write(&external_path, b"[Rainmeter]\n")?;
+    let external = rainmeter_window::RainmeterWindow::create(&external_path.to_string_lossy())?;
+    let mut skin = crate::skin::Skin::load(&path)?;
+    skin.measures.validate_plugins()?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    skin.tick(clock)?;
+    let values = &skin.measures.values;
+    assert_eq!(values["status"].value, 1.);
+    assert_eq!(values["status"].text.as_deref(), Some("Blue.ini"));
+    assert_eq!(values["external"].value, 1.);
+    assert_eq!(values["external"].text.as_deref(), Some("Red.ini"));
+    assert_eq!(values["externalconfig"].value, 1.);
+    assert_eq!(
+        values["externalconfig"].text.as_deref(),
+        Some(r"suite\other")
+    );
+    assert_eq!(values["externalcount"].value, 2.);
+    assert_eq!(values["missingcount"].value, -1.);
+    assert_eq!(values["check"].value, 3.);
+    assert_eq!(skin.layers[0].text, "Blue.ini|1|1");
+
+    external.show();
+    skin.tick(clock)?;
+    assert_eq!(skin.layers[0].text, "Blue.ini|1|-1");
+
+    external.hide();
+    skin.tick(clock)?;
+    assert_eq!(skin.layers[0].text, "Blue.ini|1|1");
+    Ok(())
+}
+
+#[test]
 fn an_unassigned_disk_slot_reports_removed_without_querying_the_current_drive() -> Result<()> {
     let ini = Ini::parse(b"[Variables]\nDisk=\n[Type]\nMeasure=FreeDiskSpace\nDrive=#Disk#:\nType=1\n[Space]\nMeasure=FreeDiskSpace\nDrive=#Disk#:")?;
     let mut measures = Measures::parse(&ini)?;
@@ -1583,4 +1663,99 @@ OutputType=ANSI
     assert!(start.elapsed() < std::time::Duration::from_secs(3));
     measures.receive_run(&ini, "killed", &job, result)?;
     Ok(())
+}
+
+mod rainmeter_window {
+    use anyhow::Result;
+    use windows::{
+        Win32::{
+            Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_HIDE, SW_SHOWNA,
+                ShowWindow, UnregisterClassW, WNDCLASSW, WS_POPUP,
+            },
+        },
+        core::PCWSTR,
+    };
+
+    pub(super) struct RainmeterWindow {
+        hwnd: HWND,
+        instance: HINSTANCE,
+        class: Vec<u16>,
+        registered: bool,
+    }
+
+    unsafe extern "system" fn window_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // SAFETY: unhandled messages are forwarded for a live window created by this test.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    impl RainmeterWindow {
+        pub(super) fn create(title: &str) -> Result<Self> {
+            let class: Vec<u16> = "RainmeterMeterWindow\0".encode_utf16().collect();
+            let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: requests the module handle for the current executable.
+            let module = unsafe { GetModuleHandleW(PCWSTR::null())? };
+            let instance = HINSTANCE::from(module);
+            let window_class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: PCWSTR(class.as_ptr()),
+                ..Default::default()
+            };
+            // SAFETY: the class name and window procedure remain valid for the process lifetime.
+            let atom = unsafe { RegisterClassW(&window_class) };
+            // SAFETY: the class is registered and the window is destroyed in `Drop`.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    Default::default(),
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    Some(instance),
+                    None,
+                )?
+            };
+            Ok(Self {
+                hwnd,
+                instance,
+                class,
+                registered: atom != 0,
+            })
+        }
+
+        pub(super) fn show(&self) {
+            // SAFETY: hwnd is a live window created by this test.
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNA) };
+        }
+
+        pub(super) fn hide(&self) {
+            // SAFETY: hwnd is a live window created by this test.
+            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        }
+    }
+
+    impl Drop for RainmeterWindow {
+        fn drop(&mut self) {
+            // SAFETY: this test owns the window and class created in `create`.
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+                if self.registered {
+                    let _ = UnregisterClassW(PCWSTR(self.class.as_ptr()), Some(self.instance));
+                }
+            }
+        }
+    }
 }

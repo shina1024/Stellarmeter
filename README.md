@@ -88,7 +88,7 @@ cargo run -- --allow-script examples/Calendar.ini
 
 - **Lua** — Lua 5.1 を使用します。LuaJIT 固有の機能、`io.popen`、`os.execute`、`package`、`debug` は未対応です。ファイル操作は `#ROOTCONFIGPATH#` 配下に限ります。`ScriptFile` と `dofile` は各 1 MiB 以下、メモリは環境ごとに 16 MiB までです。命令数や実行時間の上限を超えると中断します。
 - **外部 DLL** — `Plugin` は読み込み時に確定し、`!SetOption` では切り替えられません。DLL の読み込みに失敗すると通常表示ではエラーを記録して他の更新を続けます。内蔵実装と外部 DLL の動作は一致しない場合があります。
-- **ConfigActive・Chameleon** — ConfigActive が認識するのは同じプロセスのスキンです。内蔵の Chameleon は静止壁紙またはローカル画像を使い、モニター配置やウィンドウ位置に応じた切り抜き補正は行いません。
+- **ConfigActive・Chameleon** — ConfigActive は現在のスキンと同じスキンフォルダにある Stellarmeter と Rainmeter のスキンを認識します。内蔵の Chameleon は静止壁紙またはローカル画像を使い、モニター配置やウィンドウ位置に応じた切り抜き補正は行いません。
 - **メディア連携** — Windows／Spotify（SMTC）ではファイル名、年、評価、音量を取得できず、評価・音量の変更やプレーヤーの起動・終了もできません。iTunes は今回の互換性評価の対象外です。
 
 #### ファイル・通信・実行上限
