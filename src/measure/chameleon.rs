@@ -15,11 +15,22 @@ use std::{
 use windows::{
     Wdk::System::SystemServices::RtlGetVersion,
     Win32::{
+        Graphics::Gdi::{
+            BI_BITFIELDS, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap,
+            CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HDC,
+            RGBQUAD, ReleaseDC, SRCCOPY, SelectObject,
+        },
         System::{
             Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
             SystemInformation::OSVERSIONINFOW,
         },
-        UI::Shell::{DesktopWallpaper, IDesktopWallpaper},
+        UI::{
+            Shell::{DesktopWallpaper, IDesktopWallpaper},
+            WindowsAndMessaging::{
+                GetShellWindow, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            },
+        },
     },
     core::{PCWSTR, PWSTR},
 };
@@ -585,6 +596,290 @@ fn windows_11_24h2_or_greater() -> bool {
     })
 }
 
+#[repr(C)]
+struct DibInfo {
+    header: BITMAPINFOHEADER,
+    colors: [RGBQUAD; 256],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CaptureLayout {
+    source_x: i32,
+    source_y: i32,
+    width: i32,
+    height: i32,
+    crop: [i64; 4],
+    context: Option<[i64; 4]>,
+}
+
+fn virtual_screen() -> Area {
+    // SAFETY: GetSystemMetrics takes no pointers and returns global desktop metrics.
+    unsafe {
+        Area {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            w: GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        }
+    }
+}
+
+fn desktop_capture_layout(
+    monitor: Area,
+    crop: [i32; 4],
+    context: [i32; 4],
+    skin: Option<Area>,
+    context_aware: bool,
+    virtual_screen: Area,
+) -> Option<CaptureLayout> {
+    let custom_crop = crop != [0, 0, CROP_MAX, CROP_MAX];
+    let [cx, cy, cw, ch] = context.map(i64::from);
+    let custom_context = cx != 0 || cy != 0 || cx + cw != 0 || cy + ch != 0;
+    let (source_x, source_y, width, height) = if custom_crop {
+        (0, 0, virtual_screen.w, virtual_screen.h)
+    } else {
+        (
+            monitor.x - virtual_screen.x,
+            monitor.y - virtual_screen.y,
+            monitor.w,
+            monitor.h,
+        )
+    };
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let crop = if custom_crop {
+        let [x, y, w, h] = crop.map(i64::from);
+        let x_ref = i64::from(virtual_screen.x);
+        let y_ref = i64::from(virtual_screen.y);
+        [x - x_ref, y - y_ref, x + w - x_ref, y + h - y_ref]
+    } else {
+        [0, 0, i64::from(width), i64::from(height)]
+    };
+    let context = if context_aware {
+        let rect = if custom_context {
+            let [x, y, w, h] = context.map(i64::from);
+            let x_ref = i64::from(virtual_screen.x);
+            let y_ref = i64::from(virtual_screen.y);
+            Some([x - x_ref, y - y_ref, x + w - x_ref, y + h - y_ref])
+        } else {
+            skin.map(|skin| {
+                let [x, y, w, h] = [skin.x, skin.y, skin.w, skin.h].map(i64::from);
+                let (x_ref, y_ref) = if custom_crop {
+                    (i64::from(virtual_screen.x), i64::from(virtual_screen.y))
+                } else {
+                    (i64::from(monitor.x), i64::from(monitor.y))
+                };
+                [x - x_ref, y - y_ref, x + w - x_ref, y + h - y_ref]
+            })
+        };
+        rect.map(|mut rect| {
+            rect[0] = rect[0].max(0);
+            rect[1] = rect[1].max(0);
+            rect
+        })
+    } else {
+        None
+    };
+    Some(CaptureLayout {
+        source_x,
+        source_y,
+        width,
+        height,
+        crop,
+        context,
+    })
+}
+
+fn decode_dib(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    bit_count: u16,
+    compression: u32,
+    masks: [u32; 3],
+    top_down: bool,
+) -> Option<image::RgbaImage> {
+    if width == 0 || height == 0 || !matches!(bit_count, 16 | 24 | 32) {
+        return None;
+    }
+    let pixel_bytes = usize::from(bit_count / 8);
+    let row_bits = (width as usize).checked_mul(usize::from(bit_count))?;
+    let stride = row_bits.checked_add(31)?.checked_div(32)?.checked_mul(4)?;
+    let required = stride.checked_mul(height as usize)?;
+    if data.len() < required {
+        return None;
+    }
+    let (mut r_mask, mut g_mask, mut b_mask) = (0xFFu32, 0xFFu32, 0xFFu32);
+    let (mut r_shift, mut g_shift, mut b_shift) = (16u32, 8u32, 0u32);
+    if compression == BI_BITFIELDS.0 {
+        let shift = |mask: u32| -> Option<(u32, u32)> {
+            if mask == 0 {
+                return None;
+            }
+            let shift = mask.trailing_zeros();
+            Some((mask >> shift, shift))
+        };
+        (r_mask, r_shift) = shift(masks[0])?;
+        (g_mask, g_shift) = shift(masks[1])?;
+        (b_mask, b_shift) = shift(masks[2])?;
+    } else if pixel_bytes == 2 {
+        r_mask = 0x1F;
+        g_mask = 0x1F;
+        b_mask = 0x1F;
+        r_shift = 10;
+        g_shift = 5;
+        b_shift = 0;
+    }
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    let mut out = vec![0u8; pixels.checked_mul(4)?];
+    for y in 0..height as usize {
+        let source_row = if top_down { y } else { height as usize - 1 - y };
+        let row = &data[source_row * stride..source_row * stride + stride];
+        for x in 0..width as usize {
+            let at = x * pixel_bytes;
+            let pixel = match pixel_bytes {
+                2 => u32::from(u16::from_le_bytes([row[at], row[at + 1]])),
+                3 => u32::from_le_bytes([row[at], row[at + 1], row[at + 2], 0]),
+                4 => u32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]]),
+                _ => return None,
+            };
+            let r = ((pixel >> r_shift) & r_mask) as u8;
+            let g = ((pixel >> g_shift) & g_mask) as u8;
+            let b = ((pixel >> b_shift) & b_mask) as u8;
+            let out_at = (y * width as usize + x) * 4;
+            out[out_at..out_at + 4].copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+    image::RgbaImage::from_raw(width, height, out)
+}
+
+fn capture_bitmap(
+    source: HDC,
+    source_x: i32,
+    source_y: i32,
+    width: i32,
+    height: i32,
+) -> Option<image::RgbaImage> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let mut info = DibInfo {
+        header: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            ..Default::default()
+        },
+        colors: [RGBQUAD::default(); 256],
+    };
+    let info_ptr = std::ptr::from_mut(&mut info).cast::<BITMAPINFO>();
+    let mut bits = Vec::new();
+    // SAFETY: all GDI handles are created on this thread and released exactly once on every path.
+    // The bitmap is deselected before reading or deleting it, and the DIB buffer is sized from the
+    // dimensions returned by GetDIBits.
+    unsafe {
+        let dc = CreateCompatibleDC(Some(source));
+        if dc.is_invalid() {
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(source, width, height);
+        if bitmap.is_invalid() {
+            let _ = DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, bitmap.into());
+        if old.is_invalid() {
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            return None;
+        }
+        let copied = BitBlt(
+            dc,
+            0,
+            0,
+            width,
+            height,
+            Some(source),
+            source_x,
+            source_y,
+            SRCCOPY,
+        );
+        SelectObject(dc, old);
+        let result = (|| {
+            copied.ok()?;
+            GetDIBits(dc, bitmap, 0, height as u32, None, info_ptr, DIB_RGB_COLORS);
+            let bmp_width = info.header.biWidth;
+            let bmp_height = info.header.biHeight;
+            let bit_count = info.header.biBitCount;
+            if bmp_width <= 0 || bmp_height == 0 || !matches!(bit_count, 16 | 24 | 32) {
+                return None;
+            }
+            let row_bits = (bmp_width as usize).checked_mul(usize::from(bit_count))?;
+            let stride = row_bits.checked_add(31)?.checked_div(32)?.checked_mul(4)?;
+            let height = bmp_height.unsigned_abs();
+            let size = stride.checked_mul(height as usize)?;
+            let allocated = size.max(info.header.biSizeImage as usize);
+            bits.resize(allocated, 0);
+            let lines = GetDIBits(
+                dc,
+                bitmap,
+                0,
+                height,
+                Some(bits.as_mut_ptr().cast()),
+                info_ptr,
+                DIB_RGB_COLORS,
+            );
+            if lines != height as i32 {
+                return None;
+            }
+            let mask = |color: RGBQUAD| {
+                u32::from_le_bytes([
+                    color.rgbBlue,
+                    color.rgbGreen,
+                    color.rgbRed,
+                    color.rgbReserved,
+                ])
+            };
+            decode_dib(
+                &bits,
+                bmp_width as u32,
+                height,
+                bit_count,
+                info.header.biCompression,
+                [
+                    mask(info.colors[0]),
+                    mask(info.colors[1]),
+                    mask(info.colors[2]),
+                ],
+                bmp_height < 0,
+            )
+        })();
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        result
+    }
+}
+
+fn capture_desktop(layout: &CaptureLayout) -> Option<image::RgbaImage> {
+    // SAFETY: GetShellWindow returns the current shell's window, and the screen DC is released on
+    // this thread after capture_bitmap returns.
+    unsafe {
+        let shell = GetShellWindow();
+        let screen = GetDC(Some(shell));
+        if screen.is_invalid() {
+            return None;
+        }
+        let image = capture_bitmap(
+            screen,
+            layout.source_x,
+            layout.source_y,
+            layout.width,
+            layout.height,
+        );
+        let _ = ReleaseDC(Some(shell), screen);
+        image
+    }
+}
+
 struct TaskString(PWSTR);
 
 impl TaskString {
@@ -676,12 +971,12 @@ impl Image {
             .flatten()
             .filter(|info| info.is_file())
             .and_then(|info| info.modified().ok());
-        let context_skin =
-            if self.kind == Kind::Desktop && self.context_aware && !windows_11_24h2_or_greater() {
-                skin
-            } else {
-                None
-            };
+        let legacy_desktop = self.kind == Kind::Desktop && !windows_11_24h2_or_greater();
+        let context_skin = if legacy_desktop && self.context_aware && !self.custom_context() {
+            skin
+        } else {
+            None
+        };
         let key = CacheKey {
             path: path.clone(),
             modified,
@@ -698,18 +993,23 @@ impl Image {
             return Arc::clone(palette);
         }
         let palette = if modified.is_some() {
-            let (image, icon) = match decode_file(&path) {
-                Some(image) => (image, self.icon),
-                None => match shell_icon(&path) {
-                    Some(image) => (image, true),
-                    None => {
-                        self.cached = None;
-                        return Arc::new(Palette::fallback(self.fallback));
-                    }
-                },
-            };
-            self.palette(&image, monitor, skin, icon)
-                .unwrap_or_else(|| Palette::fallback(self.fallback))
+            if legacy_desktop {
+                self.sample_desktop(monitor, skin)
+                    .unwrap_or_else(|| Palette::fallback(self.fallback))
+            } else {
+                let (image, icon) = match decode_file(&path) {
+                    Some(image) => (image, self.icon),
+                    None => match shell_icon(&path) {
+                        Some(image) => (image, true),
+                        None => {
+                            self.cached = None;
+                            return Arc::new(Palette::fallback(self.fallback));
+                        }
+                    },
+                };
+                self.palette(&image, monitor, icon)
+                    .unwrap_or_else(|| Palette::fallback(self.fallback))
+            }
         } else {
             Palette::fallback(self.fallback)
         };
@@ -722,7 +1022,6 @@ impl Image {
         &self,
         image: &image::RgbaImage,
         monitor: Option<Area>,
-        skin: Option<Area>,
         icon: bool,
     ) -> Option<Palette> {
         let width = i64::from(image.width());
@@ -740,39 +1039,31 @@ impl Image {
         }
         let mut palette = Palette::sample_rect(image, crop, icon)?;
         if self.kind == Kind::Desktop && self.context_aware {
-            let average = if windows_11_24h2_or_greater() {
-                [0.; 3]
-            } else {
-                self.context_average(image, monitor, skin)
-                    .unwrap_or([0.; 3])
-            };
-            palette.apply_context_average(average);
+            palette.apply_context_average([0.; 3]);
         }
         Some(palette)
     }
 
-    fn context_average(
-        &self,
-        image: &image::RgbaImage,
-        monitor: Option<Area>,
-        skin: Option<Area>,
-    ) -> Option<[f32; 3]> {
+    fn sample_desktop(&self, monitor: Option<Area>, skin: Option<Area>) -> Option<Palette> {
         let monitor = monitor?;
-        let mut context = if self.custom_context() {
-            let [x, y, w, h] = self.context.map(i64::from);
-            [x, y, x + w, y + h]
-        } else {
-            let skin = skin?;
-            let [x, y, w, h] = [skin.x, skin.y, skin.w, skin.h].map(i64::from);
-            [x, y, x + w, y + h]
-        };
-        context = scale_to_monitor(
-            context,
-            i64::from(image.width()),
-            i64::from(image.height()),
+        let layout = desktop_capture_layout(
             monitor,
-        );
-        Palette::average_rect(image, context)
+            self.crop,
+            self.context,
+            skin,
+            self.context_aware,
+            virtual_screen(),
+        )?;
+        let image = capture_desktop(&layout)?;
+        let mut palette = Palette::sample_rect(&image, layout.crop, false)?;
+        if self.context_aware {
+            let average = layout
+                .context
+                .and_then(|rect| Palette::average_rect(&image, rect))
+                .unwrap_or([0.; 3]);
+            palette.apply_context_average(average);
+        }
+        Some(palette)
     }
 }
 
@@ -867,6 +1158,168 @@ mod tests {
             scale_to_monitor([-1920, 0, -960, 1080], 2560, 1440, monitor),
             [0, 0, 1280, 1440]
         );
+    }
+
+    #[test]
+    fn desktop_capture_layout_matches_chameleon_coordinates() {
+        let virtual_screen = Area {
+            x: -1920,
+            y: 0,
+            w: 3840,
+            h: 1080,
+        };
+        let monitor = Area {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let skin = Area {
+            x: 100,
+            y: 50,
+            w: 200,
+            h: 100,
+        };
+        let default_layout = desktop_capture_layout(
+            monitor,
+            [0, 0, CROP_MAX, CROP_MAX],
+            [0, 0, 0, 0],
+            Some(skin),
+            true,
+            virtual_screen,
+        )
+        .unwrap();
+        assert_eq!(
+            default_layout,
+            CaptureLayout {
+                source_x: 1920,
+                source_y: 0,
+                width: 1920,
+                height: 1080,
+                crop: [0, 0, 1920, 1080],
+                context: Some([100, 50, 300, 150]),
+            }
+        );
+
+        let custom_crop = desktop_capture_layout(
+            monitor,
+            [100, 50, 200, 100],
+            [0, 0, 0, 0],
+            Some(skin),
+            true,
+            virtual_screen,
+        )
+        .unwrap();
+        assert_eq!(
+            custom_crop,
+            CaptureLayout {
+                source_x: 0,
+                source_y: 0,
+                width: 3840,
+                height: 1080,
+                crop: [2020, 50, 2220, 150],
+                context: Some([2020, 50, 2220, 150]),
+            }
+        );
+
+        let custom_context = desktop_capture_layout(
+            monitor,
+            [0, 0, CROP_MAX, CROP_MAX],
+            [100, 50, 200, 100],
+            Some(skin),
+            true,
+            virtual_screen,
+        )
+        .unwrap();
+        assert_eq!(custom_context.context, Some([2020, 50, 2220, 150]));
+
+        let clamped = desktop_capture_layout(
+            monitor,
+            [0, 0, CROP_MAX, CROP_MAX],
+            [0, 0, 0, 0],
+            Some(Area {
+                x: -500,
+                y: -200,
+                w: 700,
+                h: 300,
+            }),
+            true,
+            virtual_screen,
+        )
+        .unwrap();
+        assert_eq!(clamped.context, Some([0, 0, 200, 100]));
+    }
+
+    #[test]
+    fn decode_dib_handles_masks_row_padding_and_bottom_up_rows() {
+        let top_down = [1, 2, 3, 255, 4, 5, 6, 255];
+        let image = decode_dib(&top_down, 2, 1, 32, 0, [0; 3], true).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [3, 2, 1, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [6, 5, 4, 255]);
+
+        let bottom_up = [
+            90, 80, 70, 120, 110, 100, 0, 0, 30, 20, 10, 60, 50, 40, 0, 0,
+        ];
+        let image = decode_dib(&bottom_up, 2, 2, 24, 0, [0; 3], false).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [40, 50, 60, 255]);
+        assert_eq!(image.get_pixel(0, 1).0, [70, 80, 90, 255]);
+        assert_eq!(image.get_pixel(1, 1).0, [100, 110, 120, 255]);
+
+        let rgb555 = [0x00, 0x7C, 0x1F, 0x00];
+        let image = decode_dib(&rgb555, 2, 1, 16, 0, [0; 3], true).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [31, 0, 0, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [0, 0, 31, 255]);
+
+        let bitfields = [10, 20, 30, 255];
+        let image = decode_dib(
+            &bitfields,
+            1,
+            1,
+            32,
+            BI_BITFIELDS.0,
+            [0x0000_00FF, 0x0000_FF00, 0x00FF_0000],
+            true,
+        )
+        .unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn capture_bitmap_reads_pixels_through_gdi() -> anyhow::Result<()> {
+        use windows::Win32::{
+            Foundation::COLORREF,
+            Graphics::Gdi::{CreateBitmap, SetPixel},
+        };
+
+        // SAFETY: only this test owns the memory DC and its bitmap, which is deselected before deletion.
+        let image = unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bitmap = CreateBitmap(5, 5, 1, 32, None);
+            let old = SelectObject(dc, bitmap.into());
+            for y in 0..5 {
+                for x in 0..5 {
+                    let r = x * 40;
+                    let g = y * 50;
+                    SetPixel(
+                        dc,
+                        x,
+                        y,
+                        COLORREF((7u32 << 16) | (g as u32) << 8 | r as u32),
+                    );
+                }
+            }
+            let result = capture_bitmap(dc, 1, 1, 3, 2);
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            result
+        }
+        .context("bitmap capture failed")?;
+        assert_eq!(image.dimensions(), (3, 2));
+        assert_eq!(image.get_pixel(0, 0).0, [40, 50, 7, 255]);
+        assert_eq!(image.get_pixel(2, 1).0, [120, 100, 7, 255]);
+        Ok(())
     }
 
     #[test]

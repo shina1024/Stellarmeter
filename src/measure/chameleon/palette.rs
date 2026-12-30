@@ -175,6 +175,11 @@ impl Palette {
     pub fn average_rect(image: &RgbaImage, rect: [i64; 4]) -> Option<Color> {
         let image_w = i64::from(image.width());
         let image_h = i64::from(image.height());
+        let rect = if rect[0] > image_w || rect[1] > image_h {
+            [0, 0, image_w, image_h]
+        } else {
+            rect
+        };
         let left = rect[0].clamp(0, image_w);
         let top = rect[1].clamp(0, image_h);
         let right = rect[2].clamp(left, image_w);
