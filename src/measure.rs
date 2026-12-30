@@ -293,13 +293,20 @@ impl Measure {
             "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
             "audiolevel" => Source::AudioLevel(audio_level::AudioLevel::parse(opts, section_name)?),
-            "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts)?),
+            "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts, section_name)?),
             "cpu" => {
                 let n = opts
                     .get("processor")
                     .map_or(0, |raw| string::read_int(raw, 0));
                 let count = crate::metrics::cpu_count().unwrap_or(0);
                 let index = usize::try_from(n).ok().filter(|n| *n <= count);
+                if index.is_none() {
+                    crate::debug::push_log(
+                        "Warning",
+                        section_name.to_owned(),
+                        format!("CPU: Processor={n} is not valid"),
+                    );
+                }
                 Source::Cpu(Cpu::new(index.unwrap_or(0)))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
@@ -342,7 +349,7 @@ impl Measure {
             }
             "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts, section_name)?),
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
-            "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts)?),
+            "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts, section_name)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)),
             "physicalmemory" => Source::Ram {
                 total: crate::section::enabled(opts, "total"),

@@ -40,26 +40,25 @@ pub struct SpeedFan {
 }
 
 impl SpeedFan {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let raw_type = opts
-            .get("speedfantype")
-            .map(|value| value.to_ascii_lowercase());
-        let (kind, scale) = match raw_type.as_deref() {
-            Some("fan") => (Kind::Fan, Scale::Celsius),
-            Some("voltage") => (Kind::Voltage, Scale::Celsius),
-            Some("temperature") | None => {
-                let scale = match opts
-                    .get("speedfanscale")
-                    .map(|value| value.to_ascii_lowercase())
-                    .as_deref()
-                {
-                    Some("f") => Scale::Fahrenheit,
-                    Some("k") => Scale::Kelvin,
-                    _ => Scale::Celsius,
-                };
-                (Kind::Temperature, scale)
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let (kind, scale) = match opts.get("speedfantype") {
+            Some(raw) if raw.trim().eq_ignore_ascii_case("temperature") => {
+                (Kind::Temperature, parse_scale(opts, source))
             }
-            Some(_) => (Kind::Temperature, Scale::Celsius),
+            Some(raw) if raw.trim().eq_ignore_ascii_case("fan") => (Kind::Fan, Scale::Celsius),
+            Some(raw) if raw.trim().eq_ignore_ascii_case("voltage") => {
+                (Kind::Voltage, Scale::Celsius)
+            }
+            Some(raw) => {
+                let raw = raw.trim();
+                crate::debug::push_log(
+                    "Error",
+                    source.to_owned(),
+                    format!("SpeedFan: SpeedFanType={raw} is not valid"),
+                );
+                (Kind::Temperature, Scale::Celsius)
+            }
+            None => (Kind::Temperature, parse_scale(opts, source)),
         };
         let number = opts
             .get("speedfannumber")
@@ -78,6 +77,27 @@ impl SpeedFan {
             return 0.0;
         };
         value(self.kind, self.scale, self.number, &data)
+    }
+}
+
+fn parse_scale(opts: &Options, source: &str) -> Scale {
+    let Some(raw) = opts.get("speedfanscale") else {
+        return Scale::Celsius;
+    };
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("c") {
+        Scale::Celsius
+    } else if raw.eq_ignore_ascii_case("f") {
+        Scale::Fahrenheit
+    } else if raw.eq_ignore_ascii_case("k") {
+        Scale::Kelvin
+    } else {
+        crate::debug::push_log(
+            "Error",
+            source.to_owned(),
+            format!("SpeedFan: SpeedFanScale={raw} is not valid"),
+        );
+        Scale::Celsius
     }
 }
 
@@ -156,15 +176,18 @@ mod tests {
 
     #[test]
     fn speedfan_parses_types_scales_and_numbers() {
-        let defaults = SpeedFan::parse(&Options::new()).unwrap();
+        let defaults = SpeedFan::parse(&Options::new(), "SpeedFan").unwrap();
         assert_eq!(defaults.kind, Kind::Temperature);
         assert_eq!(defaults.scale, Scale::Celsius);
         assert_eq!(defaults.number, 0);
 
-        let fan = SpeedFan::parse(&Options::from([
-            ("speedfantype".into(), "FAN".into()),
-            ("speedfannumber".into(), "3".into()),
-        ]))
+        let fan = SpeedFan::parse(
+            &Options::from([
+                ("speedfantype".into(), "FAN".into()),
+                ("speedfannumber".into(), "3".into()),
+            ]),
+            "SpeedFan",
+        )
         .unwrap();
         assert_eq!(fan.kind, Kind::Fan);
         assert_eq!(fan.number, 3);
@@ -175,21 +198,96 @@ mod tests {
             ("K", Scale::Kelvin),
             ("invalid", Scale::Celsius),
         ] {
-            let measure = SpeedFan::parse(&Options::from([
-                ("speedfantype".into(), "Temperature".into()),
-                ("speedfanscale".into(), value.into()),
-            ]))
+            let measure = SpeedFan::parse(
+                &Options::from([
+                    ("speedfantype".into(), "Temperature".into()),
+                    ("speedfanscale".into(), value.into()),
+                ]),
+                "SpeedFan",
+            )
             .unwrap();
             assert_eq!(measure.scale, expected);
         }
 
-        let invalid_type = SpeedFan::parse(&Options::from([
-            ("speedfantype".into(), "invalid".into()),
-            ("speedfanscale".into(), "F".into()),
-        ]))
+        let invalid_type = SpeedFan::parse(
+            &Options::from([
+                ("speedfantype".into(), "invalid".into()),
+                ("speedfanscale".into(), "F".into()),
+            ]),
+            "SpeedFan",
+        )
         .unwrap();
         assert_eq!(invalid_type.kind, Kind::Temperature);
         assert_eq!(invalid_type.scale, Scale::Celsius);
+    }
+
+    #[test]
+    fn speedfan_invalid_options_fall_back_and_log() -> Result<()> {
+        let invalid_type = SpeedFan::parse(
+            &Options::from([("speedfantype".into(), "Bogus".into())]),
+            "speedfan-type-validation-test",
+        )?;
+        assert_eq!(invalid_type.kind, Kind::Temperature);
+        assert_eq!(invalid_type.scale, Scale::Celsius);
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "speedfan-type-validation-test"
+                && message == "SpeedFan: SpeedFanType=Bogus is not valid"
+        }));
+
+        let invalid_scale = SpeedFan::parse(
+            &Options::from([
+                ("speedfantype".into(), "Temperature".into()),
+                ("speedfanscale".into(), "Bogus".into()),
+            ]),
+            "speedfan-scale-validation-test",
+        )?;
+        assert_eq!(invalid_scale.scale, Scale::Celsius);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "speedfan-scale-validation-test"
+                        && message == "SpeedFan: SpeedFanScale=Bogus is not valid"
+                })
+        );
+
+        let fan = SpeedFan::parse(
+            &Options::from([
+                ("speedfantype".into(), "Fan".into()),
+                ("speedfanscale".into(), "Bogus".into()),
+            ]),
+            "speedfan-fan-validation-test",
+        )?;
+        assert_eq!(fan.kind, Kind::Fan);
+        assert!(
+            !crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, _)| { source == "speedfan-fan-validation-test" })
+        );
+
+        let empty_type = SpeedFan::parse(
+            &Options::from([("speedfantype".into(), "".into())]),
+            "speedfan-empty-type-validation-test",
+        )?;
+        assert_eq!(empty_type.kind, Kind::Temperature);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "speedfan-empty-type-validation-test"
+                        && message == "SpeedFan: SpeedFanType= is not valid"
+                })
+        );
+
+        let default = SpeedFan::parse(&Options::new(), "speedfan-default-validation-test")?;
+        assert_eq!(default.scale, Scale::Celsius);
+        assert!(
+            !crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, _)| { source == "speedfan-default-validation-test" })
+        );
+        Ok(())
     }
 
     #[test]

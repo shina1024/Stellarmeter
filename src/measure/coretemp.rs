@@ -107,25 +107,35 @@ pub struct CoreTemp {
 }
 
 impl CoreTemp {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let kind = match opts
-            .get("coretemptype")
-            .map(|value| value.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("maxtemperature") => Kind::MaxTemperature,
-            Some("tjmax") => Kind::TjMax,
-            Some("load") => Kind::Load,
-            Some("vid") => Kind::Vid,
-            Some("cpuspeed") => Kind::CpuSpeed,
-            Some("busspeed") => Kind::BusSpeed,
-            Some("busmultiplier") => Kind::BusMultiplier,
-            Some("cpuname") => Kind::CpuName,
-            Some("corespeed") => Kind::CoreSpeed,
-            Some("corebusmultiplier") => Kind::CoreBusMultiplier,
-            Some("tdp") => Kind::Tdp,
-            Some("power") => Kind::Power,
-            _ => Kind::Temperature,
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let kind = match opts.get("coretemptype") {
+            None => Kind::Temperature,
+            Some(raw) => {
+                let raw = raw.trim();
+                match raw.to_ascii_lowercase().as_str() {
+                    "temperature" => Kind::Temperature,
+                    "maxtemperature" => Kind::MaxTemperature,
+                    "tjmax" => Kind::TjMax,
+                    "load" => Kind::Load,
+                    "vid" => Kind::Vid,
+                    "cpuspeed" => Kind::CpuSpeed,
+                    "busspeed" => Kind::BusSpeed,
+                    "busmultiplier" => Kind::BusMultiplier,
+                    "cpuname" => Kind::CpuName,
+                    "corespeed" => Kind::CoreSpeed,
+                    "corebusmultiplier" => Kind::CoreBusMultiplier,
+                    "tdp" => Kind::Tdp,
+                    "power" => Kind::Power,
+                    _ => {
+                        crate::debug::push_log(
+                            "Warning",
+                            source.to_owned(),
+                            format!("CoreTemp: CoreTempType={raw} is not valid"),
+                        );
+                        Kind::Temperature
+                    }
+                }
+            }
         };
         let index = opts
             .get("coretempindex")
@@ -275,7 +285,7 @@ mod tests {
 
     #[test]
     fn coretemp_parses_types_and_defaults_to_temperature() {
-        let defaults = CoreTemp::parse(&Options::new()).unwrap();
+        let defaults = CoreTemp::parse(&Options::new(), "CoreTemp").unwrap();
         assert_eq!(defaults.kind, Kind::Temperature);
         assert_eq!(defaults.index, 0);
 
@@ -299,10 +309,48 @@ mod tests {
                 ("coretemptype".into(), value.into()),
                 ("coretempindex".into(), "2".into()),
             ]);
-            let measure = CoreTemp::parse(&opts).unwrap();
+            let measure = CoreTemp::parse(&opts, "CoreTemp").unwrap();
             assert_eq!(measure.kind, expected);
             assert_eq!(measure.index, 2);
         }
+    }
+
+    #[test]
+    fn coretemp_invalid_type_falls_back_and_logs() {
+        let invalid = CoreTemp::parse(
+            &Options::from([("coretemptype".into(), "Bogus".into())]),
+            "coretemp-validation-test",
+        )
+        .unwrap();
+        assert_eq!(invalid.kind, Kind::Temperature);
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "coretemp-validation-test"
+                && message == "CoreTemp: CoreTempType=Bogus is not valid"
+        }));
+
+        let empty = CoreTemp::parse(
+            &Options::from([("coretemptype".into(), "".into())]),
+            "coretemp-empty-validation-test",
+        )
+        .unwrap();
+        assert_eq!(empty.kind, Kind::Temperature);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "coretemp-empty-validation-test"
+                        && message == "CoreTemp: CoreTempType= is not valid"
+                })
+        );
+
+        let absent = CoreTemp::parse(&Options::new(), "coretemp-default-validation-test").unwrap();
+        assert_eq!(absent.kind, Kind::Temperature);
+        assert!(
+            !crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, _)| { source == "coretemp-default-validation-test" })
+        );
     }
 
     #[test]

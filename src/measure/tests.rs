@@ -55,6 +55,39 @@ AverageSize=2
 }
 
 #[test]
+fn cpu_invalid_processor_falls_back_and_logs() -> Result<()> {
+    for (value, source) in [
+        ("-1", "cpu-negative-validation-test"),
+        ("2147483647", "cpu-large-validation-test"),
+    ] {
+        let opts = Options::from([
+            ("measure".into(), "CPU".into()),
+            ("processor".into(), value.into()),
+        ]);
+        let measure = Measure::parse_in(&opts, source)?;
+        assert!(matches!(measure.source, Source::Cpu(_)));
+        let expected = format!("CPU: Processor={value} is not valid");
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(entry_source, message)| { entry_source == source && message == &expected })
+        );
+    }
+
+    let valid = Measure::parse_in(
+        &Options::from([("measure".into(), "CPU".into())]),
+        "cpu-default-validation-test",
+    )?;
+    assert!(matches!(valid.source, Source::Cpu(_)));
+    assert!(
+        !crate::debug::test_log_entries()
+            .iter()
+            .any(|(source, _)| source == "cpu-default-validation-test")
+    );
+    Ok(())
+}
+
+#[test]
 fn legacy_itunes_measure_parses_command_and_default_artwork() -> Result<()> {
     let ini = Ini::parse(
         br#"
