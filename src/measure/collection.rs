@@ -1246,17 +1246,35 @@ impl Measures {
         let Source::Mouse(mouse) = &mut measure.source else {
             return Ok(None);
         };
-        let command = mouse.command(&section.name, action)?;
-        if matches!(
-            command,
-            crate::measure::MouseCommandResult::Capture(
-                crate::measure::MouseCaptureCommand::Start { .. }
-            )
-        ) && (section.enabled("paused") || section.enabled("disabled"))
+        Ok(Some(mouse.command(&section.name, action)?))
+    }
+
+    pub fn mouse_bang_command(
+        &mut self,
+        name: &str,
+        action: &str,
+    ) -> Result<Option<crate::measure::MouseCommandResult>> {
+        let Some((section, measure)) = self
+            .entries
+            .iter_mut()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(None);
+        };
+        let Source::Mouse(mouse) = &mut measure.source else {
+            crate::debug::push_log(
+                "Error",
+                name.to_owned(),
+                format!("Invalid bang for [{name}]"),
+            );
+            return Ok(Some(crate::measure::MouseCommandResult::Handled));
+        };
+        if action.eq_ignore_ascii_case("StartCapture")
+            && (section.enabled("paused") || section.enabled("disabled"))
         {
-            anyhow::bail!("Mouse measure [{}] is paused or disabled", section.name);
+            return Ok(Some(crate::measure::MouseCommandResult::Handled));
         }
-        Ok(Some(command))
+        Ok(Some(mouse.bang_command(&section.name, action)?))
     }
 
     pub fn mouse_capture_event(

@@ -46,6 +46,7 @@ pub enum Bang {
     Log(String, LogLevel),
     Command(String, String),
     NowPlaying(String, String),
+    Mouse(String, String),
     CommandGroup(String, String),
     CommandGroupMember(String, String),
     Audio(String, crate::measure::AudioAction),
@@ -394,7 +395,7 @@ impl Bang {
             };
             ensure!(args.len() <= 1, "too many arguments for !Mouse:{verb}");
             let target = args.first().copied().unwrap_or(current);
-            return Ok(Self::Command(target.to_ascii_lowercase(), action.into()));
+            return Ok(Self::Mouse(target.to_ascii_lowercase(), action.into()));
         }
         if let Some(verb) = command.strip_prefix("textedit:") {
             return textedit::parse(verb, args, current);
@@ -802,8 +803,7 @@ mod tests {
             ("!Mouse:StopCapture Pointer", "pointer", "StopCapture"),
             ("!Mouse:StopCapture", "current", "StopCapture"),
         ] {
-            let Bang::Command(name, action) = Bang::parse(command, "current", &values, &ini)?
-            else {
+            let Bang::Mouse(name, action) = Bang::parse(command, "current", &values, &ini)? else {
                 bail!("expected Mouse command for {command}");
             };
             assert_eq!(
@@ -823,7 +823,7 @@ mod tests {
         };
         assert_eq!(config, r"Suite\Clock");
         assert!(
-            matches!(*inner, Bang::Command(name, action) if name == "pointer" && action == "StartCapture")
+            matches!(*inner, Bang::Mouse(name, action) if name == "pointer" && action == "StartCapture")
         );
         Ok(())
     }

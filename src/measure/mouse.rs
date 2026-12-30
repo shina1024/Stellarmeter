@@ -1,5 +1,5 @@
 use crate::{ini::Options, meter::color};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::time::{Duration, Instant};
 
 const DEFAULT_DELAY: u32 = 16;
@@ -63,28 +63,42 @@ impl Mouse {
     }
 
     pub fn command(&mut self, name: &str, action: &str) -> Result<MouseCommandResult> {
-        match action.trim().to_ascii_lowercase().as_str() {
-            "start" => {
+        if self.require_dragging {
+            if action.eq_ignore_ascii_case("Start") {
                 self.dragging = true;
                 self.last_move = None;
-                Ok(MouseCommandResult::Handled)
+                return Ok(MouseCommandResult::Handled);
             }
-            "stop" => {
+            if action.eq_ignore_ascii_case("Stop") {
                 self.dragging = false;
                 self.last_move = None;
-                Ok(MouseCommandResult::Handled)
+                return Ok(MouseCommandResult::Handled);
             }
-            "startcapture" => Ok(MouseCommandResult::Capture(MouseCaptureCommand::Start {
+        }
+        crate::debug::push_log("Warning", name.to_owned(), "!CommandMeasure: Not supported");
+        Ok(MouseCommandResult::Handled)
+    }
+
+    pub fn bang_command(&mut self, name: &str, action: &str) -> Result<MouseCommandResult> {
+        if action.eq_ignore_ascii_case("StartCapture") {
+            return Ok(MouseCommandResult::Capture(MouseCaptureCommand::Start {
                 name: name.to_owned(),
                 overlay: self.capture_overlay_color,
                 cursor: self.capture_overlay_cursor.clone(),
                 relative_to_skin: self.relative_to_skin,
-            })),
-            "stopcapture" => Ok(MouseCommandResult::Capture(MouseCaptureCommand::Stop {
-                name: name.to_owned(),
-            })),
-            _ => bail!("unknown Mouse command {action}"),
+            }));
         }
+        if action.eq_ignore_ascii_case("StopCapture") {
+            return Ok(MouseCommandResult::Capture(MouseCaptureCommand::Stop {
+                name: name.to_owned(),
+            }));
+        }
+        crate::debug::push_log(
+            "Error",
+            name.to_owned(),
+            format!("Invalid Mouse bang: {action}"),
+        );
+        Ok(MouseCommandResult::Handled)
     }
 
     pub fn ready(&self) -> bool {
@@ -109,6 +123,7 @@ impl Mouse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::bail;
 
     #[test]
     fn mouse_parses_defaults_overrides_and_rainmeter_delay_fallbacks() -> Result<()> {
@@ -181,7 +196,10 @@ mod tests {
         ));
         assert!(!mouse.ready());
         assert!(!mouse.movement_ready(start + Duration::from_secs(1)));
-        assert!(mouse.command("Mouse", "unknown").is_err());
+        assert!(matches!(
+            mouse.command("Mouse", "unknown")?,
+            MouseCommandResult::Handled
+        ));
         Ok(())
     }
 
@@ -197,7 +215,7 @@ mod tests {
             overlay,
             cursor,
             relative_to_skin,
-        }) = mouse.command("Pointer", "StartCapture")?
+        }) = mouse.bang_command("Pointer", "StartCapture")?
         else {
             bail!("expected start capture");
         };
@@ -206,11 +224,15 @@ mod tests {
         assert_eq!(cursor, "CROSS");
         assert!(!relative_to_skin);
         let MouseCommandResult::Capture(MouseCaptureCommand::Stop { name }) =
-            mouse.command("Pointer", "StopCapture")?
+            mouse.bang_command("Pointer", "StopCapture")?
         else {
             bail!("expected stop capture");
         };
         assert_eq!(name, "Pointer");
+        assert!(matches!(
+            mouse.command("Pointer", "Start")?,
+            MouseCommandResult::Handled
+        ));
         Ok(())
     }
 }

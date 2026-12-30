@@ -1034,7 +1034,7 @@ X2MouseDragAction=[!SetVariable State x2]
 }
 
 #[test]
-fn mouse_capture_commands_require_active_measure_and_bypass_require_dragging() -> Result<()> {
+fn mouse_capture_bangs_require_active_measure_and_carry_options() -> Result<()> {
     let ini = Ini::parse(
         br#"
 [Active]
@@ -1061,7 +1061,7 @@ Disabled=1
         overlay,
         cursor,
         relative_to_skin,
-    })) = measures.mouse_command("active", "StartCapture")?
+    })) = measures.mouse_bang_command("active", "StartCapture")?
     else {
         bail!("expected start capture");
     };
@@ -1077,13 +1077,27 @@ Disabled=1
     assert_eq!(event.action, "[!SetVariable State captured]");
     assert!(!event.relative_to_skin);
     assert!(measures.mouse_capture_event("active", "right").is_none());
-    assert!(measures.mouse_command("paused", "StartCapture").is_err());
-    assert!(measures.mouse_command("disabled", "StartCapture").is_err());
     assert!(matches!(
-        measures.mouse_command("paused", "StopCapture")?,
+        measures.mouse_bang_command("paused", "StartCapture")?,
+        Some(MouseCommandResult::Handled)
+    ));
+    assert!(matches!(
+        measures.mouse_bang_command("disabled", "StartCapture")?,
+        Some(MouseCommandResult::Handled)
+    ));
+    assert!(matches!(
+        measures.mouse_bang_command("paused", "StopCapture")?,
         Some(MouseCommandResult::Capture(MouseCaptureCommand::Stop { name })) if name == "paused"
     ));
-    assert!(measures.mouse_command("missing", "StartCapture")?.is_none());
+    assert!(matches!(
+        measures.mouse_command("active", "StartCapture")?,
+        Some(MouseCommandResult::Handled)
+    ));
+    assert!(
+        measures
+            .mouse_bang_command("missing", "StartCapture")?
+            .is_none()
+    );
     Ok(())
 }
 

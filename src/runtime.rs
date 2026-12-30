@@ -262,6 +262,15 @@ impl Skin {
                     );
                 }
             }
+            Bang::Mouse(name, action) => {
+                if let Some(result) = self.measures.mouse_bang_command(&name, &action)? {
+                    if let crate::measure::MouseCommandResult::Capture(command) = result {
+                        work.effects.mouse_capture.push(command);
+                    }
+                } else {
+                    crate::debug::push_log("Error", "Mouse", format!("Mouse: [{name}] not found"));
+                }
+            }
             Bang::CommandGroup(group, action) => {
                 let target = crate::section::Target::Group(group);
                 let names: Vec<_> = self

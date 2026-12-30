@@ -55,10 +55,7 @@ Text=Mouse
     skin.execute(&up[0].action, &up[0].name, morning())?;
     assert_eq!(skin.ini.variable("last"), Some("up"));
     assert!(skin.measures.mouse_events("leftmouseupaction").is_empty());
-    assert!(
-        skin.execute(r#"!CommandMeasure Pointer "unknown""#, "label", morning())
-            .is_err()
-    );
+    skin.execute(r#"!CommandMeasure Pointer "unknown""#, "label", morning())?;
     Ok(())
 }
 
@@ -99,10 +96,7 @@ Text=Mouse
         "label",
         morning(),
     )?;
-    assert!(matches!(
-        effects.mouse_capture.as_slice(),
-        [crate::measure::MouseCaptureCommand::Start { .. }]
-    ));
+    assert!(effects.mouse_capture.is_empty());
     let event = skin
         .measures
         .mouse_capture_event("pointer", "left")
@@ -122,10 +116,8 @@ Text=Mouse
         effects.mouse_capture.as_slice(),
         [crate::measure::MouseCaptureCommand::Stop { name }] if name == "pointer"
     ));
-    assert!(
-        skin.execute("!Mouse:StartCapture Pointer", "label", morning())
-            .is_err()
-    );
+    let effects = skin.execute("!Mouse:StartCapture Pointer", "label", morning())?;
+    assert!(effects.mouse_capture.is_empty());
     let effects = skin.execute(
         "[!DisableMeasure Pointer][!EnableMeasure Pointer]",
         "label",
