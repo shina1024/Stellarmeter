@@ -95,13 +95,23 @@ Text=%1 bytes
         morning(),
     )?;
     let (_, next) = skin.measures.scans().pop().unwrap();
-    assert!(skin.measures.scanned(&name, &old, old.run()?)?.is_empty());
-    let updates = skin.measures.scanned(&name, &next, next.run()?)?;
+    assert!(
+        skin.measures
+            .scanned(&skin.ini, &name, &old, old.run()?)?
+            .is_empty()
+    );
+    let updates = skin
+        .measures
+        .scanned(&skin.ini, &name, &next, next.run()?)?;
     assert_eq!(updates.len(), 2);
     assert!(skin.after_fetch(updates, morning())?.redraw);
     assert_eq!(layer(&skin, "text").text, "9 bytes");
     assert_eq!(skin.ini.variable("sawempty"), None);
-    assert!(skin.measures.scanned(&name, &next, next.run()?)?.is_empty());
+    assert!(
+        skin.measures
+            .scanned(&skin.ini, &name, &next, next.run()?)?
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -155,7 +165,7 @@ Text=[EmptySegments]|[Empty]
     let jobs = skin.measures.scans();
     assert_eq!(jobs.len(), 2);
     for (name, job) in jobs {
-        let updates = skin.measures.scanned(&name, &job, job.run()?)?;
+        let updates = skin.measures.scanned(&skin.ini, &name, &job, job.run()?)?;
         skin.after_fetch(updates, morning())?;
     }
     assert_eq!(
@@ -217,7 +227,7 @@ MeasureName=Pick
     let jobs = skin.measures.scans();
     assert_eq!(jobs.len(), 2);
     for (name, job) in jobs {
-        let updates = skin.measures.scanned(&name, &job, job.run()?)?;
+        let updates = skin.measures.scanned(&skin.ini, &name, &job, job.run()?)?;
         skin.after_fetch(updates, morning())?;
     }
     assert_eq!(skin.measures.values["flat"].text.as_deref(), Some(""));

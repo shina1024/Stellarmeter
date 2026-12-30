@@ -40,7 +40,7 @@ Text=%1
 }
 
 fn receive(skin: &mut Skin, job: &Arc<Request>, reply: Option<&Response>) -> Result<()> {
-    let changes = skin.measures.receive("feed", job, reply)?;
+    let changes = skin.measures.receive(&skin.ini, "feed", job, reply)?;
     skin.after_fetch(changes, morning())?;
     Ok(())
 }
@@ -61,7 +61,7 @@ fn refetch_invalidates_the_running_job_and_waits_for_a_measure_update() -> Resul
         assert!(!Arc::ptr_eq(&previous, &job));
         assert!(
             skin.measures
-                .receive("feed", &previous, Some(&data()))?
+                .receive(&skin.ini, "feed", &previous, Some(&data()))?
                 .is_empty()
         );
         previous = job;
@@ -219,7 +219,9 @@ fn disabled_download_waits_for_a_url_then_fetches_only_on_request() -> Result<()
     )?;
     let (name, job) = skin.measures.requests(false).pop().unwrap();
     let response = job.fetch()?;
-    let changes = skin.measures.receive(&name, &job, Some(&response))?;
+    let changes = skin
+        .measures
+        .receive(&skin.ini, &name, &job, Some(&response))?;
     skin.after_fetch(changes, morning())?;
     assert_eq!(
         std::fs::read_to_string(dir.path().join("DownloadFile/local.txt"))?,
@@ -303,7 +305,9 @@ Text=%1
     assert_eq!(name, "download");
     let response = job.fetch()?;
     assert!(matches!(response, Response::Downloaded(_)));
-    let changes = skin.measures.receive("download", &job, Some(&response))?;
+    let changes = skin
+        .measures
+        .receive(&skin.ini, "download", &job, Some(&response))?;
     skin.after_fetch(changes, morning())?;
     assert_eq!(skin.ini.variable("state"), Some("done"));
     assert_eq!(
@@ -357,7 +361,9 @@ Text=%1
     let (_, job) = skin.measures.requests(true).pop().unwrap();
     let response = job.fetch()?;
     assert!(matches!(response, Response::DownloadError(_)));
-    let changes = skin.measures.receive("download", &job, Some(&response))?;
+    let changes = skin
+        .measures
+        .receive(&skin.ini, "download", &job, Some(&response))?;
     skin.after_fetch(changes, morning())?;
     server.join().unwrap();
     assert_eq!(skin.ini.variable("state"), Some("download-failed"));

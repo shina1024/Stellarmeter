@@ -269,7 +269,7 @@ fn fileview_scan_publishes_finish_action_and_child_values_together() -> Result<(
     skin.tick(morning())?;
     assert_eq!(skin.ini.variable("finished"), None);
     let (name, job) = skin.measures.scans().pop().unwrap();
-    let updates = skin.measures.scanned(&name, &job, job.run()?)?;
+    let updates = skin.measures.scanned(&skin.ini, &name, &job, job.run()?)?;
     skin.after_fetch(updates, morning())?;
     assert_eq!(skin.ini.variable("finished"), Some("done"));
     assert_eq!(

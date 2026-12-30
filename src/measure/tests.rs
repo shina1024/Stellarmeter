@@ -427,9 +427,12 @@ StringIndex=2
     let (_, stale) = old.requests(true).pop().unwrap();
     let (_, current) = live.requests(true).pop().unwrap();
     let parts = web::Response::Captures(vec!["City:15".into(), "City".into(), "15".into()]);
-    assert!(live.receive("source", &stale, Some(&parts))?.is_empty());
+    assert!(
+        live.receive(&ini, "source", &stale, Some(&parts))?
+            .is_empty()
+    );
     assert_eq!(live.values["source"].text.as_deref(), Some("N/A"));
-    live.receive("source", &current, Some(&parts))?;
+    live.receive(&ini, "source", &current, Some(&parts))?;
     assert_eq!(live.values["source"].text.as_deref(), Some("City"));
     assert_eq!(live.values["child"].value, 15.);
     Ok(())
@@ -475,7 +478,7 @@ OnDownloadErrorAction=[!SetVariable ChildFailed 1]
     let (name, parent_job) = measures.requests(false).pop().unwrap();
     assert_eq!(name, "parent");
     let response = parent_job.fetch()?;
-    let updates = measures.receive("parent", &parent_job, Some(&response))?;
+    let updates = measures.receive(&ini, "parent", &parent_job, Some(&response))?;
     assert!(updates.iter().any(|update| {
         update.name == "parent" && update.actions == ["[!SetVariable ParentDone 1]"]
     }));
@@ -486,7 +489,7 @@ OnDownloadErrorAction=[!SetVariable ChildFailed 1]
     assert!(child_job.is_download());
     let response = child_job.fetch()?;
     assert!(matches!(response, web::Response::Downloaded(_)));
-    let updates = measures.receive("image", &child_job, Some(&response))?;
+    let updates = measures.receive(&ini, "image", &child_job, Some(&response))?;
     assert!(updates.iter().any(|update| {
         update.name == "image" && update.actions == ["[!SetVariable ChildDone 1]"]
     }));
@@ -868,6 +871,7 @@ DestAddress=127.0.0.1
     assert_eq!(jobs.len(), 2);
     let (name, job) = jobs.into_iter().find(|(name, _)| name == "probe").unwrap();
     let updates = measures.receive_ping(
+        &ini,
         &name,
         &job,
         PingResult {
@@ -881,6 +885,7 @@ DestAddress=127.0.0.1
     assert!(
         measures
             .receive_ping(
+                &ini,
                 &name,
                 &job,
                 PingResult {
@@ -1209,7 +1214,7 @@ Program=
     assert_eq!(result.value, 1.);
     assert!(result.finish);
     assert_eq!(result.output, "hello\n");
-    let updates = measures.receive_run("runner", &job, result)?;
+    let updates = measures.receive_run(&ini, "runner", &job, result)?;
     assert_eq!(measures.values["runner"].value, 1.);
     assert_eq!(measures.values["runner"].text.as_deref(), Some("hello\n"));
     assert_eq!(updates.len(), 1);
@@ -1217,6 +1222,7 @@ Program=
     assert!(
         measures
             .receive_run(
+                &ini,
                 "runner",
                 &job,
                 RunResult {
@@ -1284,7 +1290,7 @@ StartInFolder=sub
             .unwrap();
         let result = job.run();
         assert_eq!(result.value, 1., "{name}");
-        measures.receive_run(name, &job, result)?;
+        measures.receive_run(&ini, name, &job, result)?;
     }
     let utf16 = std::fs::read(dir.path().join("out.txt"))?;
     assert_eq!(
@@ -1347,7 +1353,7 @@ OutputType=ANSI
         "timeout took {:?}",
         start.elapsed()
     );
-    measures.receive_run("runner", &job, result)?;
+    measures.receive_run(&ini, "runner", &job, result)?;
 
     measures.run_command(&ini, "killed", "Run")?;
     let (_, job) = measures
@@ -1366,6 +1372,6 @@ OutputType=ANSI
     let result = handle.join().unwrap();
     assert_eq!(result.value, 1.);
     assert!(start.elapsed() < std::time::Duration::from_secs(3));
-    measures.receive_run("killed", &job, result)?;
+    measures.receive_run(&ini, "killed", &job, result)?;
     Ok(())
 }

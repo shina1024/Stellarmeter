@@ -75,7 +75,7 @@ fn one_local_fetch_resolves_descendants_even_if_declared_before_the_parent() -> 
     )?;
     let (mut measures, job) = setup(&path)?;
     let response = job.fetch()?;
-    let updated = measures.receive("root", &job, Some(&response))?;
+    let updated = measures.receive(&Ini::default(), "root", &job, Some(&response))?;
     assert_eq!(updated.len(), 6);
     assert_eq!(updated[0].actions, ["[!Redraw]"]);
     for (name, text) in [
@@ -100,17 +100,25 @@ fn stale_response_and_unresolved_parents_do_not_overwrite_child_values() -> Resu
     let (_, stale) = setup(&path)?;
     let (mut measures, job) = setup(&path)?;
     let full = job.parse(r#"{"items":[{"name":"North"}]}"#)?;
-    assert!(measures.receive("root", &stale, Some(&full))?.is_empty());
-    measures.receive("root", &job, Some(&full))?;
+    assert!(
+        measures
+            .receive(&Ini::default(), "root", &stale, Some(&full))?
+            .is_empty()
+    );
+    measures.receive(&Ini::default(), "root", &job, Some(&full))?;
     let empty = job.parse(r#"{"items":[]}"#)?;
-    let updated = measures.receive("root", &job, Some(&empty))?;
+    let updated = measures.receive(&Ini::default(), "root", &job, Some(&empty))?;
     assert_eq!(updated.len(), 3);
     assert_eq!(measures.values["item"].text.as_deref(), Some("missing"));
     assert_eq!(measures.values["first"].text.as_deref(), Some("North"));
-    assert!(measures.receive("root", &job, None)?.is_empty());
+    assert!(
+        measures
+            .receive(&Ini::default(), "root", &job, None)?
+            .is_empty()
+    );
     assert_eq!(measures.values["item"].text.as_deref(), Some("missing"));
     fs::write(&path, "{not-json")?;
-    let failed = measures.receive("root", &job, Some(&job.fetch()?))?;
+    let failed = measures.receive(&Ini::default(), "root", &job, Some(&job.fetch()?))?;
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].actions, ["[!Redraw]"]);
     assert_eq!(measures.values["root"].text.as_deref(), Some("error"));

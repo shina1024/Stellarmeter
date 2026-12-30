@@ -1,5 +1,6 @@
 use super::{MeasureUpdate, Measures, Source};
 use crate::{
+    ini::Ini,
     measure::{PingJob, PingResult},
     section::Section,
 };
@@ -37,6 +38,7 @@ impl Measures {
 
     pub fn receive_ping(
         &mut self,
+        ini: &Ini,
         name: &str,
         job: &Arc<PingJob>,
         result: PingResult,
@@ -57,7 +59,9 @@ impl Measures {
             .get(name)
             .is_some_and(|previous| previous.value != next.value || previous.text != next.text);
         self.values.insert(name.into(), next);
-        let mut actions = measure.events.received(section, &self.values, changed)?;
+        let mut actions = measure
+            .events
+            .received(section, &self.values, changed, ini)?;
         if finish
             && let Some(action) = section
                 .options

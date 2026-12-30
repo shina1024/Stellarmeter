@@ -823,7 +823,7 @@ impl Measures {
             *current = next;
             let mut actions = measure
                 .events
-                .evaluate(section, &self.values, changed)
+                .evaluate(section, &self.values, changed, ini)
                 .with_context(|| format!("[{}]", section.name))?;
             if let Source::NowPlaying(nowplaying) = &mut measure.source
                 && nowplaying.take_track_changed()

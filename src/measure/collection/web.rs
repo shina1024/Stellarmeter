@@ -1,6 +1,7 @@
 use super::super::web::ApplyStatus;
 use super::{MeasureUpdate, Measures, Source};
 use crate::{
+    ini::Ini,
     measure::{Request, Response},
     section::Section,
 };
@@ -70,6 +71,7 @@ impl Measures {
 
     pub fn receive(
         &mut self,
+        ini: &Ini,
         name: &str,
         job: &Arc<Request>,
         response: Option<&Response>,
@@ -79,7 +81,7 @@ impl Measures {
         };
         let Some(response) = response else {
             if job.is_download() {
-                return self.download_failure(root, job);
+                return self.download_failure(ini, root, job);
             }
             return Ok(action(&self.entries[root].0, "onconnecterroraction")
                 .map(|command| MeasureUpdate {
@@ -91,11 +93,11 @@ impl Measures {
         };
         if job.is_download() {
             return match response {
-                Response::Downloaded(path) => self.download_success(root, job, path),
+                Response::Downloaded(path) => self.download_success(ini, root, job, path),
                 Response::DownloadError(_)
                 | Response::Captures(_)
                 | Response::Json(_)
-                | Response::ParseError(_) => self.download_failure(root, job),
+                | Response::ParseError(_) => self.download_failure(ini, root, job),
             };
         }
         let results = if job.json {
@@ -126,7 +128,9 @@ impl Measures {
             let prev = &self.values[&section.name];
             let changed = prev.value != next.value || prev.text != next.text;
             self.values.insert(section.name.clone(), next);
-            let mut actions = measure.events.received(section, &self.values, changed)?;
+            let mut actions = measure
+                .events
+                .received(section, &self.values, changed, ini)?;
             if download_error {
                 if let Some(error) = action(section, "ondownloaderroraction") {
                     actions.push(error.clone());
@@ -157,6 +161,7 @@ impl Measures {
 
     fn download_success(
         &mut self,
+        ini: &Ini,
         index: usize,
         job: &Arc<Request>,
         path: &str,
@@ -170,7 +175,9 @@ impl Measures {
         let prev = &self.values[&section.name];
         let changed = prev.value != next.value || prev.text != next.text;
         self.values.insert(section.name.clone(), next);
-        let mut actions = measure.events.received(section, &self.values, changed)?;
+        let mut actions = measure
+            .events
+            .received(section, &self.values, changed, ini)?;
         if let Some(finish) = action(section, "finishaction") {
             actions.push(finish.clone());
         }
@@ -180,7 +187,12 @@ impl Measures {
         }])
     }
 
-    fn download_failure(&mut self, index: usize, job: &Arc<Request>) -> Result<Vec<MeasureUpdate>> {
+    fn download_failure(
+        &mut self,
+        ini: &Ini,
+        index: usize,
+        job: &Arc<Request>,
+    ) -> Result<Vec<MeasureUpdate>> {
         let (section, measure) = &mut self.entries[index];
         if let Source::Web(web) = &mut measure.source {
             web.fail_download(job);
@@ -189,7 +201,9 @@ impl Measures {
         let prev = &self.values[&section.name];
         let changed = prev.value != next.value || prev.text != next.text;
         self.values.insert(section.name.clone(), next);
-        let mut actions = measure.events.received(section, &self.values, changed)?;
+        let mut actions = measure
+            .events
+            .received(section, &self.values, changed, ini)?;
         if let Some(error) = action(section, "ondownloaderroraction") {
             actions.push(error.clone());
         }

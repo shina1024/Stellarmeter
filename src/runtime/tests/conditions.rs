@@ -292,6 +292,137 @@ H=20
 }
 
 #[test]
+fn if_match_uses_only_string_values_and_conditions_resolve_dollar_variables() -> Result<()> {
+    let mut ini = Ini::parse(
+        r#"
+[Rainmeter]
+[Variables]
+CalcMatched=no
+CalcNotMatched=no
+CalcEmpty=no
+StringMatched=no
+Builtin=no
+[Calc]
+Measure=Calc
+Formula=5
+IfMatch=^5$
+IfMatchAction=[!SetVariable CalcMatched yes]
+IfNotMatchAction=[!SetVariable CalcNotMatched yes]
+[CalcEmpty]
+Measure=Calc
+Formula=5
+IfMatch=^$
+IfMatchAction=[!SetVariable CalcEmpty yes]
+[Text]
+Measure=String
+String=5
+IfMatch=^5$
+IfMatchAction=[!SetVariable StringMatched yes]
+[Condition]
+Measure=Calc
+Formula=1
+IfCondition=$SkinDpiFactor = 1
+IfTrueAction=[!SetVariable Builtin yes]
+[Label]
+Meter=String
+"#
+        .as_bytes(),
+    )?;
+    ini.window_position(Default::default());
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.tick(morning())?;
+    let vars = skin.ini.section("variables")?;
+    assert_eq!(vars["calcmatched"], "no");
+    assert_eq!(vars["calcnotmatched"], "yes");
+    assert_eq!(vars["calcempty"], "yes");
+    assert_eq!(vars["stringmatched"], "yes");
+    assert_eq!(vars["builtin"], "yes");
+    Ok(())
+}
+
+#[test]
+fn invalid_conditions_and_missing_action_pairs_are_ignored_like_rainmeter() -> Result<()> {
+    let mut skin = fixture(
+        r#"
+[Rainmeter]
+[Variables]
+InvalidCond=no
+InvalidMatch=no
+First=no
+Second=no
+Third=no
+BadAbove=no
+EmptyBelow=no
+BadFormulaAbove=no
+EqualBad=no
+[BadCondition]
+Measure=Calc
+Formula=1
+IfCondition=1+
+IfTrueAction=[!SetVariable InvalidCond yes]
+[BadMatch]
+Measure=String
+String=abc
+IfMatch=(
+IfMatchAction=[!SetVariable InvalidMatch yes]
+[MissingActions]
+Measure=Calc
+Formula=1
+IfCondition=1
+IfTrueAction=[!SetVariable First yes]
+IfCondition2=1
+IfCondition3=1
+IfTrueAction3=[!SetVariable Third yes]
+[MissingBaseActions]
+Measure=Calc
+Formula=1
+IfCondition=1
+IfCondition2=1
+IfTrueAction2=[!SetVariable Second yes]
+[BadAbove]
+Measure=Calc
+Formula=5
+IfAboveValue=abc
+IfAboveAction=[!SetVariable BadAbove yes]
+[EmptyBelow]
+Measure=Calc
+Formula=-1
+IfBelowValue=
+IfBelowAction=[!SetVariable EmptyBelow yes]
+[BadFormulaAbove]
+Measure=Calc
+Formula=5
+IfAboveValue=(1+
+IfAboveAction=[!SetVariable BadFormulaAbove yes]
+[EqualBad]
+Measure=Calc
+Formula=0
+IfEqualValue=abc
+IfEqualAction=[!SetVariable EqualBad yes]
+[IgnoredEmptyAction]
+Measure=Calc
+Formula=5
+IfAboveValue=abc
+IfAboveAction=
+[Label]
+Meter=String
+"#,
+    )?;
+    skin.tick(morning())?;
+    let vars = skin.ini.section("variables")?;
+    assert_eq!(vars["invalidcond"], "no");
+    assert_eq!(vars["invalidmatch"], "no");
+    assert_eq!(vars["first"], "yes");
+    assert_eq!(vars["second"], "no");
+    assert_eq!(vars["third"], "no");
+    assert_eq!(vars["badabove"], "yes");
+    assert_eq!(vars["emptybelow"], "yes");
+    assert_eq!(vars["badformulaabove"], "yes");
+    assert_eq!(vars["equalbad"], "yes");
+    Ok(())
+}
+
+#[test]
 fn matching_text_and_skin_callbacks_respect_order_and_refresh_once() -> Result<()> {
     let mut skin = fixture(
         r#"
@@ -370,7 +501,9 @@ H=20
     assert_eq!(layer(&skin, "result").text, "Pending");
     let (_, job) = skin.measures.requests(true).pop().unwrap();
     let response = crate::measure::Response::Captures(vec!["42".into()]);
-    let received = skin.measures.receive("feed", &job, Some(&response))?;
+    let received = skin
+        .measures
+        .receive(&skin.ini, "feed", &job, Some(&response))?;
     skin.after_fetch(received, morning())?;
     assert_eq!(layer(&skin, "result").text, "Received 42");
     assert_eq!(skin.measures.counter, 1);

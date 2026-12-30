@@ -130,6 +130,25 @@ pub(crate) fn prefix(value: &str) -> f64 {
     wide_to_number(&wide(value))
 }
 
+pub(crate) fn read_float(value: &str, default: f64) -> f64 {
+    if value.is_empty() {
+        return default;
+    }
+    if value.starts_with('(') {
+        return crate::formula::number(value).unwrap_or(default);
+    }
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
+    unsafe {
+        *_errno() = 0;
+        let number = wcstod(text.as_ptr(), std::ptr::null_mut());
+        if *_errno() != ERANGE {
+            return number;
+        }
+    }
+    default
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +171,16 @@ mod tests {
         assert_eq!(localized(&long, ".", ","), 0.);
         assert_eq!(localized("1,234.5", ".", ","), 1234.5);
         assert_eq!(localized("1\u{00A0}234.5", ".", "\u{202F}"), 1234.5);
+    }
+
+    #[test]
+    fn float_reading_matches_rainmeter_defaults_and_formulas() {
+        assert_eq!(read_float("", 7.), 7.);
+        assert_eq!(read_float("abc", 7.), 0.);
+        assert_eq!(read_float("1e400", 7.), 7.);
+        assert_eq!(read_float("2.5 ms", 7.), 2.5);
+        assert_eq!(read_float("0x10", 7.), 16.);
+        assert_eq!(read_float("(1+2)", 7.), 3.);
+        assert_eq!(read_float("(1+", 7.), 7.);
     }
 }

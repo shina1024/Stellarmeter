@@ -91,6 +91,7 @@ impl Measures {
 
     pub fn receive_run(
         &mut self,
+        ini: &Ini,
         name: &str,
         job: &Arc<RunJob>,
         result: RunResult,
@@ -113,7 +114,9 @@ impl Measures {
             .get(name)
             .is_some_and(|previous| previous.value != next.value || previous.text != next.text);
         self.values.insert(name.into(), next);
-        let mut actions = measure.events.received(section, &self.values, changed)?;
+        let mut actions = measure
+            .events
+            .received(section, &self.values, changed, ini)?;
         if finish && !job.finish_action().is_empty() {
             actions.push(job.finish_action().to_owned());
         }

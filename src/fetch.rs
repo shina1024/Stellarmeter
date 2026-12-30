@@ -62,7 +62,10 @@ impl Widget {
             eprintln!("[{}] File scan: {error:#}", scan.name);
             Snapshot::Missing
         });
-        let updates = self.skin.measures.scanned(&scan.name, &scan.job, result)?;
+        let updates = self
+            .skin
+            .measures
+            .scanned(&self.skin.ini, &scan.name, &scan.job, result)?;
         if updates.is_empty() {
             return Ok(None);
         }
@@ -109,7 +112,12 @@ impl Widget {
                         eprintln!("[{name}] WebParser: {error:#}");
                     }
                     let response = result.ok();
-                    let updated = widget.skin.measures.receive(&name, &job, response.as_ref());
+                    let updated = widget.skin.measures.receive(
+                        &widget.skin.ini,
+                        &name,
+                        &job,
+                        response.as_ref(),
+                    );
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)
@@ -150,7 +158,11 @@ impl Widget {
                         return;
                     }
                     widget.pings.remove(&name);
-                    let updated = widget.skin.measures.receive_ping(&name, &job, result);
+                    let updated =
+                        widget
+                            .skin
+                            .measures
+                            .receive_ping(&widget.skin.ini, &name, &job, result);
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)
@@ -191,7 +203,11 @@ impl Widget {
                         return;
                     }
                     widget.runs.remove(&name);
-                    let updated = widget.skin.measures.receive_run(&name, &job, result);
+                    let updated =
+                        widget
+                            .skin
+                            .measures
+                            .receive_run(&widget.skin.ini, &name, &job, result);
                     match updated.and_then(|changes| {
                         if changes.is_empty() {
                             Ok(None)

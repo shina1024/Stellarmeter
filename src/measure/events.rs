@@ -1,18 +1,18 @@
 use crate::pattern::Pattern;
 use crate::{
     formula::{Formula, number},
-    ini::Options,
+    ini::{Ini, Options},
     measure::Readings,
     section::Section,
 };
-use anyhow::{Context, Result};
+use anyhow::{Result, bail};
 
 enum Test {
     Equal(i64),
     Above(f64),
     Below(f64),
     Formula(String, Result<Formula>),
-    Match(Pattern),
+    Match(String, String, Result<Pattern>),
 }
 
 struct Rule {
@@ -31,18 +31,16 @@ pub struct Events {
 }
 
 impl Events {
-    pub fn parse(options: &Options) -> Result<Self> {
+    pub fn parse(options: &Options, section: &str) -> Result<Self> {
         let mut rules = Vec::new();
         for kind in ["equal", "above", "below"] {
             let action = format!("if{kind}action");
-            if !options.contains_key(&action) {
+            if !options.get(&action).is_some_and(|value| !value.is_empty()) {
                 continue;
             }
-            let value = options
-                .get(&format!("if{kind}value"))
-                .map_or(Ok(0.), |v| number(v))?;
+            let value = read_float(options, &format!("if{kind}value"), section);
             let test = match kind {
-                "equal" => Test::Equal(value as i64),
+                "equal" => Test::Equal(truncate_i64(value)),
                 "above" => Test::Above(value),
                 _ => Test::Below(value),
             };
@@ -66,21 +64,22 @@ impl Events {
                 let Some(expression) = options.get(&key).filter(|s| !s.is_empty()) else {
                     break;
                 };
+                let positive_key = format!("{positive}{suffix}");
+                let negative_key = format!("{negative}{suffix}");
+                let has_positive = options.get(&positive_key).is_some_and(|s| !s.is_empty());
+                let has_negative = options.get(&negative_key).is_some_and(|s| !s.is_empty());
+                if !has_positive && !has_negative {
+                    break;
+                }
                 let test = if prefix == "ifcondition" {
-                    let formula = Formula::parse(expression);
-                    if !crate::section::enabled(options, "dynamicvariables")
-                        && let Err(error) = formula
-                    {
-                        return Err(error).context(key);
-                    }
-                    Test::Formula(key, formula)
+                    Test::Formula(key, Formula::parse(expression))
                 } else {
-                    Test::Match(Pattern::new(expression).with_context(|| key.clone())?)
+                    Test::Match(key.clone(), expression.clone(), Pattern::new(expression))
                 };
                 rules.push(Rule {
                     test,
-                    positive: format!("{positive}{suffix}"),
-                    negative: Some(format!("{negative}{suffix}")),
+                    positive: positive_key,
+                    negative: Some(negative_key),
                     repeat,
                     previous: None,
                     failure: None,
@@ -105,6 +104,7 @@ impl Events {
         section: &Section,
         values: &Readings,
         changed: bool,
+        ini: &Ini,
     ) -> Result<Vec<String>> {
         let reading = &values[&section.name];
         let mut actions = Vec::new();
@@ -115,16 +115,22 @@ impl Events {
         };
         for rule in &mut self.rules {
             let result = match &rule.test {
-                Test::Equal(x) => reading.value as i64 == *x,
+                Test::Equal(x) => truncate_i64(reading.value) == *x,
                 Test::Above(x) => reading.value > *x,
                 Test::Below(x) => reading.value < *x,
                 Test::Formula(key, formula) => {
                     let value = match formula {
                         Ok(formula) => formula.eval(&mut |name| {
-                            values
-                                .get(name)
-                                .map(|r| r.value)
-                                .with_context(|| format!("unknown measure {name}"))
+                            if let Some(reading) = values.get(name) {
+                                return Ok(reading.value);
+                            }
+                            if name.starts_with('$')
+                                && let Some(text) = ini.variable(name)
+                                && let Some(value) = super::string::whole_number(text)
+                            {
+                                return Ok(value);
+                            }
+                            bail!("unknown measure {name}")
                         }),
                         Err(error) => Err(anyhow::anyhow!("{error:#}")),
                     };
@@ -148,10 +154,23 @@ impl Events {
                     }
                     value == 1.
                 }
-                Test::Match(regex) => match &reading.text {
-                    Some(text) => regex.is_match(text)?,
-                    None => regex.is_match(&reading.value.to_string())?,
-                },
+                Test::Match(key, expression, pattern) => {
+                    let regex = match pattern {
+                        Ok(regex) => {
+                            rule.failure = None;
+                            regex
+                        }
+                        Err(error) => {
+                            let message = format!("{key}={expression}: {error:#}");
+                            if rule.failure.as_ref() != Some(&message) {
+                                crate::debug::push_log("Error", &section.name, &message);
+                                rule.failure = Some(message);
+                            }
+                            continue;
+                        }
+                    };
+                    regex.is_match(reading.text.as_deref().unwrap_or(""))?
+                }
             };
             let transition = rule.previous.replace(result) != Some(result);
             if transition || rule.repeat {
@@ -173,8 +192,9 @@ impl Events {
         section: &Section,
         values: &Readings,
         changed: bool,
+        ini: &Ini,
     ) -> Result<Vec<String>> {
-        let mut actions = self.received(section, values, changed)?;
+        let mut actions = self.received(section, values, changed, ini)?;
         if let Some(action) = section
             .options
             .get("onupdateaction")
@@ -183,5 +203,33 @@ impl Events {
             actions.push(action.clone());
         }
         Ok(actions)
+    }
+}
+
+fn read_float(options: &Options, key: &str, section: &str) -> f64 {
+    let Some(value) = options.get(key).filter(|value| !value.is_empty()) else {
+        return 0.;
+    };
+    if value.starts_with('(') {
+        return match number(value) {
+            Ok(value) => value,
+            Err(error) => {
+                crate::debug::push_log(
+                    "Error",
+                    section,
+                    format!("Formula: {error:#} in key \"{key}\" in [{section}]"),
+                );
+                0.
+            }
+        };
+    }
+    super::string::read_float(value, 0.)
+}
+
+fn truncate_i64(value: f64) -> i64 {
+    if value.is_finite() && value < 9_223_372_036_854_775_808. {
+        value as i64
+    } else {
+        i64::MIN
     }
 }

@@ -375,7 +375,7 @@ impl Measure {
         };
         Ok(Self {
             source,
-            events: events::Events::parse(opts)?,
+            events: events::Events::parse(opts, section_name)?,
             average,
             substitutions,
             min,

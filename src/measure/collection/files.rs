@@ -79,7 +79,7 @@ impl Measures {
                 }
             }
         }
-        Ok(Some(FileCommand::Changed(self.publish_files(&root)?)))
+        Ok(Some(FileCommand::Changed(self.publish_files(&root, ini)?)))
     }
 
     pub fn scans(&mut self) -> Vec<(String, Arc<Scan>)> {
@@ -96,6 +96,7 @@ impl Measures {
 
     pub fn scanned(
         &mut self,
+        ini: &Ini,
         name: &str,
         job: &Arc<Scan>,
         result: Snapshot,
@@ -109,10 +110,10 @@ impl Measures {
         if !file.complete(job, result) || section.enabled("disabled") || section.enabled("paused") {
             return Ok(Vec::new());
         }
-        self.publish_files(name)
+        self.publish_files(name, ini)
     }
 
-    fn publish_files(&mut self, name: &str) -> Result<Vec<MeasureUpdate>> {
+    fn publish_files(&mut self, name: &str, ini: &Ini) -> Result<Vec<MeasureUpdate>> {
         let mut changes = Vec::new();
         for child in [false, true] {
             for (section, measure) in &mut self.entries {
@@ -131,7 +132,9 @@ impl Measures {
                 let previous = &self.values[&section.name];
                 let changed = previous.value != next.value || previous.text != next.text;
                 self.values.insert(section.name.clone(), next);
-                let mut actions = measure.events.evaluate(section, &self.values, changed)?;
+                let mut actions = measure
+                    .events
+                    .evaluate(section, &self.values, changed, ini)?;
                 finish(measure, section, &mut actions);
                 changes.push(MeasureUpdate {
                     name: section.name.clone(),
