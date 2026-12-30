@@ -20,6 +20,7 @@ pub fn load(skin: &Skin) -> Result<Option<Background>> {
             Some(ImageSource::Tiled(raster::render(pixels))),
         )
     } else if let Some(margins) = skin.margins {
+        let margins = margins.map(|value| value.max(0) as u32);
         (
             raster::stretch(&pixels, w, h, margins)?,
             Some(ImageSource::Margins(raster::render(pixels), margins)),

@@ -145,12 +145,13 @@ mod tests {
         assert_eq!(invalid.delay, Duration::ZERO);
         let overflow = Mouse::parse(&Options::from([("delay".into(), "4294967296".into())]))?;
         assert_eq!(overflow.delay, Duration::from_millis(DEFAULT_DELAY.into()));
-        assert!(
+        assert_eq!(
             Mouse::parse(&Options::from([(
                 "captureoverlaycolor".into(),
                 "nope".into(),
-            )]))
-            .is_err()
+            )]))?
+            .capture_overlay_color,
+            0xffffffff
         );
         Ok(())
     }

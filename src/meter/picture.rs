@@ -239,7 +239,7 @@ impl Picture {
             source = Some(ImageSource::Tiled(raster::render(pixels)));
             pixels = result;
         } else if self.fit == Fit::Fill && opts.contains_key("scalemargins") {
-            let margins = edges(opts, "scalemargins")?;
+            let margins = edges(opts, "scalemargins")?.map(|value| value.max(0) as u32);
             let result = raster::stretch(&pixels, tw, th, margins)?;
             source = Some(ImageSource::Margins(raster::render(pixels), margins));
             pixels = result;

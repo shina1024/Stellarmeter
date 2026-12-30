@@ -24,6 +24,7 @@ mod gradient;
 mod graph;
 pub(crate) use graph::Graph;
 pub mod inline;
+pub(crate) use fill::parse_rect;
 pub(crate) use fill::split_outside_formulas;
 pub use fill::{Fill, color, color_value, components, edges, padding};
 mod label;

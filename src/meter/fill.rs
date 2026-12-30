@@ -1,5 +1,5 @@
 use crate::{formula::number, ini::Options};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub struct Fill {
@@ -47,31 +47,20 @@ pub(crate) fn split_outside_formulas(value: &str, delimiter: char) -> impl Itera
         .map(str::trim)
 }
 
-pub fn edges(opts: &Options, key: &str) -> Result<[u32; 4]> {
-    Ok(rect(opts, key, 0.)?.map(|n| n as u32))
+pub fn edges(opts: &Options, key: &str) -> Result<[i32; 4]> {
+    rect(opts, key)
 }
 
 pub fn padding(opts: &Options) -> Result<[i32; 4]> {
-    rect(opts, "padding", -16384.)
+    rect(opts, "padding")
 }
 
-fn rect(opts: &Options, key: &str, min: f64) -> Result<[i32; 4]> {
-    let Some(value) = opts.get(key) else {
-        return Ok([0; 4]);
-    };
-    let mut parts = components(value);
-    let mut result = [0; 4];
-    for side in &mut result {
-        let n = number(
-            parts
-                .next()
-                .with_context(|| format!("expected four values in {key}"))?,
-        )?;
-        ensure!((min..=16384.).contains(&n), "invalid {key}");
-        *side = n as i32;
-    }
-    ensure!(parts.next().is_none(), "expected four values in {key}");
-    Ok(result)
+fn rect(opts: &Options, key: &str) -> Result<[i32; 4]> {
+    Ok(opts.get(key).map_or([0; 4], |value| parse_rect(value)))
+}
+
+pub(crate) fn parse_rect(value: &str) -> [i32; 4] {
+    parse_int4(value, 0)
 }
 
 pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
@@ -82,31 +71,114 @@ pub fn color(opts: &Options, key: &str, default: u32) -> Result<u32> {
 }
 
 pub(super) fn meter_color(value: &str) -> Result<u32> {
-    if value.len() < 6 && value.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(u32::MAX);
-    }
-    color_value(value)
+    Ok(color_value(value))
 }
 
-pub fn color_value(value: &str) -> Result<u32> {
+pub fn color_value(value: &str) -> u32 {
     let mut parts = [255; 4];
     if value.contains(',') {
-        for (channel, part) in parts
-            .iter_mut()
-            .zip(components(value.trim_end_matches(',')))
-        {
-            *channel = crate::formula::integer(part)?.clamp(0, 255) as u8;
-        }
+        parts = parse_int4(value, 255).map(|channel| channel.clamp(0, 255) as u8);
     } else {
-        let hex = value
-            .strip_prefix("0x")
-            .or_else(|| value.strip_prefix("0X"))
-            .unwrap_or(value);
-        if value != "0" && !(value.starts_with('[') && value.ends_with(']')) {
-            ensure!(matches!(hex.len(), 6 | 8), "expected RGB or RGBA");
-            let raw = u32::from_str_radix(hex, 16)?;
-            return Ok(if hex.len() == 6 { raw << 8 | 255 } else { raw });
+        let value = value.strip_prefix("0x").unwrap_or(value);
+        let utf16 = value.encode_utf16().collect::<Vec<_>>();
+        let has_alpha = utf16.len() >= 8
+            && !char::from_u32(u32::from(utf16[6])).is_some_and(char::is_whitespace);
+        if has_alpha || utf16.len() >= 6 {
+            let mut chars = value.chars().peekable();
+            let count = if has_alpha { 4 } else { 3 };
+            for channel in &mut parts[..count] {
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                let Some(first) = chars.next().and_then(hex_digit) else {
+                    break;
+                };
+                let second = chars.peek().and_then(|c| hex_digit(*c));
+                if second.is_some() {
+                    chars.next();
+                }
+                *channel = first * 16 + second.unwrap_or(0);
+            }
         }
     }
-    Ok(u32::from_be_bytes(parts))
+    u32::from_be_bytes(parts)
+}
+
+fn parse_int4(value: &str, default: i32) -> [i32; 4] {
+    let mut parts = [default; 4];
+    if !value.contains(',') {
+        return parts;
+    }
+    let mut chars = value.chars().peekable();
+    for channel in &mut parts {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        if chars.peek().is_none() {
+            break;
+        }
+        let mut token = String::new();
+        let mut depth = 0i32;
+        for c in chars.by_ref() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => break,
+                _ => {}
+            }
+            token.push(c);
+        }
+        *channel = crate::formula::integer(token.trim()).unwrap_or(0);
+    }
+    parts
+}
+
+fn hex_digit(c: char) -> Option<u8> {
+    match c {
+        '0'..='9' => Some(c as u8 - b'0'),
+        'a'..='f' => Some(c as u8 - b'a' + 10),
+        'A'..='F' => Some(c as u8 - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{color_value, parse_rect};
+
+    #[test]
+    fn colors_match_rainmeter_parse_color() {
+        assert_eq!(color_value("FF0000"), 0xff0000ff);
+        assert_eq!(color_value("FF000080"), 0xff000080);
+        assert_eq!(color_value("0xFF0000"), 0xff0000ff);
+        assert_eq!(color_value("11223344"), 0x11223344);
+        assert_eq!(color_value("0XFF0000"), 0x00ffffff);
+        assert_eq!(color_value("FF0000 80"), 0xff0000ff);
+        assert_eq!(color_value("FF00"), 0xffffffff);
+        assert_eq!(color_value("FF00ZZ"), 0xff00ffff);
+        assert_eq!(color_value("ZZ0000"), 0xffffffff);
+        assert_eq!(color_value("10,20,30"), 0x0a141eff);
+        assert_eq!(color_value("10,20,30,40"), 0x0a141e28);
+        assert_eq!(color_value(" 10 , 20 , 30 "), 0x0a141eff);
+        assert_eq!(color_value("(1 + min(2, 3)),20,30"), 0x03141eff);
+        assert_eq!(color_value("10,,30"), 0x0a001eff);
+        assert_eq!(color_value("10,20, "), 0x0a14ffff);
+        assert_eq!(color_value("10,20,\r\n"), 0x0a14ffff);
+        assert_eq!(color_value("10,invalid,30"), 0x0a001eff);
+        assert_eq!(color_value("10,20,30,40,50"), 0x0a141e28);
+    }
+
+    #[test]
+    fn rectangles_match_rainmeter_parse_int4() {
+        assert_eq!(parse_rect("10,20,30,40"), [10, 20, 30, 40]);
+        assert_eq!(parse_rect("10,20,30"), [10, 20, 30, 0]);
+        assert_eq!(parse_rect("10,20,30,"), [10, 20, 30, 0]);
+        assert_eq!(parse_rect("10,20, \r\n"), [10, 20, 0, 0]);
+        assert_eq!(parse_rect("10,,30"), [10, 0, 30, 0]);
+        assert_eq!(parse_rect("10,invalid,30"), [10, 0, 30, 0]);
+        assert_eq!(parse_rect("(1 + min(2, 3)),20,30,40"), [3, 20, 30, 40]);
+        assert_eq!(parse_rect("10,20,30,40,50"), [10, 20, 30, 40]);
+        assert_eq!(parse_rect("10,20"), [10, 20, 0, 0]);
+        assert_eq!(parse_rect("10"), [0; 4]);
+    }
 }

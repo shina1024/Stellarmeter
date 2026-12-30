@@ -264,8 +264,9 @@ fn drag_margins_inset_or_mirror_the_window_like_rainmeter() -> Result<()> {
         skin("DragMargins=30,0,20,0\nSkinWidth=50\nSkinHeight=30\n[A]\nMeter=String\nText=AB")?;
     assert_eq!(empty.drag_area(), [30., 0., 0., 30.]);
 
-    let invalid = Ini::parse(b"[Rainmeter]\nDragMargins=1,2,3\n[A]\nMeter=String\n")?;
-    assert!(Skin::from_ini(invalid, Path::new(".")).is_err());
+    let missing = Ini::parse(b"[Rainmeter]\nDragMargins=1,2,3\n[A]\nMeter=String\n")?;
+    let missing = Skin::from_ini(missing, Path::new("."))?;
+    assert_eq!(missing.drag_margins, [1, 2, 3, 0]);
     Ok(())
 }
 
@@ -305,14 +306,16 @@ fn padding_affects_total_bounds_and_keeps_inner_wrap_width() -> Result<()> {
 }
 
 #[test]
-fn malformed_margin_and_padding_options_report_errors() {
-    for raw in [
-        "BackgroundMode=3\nBackgroundMargins=0,0,0\n[A]\nMeter=String",
-        "[A]\nMeter=String\nPadding=0,-20000,2,3",
-        "[A]\nMeter=Image\nW=30\nH=20\nSolidColor=123456\nPadding=1,2,3,4,5",
-    ] {
-        assert!(skin(raw).is_err());
-    }
+fn margins_and_padding_match_rainmeter_parse_rect() -> Result<()> {
+    let background = skin("BackgroundMode=3\nBackgroundMargins=0,0,0\n[A]\nMeter=String")?;
+    assert_eq!(background.margins, Some([0, 0, 0, 0]));
+
+    let negative = skin("[A]\nMeter=String\nPadding=0,-20000,2,3")?;
+    assert_eq!(negative.layers[0].meter.padding, [0., -20000., 2., 3.]);
+
+    let extra = skin("[A]\nMeter=Image\nW=30\nH=20\nSolidColor=123456\nPadding=1,2,3,4,5")?;
+    assert_eq!(extra.layers[0].meter.padding, [1., 2., 3., 4.]);
+    Ok(())
 }
 
 #[test]

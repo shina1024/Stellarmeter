@@ -54,7 +54,7 @@ impl Space {
         };
         let (kind, args) = split(raw)?;
         let radial_brush = match kind.as_str() {
-            "color" => return Ok(Fill::solid(color_value(args)?).into()),
+            "color" => return Ok(Fill::solid(color_value(args)).into()),
             "lineargradient" | "lineargradient1" => false,
             "radialgradient" | "radialgradient1" => true,
             _ => bail!("unsupported shape brush {kind}"),

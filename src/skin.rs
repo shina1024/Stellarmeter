@@ -5,7 +5,7 @@ use crate::{
     ini::{Ini, Options},
     layer::Layer,
     measure::{Clock, Measures},
-    meter::{Bevel, Fill, components, edges},
+    meter::{Bevel, Fill, edges},
     mouse_actions::MouseActions,
     section::Section,
 };
@@ -60,7 +60,7 @@ pub struct Skin {
     pub mouse_actions: MouseActions,
     pub measures: Measures,
     pub(crate) pending_commands: Vec<(String, Vec<crate::measure::ScriptCommand>)>,
-    pub margins: Option<[u32; 4]>,
+    pub margins: Option<[i32; 4]>,
     pub drag_margins: [i32; 4],
     pub drag_groups: Vec<String>,
     pub selected_color: u32,
@@ -319,24 +319,7 @@ fn parse_drag_margins(opts: &Options) -> Result<[i32; 4]> {
     let Some(value) = opts.get("dragmargins") else {
         return Ok([0; 4]);
     };
-    let mut parts = components(value);
-    let mut result = [0; 4];
-    for side in &mut result {
-        let raw = parts
-            .next()
-            .context("expected four values in DragMargins")?;
-        let n = crate::formula::number(raw)?;
-        ensure!(
-            (i32::MIN as f64..=i32::MAX as f64).contains(&n),
-            "invalid DragMargins"
-        );
-        *side = n.trunc() as i32;
-    }
-    ensure!(
-        parts.next().is_none(),
-        "expected four values in DragMargins"
-    );
-    Ok(result)
+    Ok(crate::meter::parse_rect(value))
 }
 
 fn parse_drag_groups(raw: Option<&str>) -> Vec<String> {
@@ -363,7 +346,7 @@ fn parse_selected_color(opts: &Options, default: u32) -> Result<u32> {
     else {
         return Ok(default);
     };
-    crate::meter::color_value(value).context("invalid SelectedColor")
+    Ok(crate::meter::color_value(value))
 }
 
 fn parse_update(raw: &str) -> Result<(Option<Duration>, Option<Duration>)> {

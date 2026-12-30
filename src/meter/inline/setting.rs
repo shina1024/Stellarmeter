@@ -33,7 +33,7 @@ impl Setting {
         let key = fields.next().unwrap_or_default().to_ascii_lowercase();
         let value = fields.next().unwrap_or_default();
         let result = match key.as_str() {
-            "color" => Self::Color(color_value(value)?),
+            "color" => Self::Color(color_value(value)),
             "gradientcolor" | "gradientcolor1" => {
                 Self::Gradient(Ramp::parse(value, fields, key.ends_with('1'))?)
             }
@@ -41,7 +41,7 @@ impl Setting {
                 let x = number(value)? as f32;
                 let y = number(fields.next().context("missing Shadow Y offset")?)? as f32;
                 let blur = number(fields.next().context("missing Shadow blur")?)? as f32;
-                let color = color_value(fields.next().context("missing Shadow color")?)?;
+                let color = color_value(fields.next().context("missing Shadow color")?);
                 ensure!(
                     x.abs() <= 16384. && y.abs() <= 16384. && (0.0..=250.0).contains(&blur),
                     "invalid Shadow parameters"

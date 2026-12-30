@@ -187,11 +187,11 @@ fn multiple_shadows_follow_captures_through_case_expansion() -> Result<()> {
 fn malformed_inline_paints_report_the_setting_name() {
     for setting in [
         "GradientColor | 0 | FF0000 ; 1",
-        "GradientColor1 | 90 | Bad ; 0 | FFFFFF ; 1",
         "Shadow | 0 | 0 | -1 | FFFFFF",
         "Shadow | 0 | 2",
     ] {
         let err = inline(&[(setting, "")]).err().unwrap();
         assert!(err.to_string().contains("InlineSetting"));
     }
+    assert!(inline(&[("GradientColor1 | 90 | Bad ; 0 | FFFFFF ; 1", "")]).is_ok());
 }

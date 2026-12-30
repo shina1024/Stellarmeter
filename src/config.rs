@@ -177,9 +177,7 @@ impl GlobalSettings {
             .get("selectedcolor")
             .and_then(|raw| {
                 let raw = raw.trim();
-                (!raw.is_empty())
-                    .then(|| crate::meter::color_value(raw).ok())
-                    .flatten()
+                (!raw.is_empty()).then(|| crate::meter::color_value(raw))
             })
             .unwrap_or(DEFAULT_SELECTED_COLOR);
         let ui_theme = section
@@ -366,7 +364,7 @@ fn parse_selected_color(bytes: &[u8]) -> Option<u32> {
     if raw.is_empty() {
         return None;
     }
-    crate::meter::color_value(raw).ok()
+    Some(crate::meter::color_value(raw))
 }
 
 pub fn selected_color() -> u32 {
@@ -540,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_color_reads_rgb_rgba_and_rejects_invalid_values() {
+    fn selected_color_matches_rainmeter_parse_color() {
         assert_eq!(
             parse_selected_color(b"[Rainmeter]\nSelectedColor=112233\n"),
             Some(0x112233FF)
@@ -555,7 +553,7 @@ mod tests {
         );
         assert_eq!(
             parse_selected_color(b"[Rainmeter]\nSelectedColor=bad\n"),
-            None
+            Some(0xffffffff)
         );
         assert_eq!(parse_selected_color(b"[Rainmeter]\nSelectedColor=\n"), None);
         assert_eq!(

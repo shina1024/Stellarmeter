@@ -91,7 +91,7 @@ fn stops<'a>(
                 if shape {
                     super::fill::meter_color(color.trim())?
                 } else {
-                    color_value(color.trim())?
+                    color_value(color.trim())
                 },
             ))
         })
