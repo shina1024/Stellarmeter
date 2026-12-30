@@ -371,7 +371,8 @@ pub(super) fn parse_with_regions(
     }
     let mut drawing = Drawing::shape(interactive);
     drawing.anti_alias = crate::section::enabled(opts, "antialias");
-    let measure = !opts.contains_key("w") || !opts.contains_key("h");
+    let defined = |key: &str| opts.get(key).is_some_and(|value| !value.is_empty());
+    let measure = !defined("w") || !defined("h");
     let mut auto_size = measure.then_some((0., 0.));
     for (index, shape) in shapes.into_iter().enumerate() {
         if let Some(shape) = shape.filter(|s| !s.consumed) {

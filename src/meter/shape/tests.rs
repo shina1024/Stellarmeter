@@ -13,6 +13,7 @@ fn missing_either_dimension_recalculates_both_from_the_shape_bounds() -> Result<
         ("W=99", "Rectangle 10,10,43,32 | StrokeWidth 3", (55., 44.)),
         ("H=98", "Rectangle 10,12,42,42 | StrokeWidth 3", (54., 56.)),
         ("W=99\nH=98", "Rectangle 10,12,42,42", (99., 98.)),
+        ("W=\nH=", "Rectangle 10,12,42,42", (53., 55.)),
         (
             "",
             "Ellipse 42,36,30,12 | Rotate 32 | StrokeWidth 5",

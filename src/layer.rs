@@ -147,17 +147,15 @@ impl Layer {
             }
             Kind::Image(picture) => {
                 if let Some((w, h)) = picture.update(&self.section.options, values)? {
-                    let [left, top, right, bottom] = self.meter.padding;
-                    self.meter.w = w + left + right;
-                    self.meter.h = h + top + bottom;
+                    self.meter.w = w;
+                    self.meter.h = h;
                     changed = true;
                 }
             }
             Kind::Svg(svg) => {
                 if let Some((w, h)) = svg.update(&self.section.options)? {
-                    let [left, top, right, bottom] = self.meter.padding;
-                    self.meter.w = w + left + right;
-                    self.meter.h = h + top + bottom;
+                    self.meter.w = w;
+                    self.meter.h = h;
                     changed = true;
                 }
             }

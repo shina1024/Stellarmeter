@@ -192,7 +192,11 @@ impl Painter<'_> {
                     );
                 }
             }
-            Kind::Button(button) => image(target, button.image(), rect, Some(&Fit::Fill), matrix)?,
+            Kind::Button(button) => {
+                if let Some(frame) = button.image() {
+                    image(target, frame, rect, Some(&Fit::Fill), matrix)?;
+                }
+            }
             Kind::Image(pic) => {
                 if let Some(frame) = &pic.image {
                     image(target, frame, rect, Some(&pic.fit), matrix)?;

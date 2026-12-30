@@ -577,11 +577,11 @@ impl Canvas<'_> {
             Kind::Roundline(line) => {
                 self.roundline(line.path(), m.x + m.w * 0.5, m.y + m.h * 0.5)?
             }
-            Kind::Button(button) => self.strip(
-                &button.strip,
-                [rect[0], rect[1], m.w, m.h],
-                [(0., button.index())],
-            )?,
+            Kind::Button(button) => {
+                if let Some(strip) = &button.strip {
+                    self.strip(strip, [rect[0], rect[1], m.w, m.h], [(0., button.index())])?;
+                }
+            }
             Kind::Bitmap(bitmap) => {
                 let strip = &bitmap.strip;
                 self.strip(

@@ -99,7 +99,7 @@ impl Widget {
                         Kind::Graph(graph) => graph.drawing.texture.as_ref().map(|t| &t.image),
                         Kind::Rotator(hand) => hand.image.get(),
                         Kind::Bitmap(bitmap) => bitmap.image.as_ref(),
-                        Kind::Button(button) => Some(button.image()),
+                        Kind::Button(button) => button.image(),
                         Kind::Svg(svg) => svg.image.as_ref(),
                         _ => None,
                     }),
@@ -290,7 +290,9 @@ impl Widget {
             match &meter.kind {
                 Kind::Solid => {}
                 Kind::Button(button) => {
-                    layer = layer.child(img(button.image().clone()).size_full());
+                    if let Some(image) = button.image() {
+                        layer = layer.child(img(image.clone()).size_full());
+                    }
                 }
                 Kind::Graph(graph) => {
                     layer = layer.child(vector(graph.drawing.clone()));

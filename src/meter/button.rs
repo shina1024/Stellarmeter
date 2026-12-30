@@ -21,7 +21,9 @@ pub enum ButtonEvent {
 }
 
 pub struct Button {
-    pub(crate) strip: Strip,
+    pub(crate) strip: Option<Strip>,
+    padding: [f32; 4],
+    bounds: (f32, f32),
     frames: [OnceLock<Arc<RenderImage>>; 3],
     captured: bool,
     state: State,
@@ -29,24 +31,32 @@ pub struct Button {
 
 impl Button {
     pub fn parse(opts: &Options, w: &mut f32, h: &mut f32) -> Result<Self> {
-        let strip = Strip::parse(opts, "buttonimage", 3)?;
-        *w = strip.w as f32;
-        *h = strip.h as f32;
-        Ok(Self::new(strip))
+        let padding = super::padding(opts)?.map(|value| value as f32);
+        let strip = Strip::parse_optional(opts, "buttonimage", 3)?;
+        if let Some(strip) = &strip {
+            *w = strip.w as f32;
+            *h = strip.h as f32;
+        }
+        Ok(Self::new(strip, padding, (*w, *h)))
     }
 
-    fn new(strip: Strip) -> Self {
+    fn new(strip: Option<Strip>, padding: [f32; 4], bounds: (f32, f32)) -> Self {
         Self {
             frames: Default::default(),
             strip,
+            padding,
+            bounds,
             captured: false,
             state: State::Normal,
         }
     }
 
-    pub fn image(&self) -> &Arc<RenderImage> {
-        self.frames[self.state as usize]
-            .get_or_init(|| raster::render(self.strip.frame(self.index())))
+    pub fn image(&self) -> Option<&Arc<RenderImage>> {
+        let strip = self.strip.as_ref()?;
+        Some(
+            self.frames[self.state as usize]
+                .get_or_init(|| raster::render(strip.frame(self.index()))),
+        )
     }
 
     pub(crate) fn index(&self) -> u32 {
@@ -59,10 +69,21 @@ impl Button {
     }
 
     pub(crate) fn hit(&self, x: f32, y: f32) -> bool {
-        if !(0.0..self.strip.w as f32).contains(&x) || !(0.0..self.strip.h as f32).contains(&y) {
+        let (w, h) = self.bounds;
+        let full_x = x + self.padding[0];
+        let full_y = y + self.padding[1];
+        let full_w = w + self.padding[0] + self.padding[2];
+        let full_h = h + self.padding[1] + self.padding[3];
+        if !(0.0..full_w).contains(&full_x) || !(0.0..full_h).contains(&full_y) {
             return false;
         }
-        self.strip.pixels[(x as u32, y as u32)][3] != 0
+        let Some(strip) = &self.strip else {
+            return true;
+        };
+        if !(0.0..strip.w as f32).contains(&x) || !(0.0..strip.h as f32).contains(&y) {
+            return false;
+        }
+        strip.pixels[(x as u32, y as u32)][3] != 0
     }
 
     pub fn pointer(&mut self, event: ButtonEvent, x: f32, y: f32) -> (bool, bool) {
@@ -99,8 +120,10 @@ mod tests {
                 let frame = if vertical { y / 4 } else { x / 5 };
                 Rgba([0, 0, frame as u8, if x % 5 == 0 { 0 } else { 255 }])
             });
-            let mut button = Button::new(Strip::new(sheet, 3)?);
-            let index = |b: &Button| b.image().as_bytes(0).unwrap()[4];
+            let strip = Strip::new(sheet, 3)?;
+            let bounds = (strip.w as f32, strip.h as f32);
+            let mut button = Button::new(Some(strip), [0.; 4], bounds);
+            let index = |b: &Button| b.image().unwrap().as_bytes(0).unwrap()[4];
             assert_eq!(index(&button), 0);
             assert_eq!(button.pointer(ButtonEvent::Down, 0., 1.), (false, false));
             assert_eq!(button.pointer(ButtonEvent::Up, 2., 1.), (true, false));
@@ -118,6 +141,32 @@ mod tests {
             button.pointer(ButtonEvent::Down, 3., 2.);
             assert!(!button.pointer(ButtonEvent::Up, 0., 2.).1);
             assert_eq!(index(&button), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_or_empty_button_images_keep_size_and_click_area() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for raw in [
+            String::new(),
+            format!(
+                "ImagePath={}\nButtonImage=missing.png",
+                dir.path().display()
+            ),
+        ] {
+            let ini = crate::ini::Ini::parse(
+                format!("[Button]\nMeter=Button\nW=10\nH=6\nPadding=1,1,2,1\n{raw}").as_bytes(),
+            )?;
+            let mut w = 10.;
+            let mut h = 6.;
+            let mut button = Button::parse(ini.section("button")?, &mut w, &mut h)?;
+            assert_eq!((w, h), (10., 6.));
+            assert!(button.image().is_none());
+            assert_eq!(button.pointer(ButtonEvent::Down, -1., -1.), (true, false));
+            assert_eq!(button.pointer(ButtonEvent::Up, -1., -1.), (true, true));
+            assert_eq!(button.pointer(ButtonEvent::Move, 13., 0.), (true, false));
+            assert_eq!(button.pointer(ButtonEvent::Down, 13., 0.), (false, false));
         }
         Ok(())
     }

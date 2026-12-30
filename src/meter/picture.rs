@@ -20,6 +20,8 @@ pub(crate) enum ImageSource {
 pub struct Picture {
     bindings: Vec<String>,
     requested: (f32, f32),
+    width_defined: bool,
+    height_defined: bool,
     padding: [f32; 4],
     loaded: Option<(PathBuf, Option<SystemTime>, Option<SystemTime>)>,
     mask: Option<(PathBuf, Options)>,
@@ -122,6 +124,8 @@ impl Picture {
         let mut picture = Self {
             bindings: bindings(opts, values)?,
             requested: (*width, *height),
+            width_defined: opts.get("w").is_some_and(|value| !value.is_empty()),
+            height_defined: opts.get("h").is_some_and(|value| !value.is_empty()),
             padding,
             loaded: None,
             image: None,
@@ -135,8 +139,8 @@ impl Picture {
                 (*width, *height) = (w, h);
             }
         } else {
-            *width = width.max(1.);
-            *height = height.max(1.);
+            *width += padding[0] + padding[2];
+            *height += padding[1] + padding[3];
         }
         Ok(picture)
     }
@@ -147,10 +151,26 @@ impl Picture {
             return Ok(None);
         }
         let name = filename(opts, &self.bindings, values)?;
+        let (pad_w, pad_h) = (
+            self.padding[0] + self.padding[2],
+            self.padding[1] + self.padding[3],
+        );
+        let unavailable = (
+            if self.width_defined {
+                self.requested.0 + pad_w
+            } else {
+                0.
+            },
+            if self.height_defined {
+                self.requested.1 + pad_h
+            } else {
+                0.
+            },
+        );
         if name.is_empty() {
             self.loaded = None;
             self.source = None;
-            return Ok(self.image.take().map(|_| self.requested));
+            return Ok(self.image.take().map(|_| unavailable));
         }
         let path = path(opts, &name);
         let modified = |path: &PathBuf| {
@@ -190,7 +210,7 @@ impl Picture {
                     self.loaded = Some(key);
                     self.image = None;
                     self.source = None;
-                    return Ok(Some(self.requested));
+                    return Ok(Some(unavailable));
                 };
                 pixels
             }
@@ -203,25 +223,25 @@ impl Picture {
             .flatten();
         let natural = mask.as_ref().unwrap_or(&pixels);
         let (width, height) = (natural.width() as f32, natural.height() as f32);
-        let (mut w, mut h) = self.requested;
+        let (mut w, mut h) = (self.requested.0 + pad_w, self.requested.1 + pad_h);
         let tile = mask.is_none() && crate::section::enabled(opts, "tile");
-        let both_defined = w > 0. && h > 0.;
-        match (w > 0., h > 0.) {
+        let both_defined = self.width_defined && self.height_defined;
+        match (self.width_defined, self.height_defined) {
             (true, true) => {}
-            (false, false) => (w, h) = (width, height),
+            (false, false) => (w, h) = (width + pad_w, height + pad_h),
             (true, false) => {
                 h = if tile {
                     height
                 } else {
-                    ((w + self.padding[0] + self.padding[2]) * height / width).trunc()
-                }
+                    (w * height / width).trunc()
+                } + pad_h;
             }
             (false, true) => {
                 w = if tile {
                     width
                 } else {
-                    ((h + self.padding[1] + self.padding[3]) * width / height).trunc()
-                }
+                    (h * width / height).trunc()
+                } + pad_w;
             }
         }
         self.fit = if mask.is_some() || !both_defined {
@@ -233,7 +253,8 @@ impl Picture {
             w.is_finite() && h.is_finite() && w >= 0. && h >= 0. && w <= 16384. && h <= 16384.,
             "invalid meter size"
         );
-        let (tw, th) = (w.ceil() as u32, h.ceil() as u32);
+        let (content_w, content_h) = (w - pad_w, h - pad_h);
+        let (tw, th) = (content_w.ceil() as u32, content_h.ceil() as u32);
         if tw == 0 || th == 0 {
             self.source = None;
             self.loaded = Some(key);

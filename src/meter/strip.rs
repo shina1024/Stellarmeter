@@ -1,4 +1,4 @@
-use crate::{ini::Options, raster};
+use crate::ini::Options;
 use anyhow::{Context, Result, ensure};
 use image::{RgbaImage, imageops};
 
@@ -12,15 +12,22 @@ pub(crate) struct Strip {
 
 impl Strip {
     pub fn parse(opts: &Options, key: &str, count: u32) -> Result<Self> {
-        let name = opts
-            .get(key)
-            .filter(|v| !v.is_empty())
-            .with_context(|| format!("missing {key}"))?;
+        Self::parse_optional(opts, key, count)?.with_context(|| format!("missing {key}"))
+    }
+
+    pub fn parse_optional(opts: &Options, key: &str, count: u32) -> Result<Option<Self>> {
+        let Some(name) = opts.get(key).filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
         let mut options = opts.clone();
         options.remove("imagecrop");
         options.remove("imagerotate");
-        let pixels = raster::load(&super::picture::path(opts, name), &options)?;
-        Self::new(pixels, count)
+        let Some(pixels) =
+            super::picture::load_optional(&super::picture::path(opts, name), &options)?
+        else {
+            return Ok(None);
+        };
+        Self::new(pixels, count).map(Some)
     }
 
     pub fn new(pixels: RgbaImage, count: u32) -> Result<Self> {

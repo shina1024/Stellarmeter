@@ -45,6 +45,7 @@ fn missing_images_clear_auto_dimensions_and_recover_when_created() -> Result<()>
     let path = dir.path().join("pending.png");
     let opts = Options::from([
         ("imagename".into(), path.to_string_lossy().into_owned()),
+        ("w".into(), "20".into()),
         ("dynamicvariables".into(), "1".into()),
     ]);
     let values = Readings::new();
@@ -131,6 +132,7 @@ fn hardcoded_files_load_before_the_first_update_and_respect_aspect() -> Result<(
         }
         let opts = Options::from([
             ("imagename".into(), file.to_string_lossy().into_owned()),
+            ("w".into(), "72".into()),
             ("imagecrop".into(), "2,1,20,10".into()),
             ("imagetint".into(), "FFFFFFFF".into()),
         ]);
@@ -151,20 +153,22 @@ fn auto_size_truncates_and_uses_padding_for_aspect_ratio() -> Result<()> {
 
     let opts = Options::from([
         ("imagename".into(), name.clone()),
+        ("w".into(), "20".into()),
         ("padding".into(), "2,0,3,0".into()),
     ]);
     let (mut w, mut h) = (20., 0.);
     let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
     assert!(picture.image.is_some());
-    assert_eq!((w, h), (20., 14.));
+    assert_eq!((w, h), (25., 14.));
 
     let opts = Options::from([
         ("imagename".into(), name),
+        ("h".into(), "20".into()),
         ("padding".into(), "0,2,0,3".into()),
     ]);
     let (mut w, mut h) = (0., 20.);
     Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
-    assert_eq!((w, h), (42., 20.));
+    assert_eq!((w, h), (42., 25.));
     Ok(())
 }
 
@@ -179,6 +183,8 @@ fn mask_missing_uses_configured_aspect_and_one_dimension_stretches() -> Result<(
 
     let opts = Options::from([
         ("imagename".into(), path.to_string_lossy().into_owned()),
+        ("w".into(), "10".into()),
+        ("h".into(), "10".into()),
         (
             "maskimagename".into(),
             missing_mask.to_string_lossy().into_owned(),
@@ -190,12 +196,15 @@ fn mask_missing_uses_configured_aspect_and_one_dimension_stretches() -> Result<(
     assert_eq!(picture.fit, Fit::Contain);
     assert!(!picture.stretch);
 
+    let mut one_axis = opts.clone();
+    one_axis.remove("h");
     let (mut w, mut h) = (10., 0.);
-    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    let picture = Picture::parse(&one_axis, &Readings::new(), &mut w, &mut h)?;
     assert_eq!(picture.fit, Fit::Fill);
 
     let opts = Options::from([
         ("imagename".into(), path.to_string_lossy().into_owned()),
+        ("w".into(), "10".into()),
         (
             "maskimagename".into(),
             mask_path.to_string_lossy().into_owned(),
@@ -213,10 +222,55 @@ fn zero_auto_dimension_draws_nothing_without_failing() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("wide.png");
     RgbaImage::new(100, 1).save(&path)?;
-    let opts = Options::from([("imagename".into(), path.to_string_lossy().into_owned())]);
+    let opts = Options::from([
+        ("imagename".into(), path.to_string_lossy().into_owned()),
+        ("w".into(), "1".into()),
+    ]);
     let (mut w, mut h) = (1., 0.);
     let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
     assert_eq!((w, h), (1., 0.));
+    assert!(picture.image.is_none());
+    Ok(())
+}
+
+#[test]
+fn explicit_zero_dimensions_are_defined_and_missing_images_clear_only_undefined_axes() -> Result<()>
+{
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("sample.png");
+    RgbaImage::new(10, 8).save(&path)?;
+    let name = path.to_string_lossy().into_owned();
+
+    let opts = Options::from([
+        ("imagename".into(), name.clone()),
+        ("w".into(), "0".into()),
+        ("padding".into(), "2,0,3,0".into()),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (5., 4.));
+    assert!(picture.image.is_none());
+
+    let opts = Options::from([
+        ("imagename".into(), name),
+        ("w".into(), "0".into()),
+        ("h".into(), "0".into()),
+        ("padding".into(), "2,0,3,0".into()),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (5., 0.));
+    assert!(picture.image.is_none());
+
+    let missing = directory.path().join("missing.png");
+    let opts = Options::from([
+        ("imagename".into(), missing.to_string_lossy().into_owned()),
+        ("w".into(), "20".into()),
+        ("padding".into(), "2,0,3,0".into()),
+    ]);
+    let (mut w, mut h) = (20., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (25., 0.));
     assert!(picture.image.is_none());
     Ok(())
 }

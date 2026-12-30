@@ -4,7 +4,7 @@ use crate::{
     measure::{Readings, string::read_int},
     raster,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use tiny_skia::{FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
 
 pub struct Bar {
@@ -23,23 +23,23 @@ impl Bar {
             .context("missing Bar measure")?
             .to_ascii_lowercase();
         ensure!(values.contains_key(&key), "unknown bar measure {key}");
-        let vertical = match opts
-            .get("barorientation")
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("horizontal") => false,
-            None | Some("vertical") => true,
-            _ => bail!("unknown BarOrientation"),
-        };
+        let vertical = !matches!(
+            opts.get("barorientation")
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref(),
+            Some("horizontal")
+        );
         let flip = crate::section::enabled(opts, "flip");
         let border = opts.get("barborder").map_or(0, |raw| read_int(raw, 0)) as f32;
         let color = color(opts, "barcolor", 0x008000ff)?;
         let image = if let Some(name) = opts.get("barimage").filter(|n| !n.is_empty()) {
-            let pixels = raster::load(&picture::path(opts, name), opts)?;
-            *w = pixels.width() as f32;
-            *h = pixels.height() as f32;
-            Some(raster::pixmap(pixels)?)
+            picture::load_optional(&picture::path(opts, name), opts)?
+                .map(|pixels| {
+                    *w = pixels.width() as f32;
+                    *h = pixels.height() as f32;
+                    raster::pixmap(pixels)
+                })
+                .transpose()?
         } else {
             None
         };
@@ -157,6 +157,8 @@ mod tests {
         for (options, expected) in [
             ("", [0., 15., 12., 5.]),
             ("Flip=1", [0., 0., 12., 5.]),
+            ("BarOrientation=", [0., 15., 12., 5.]),
+            ("BarOrientation=Diagonal", [0., 15., 12., 5.]),
             ("BarOrientation=Horizontal", [0., 0., 3., 20.]),
             ("BarOrientation=Horizontal\nFlip=1", [9., 0., 3., 20.]),
         ] {
@@ -165,6 +167,18 @@ mod tests {
             assert_eq!(bar.area(12., 20., 0.25), expected);
             assert_eq!(bar.area(12., 20., 1.5), [0., 0., 12., 20.]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_bar_images_leave_the_solid_bar_and_configured_size() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let opts = format!("ImagePath={}\nBarImage=missing.png", dir.path().display());
+        let (mut w, mut h) = (12., 20.);
+        let bar = parse(&opts, &mut w, &mut h)?;
+        assert_eq!((w, h), (12., 20.));
+        assert!(!bar.has_image());
+        assert_eq!(bar.area(12., 20., 0.25), [0., 15., 12., 5.]);
         Ok(())
     }
 

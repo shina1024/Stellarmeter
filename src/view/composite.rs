@@ -29,7 +29,7 @@ impl Stamp {
         let m = &layer.meter;
         let frame = match &m.kind {
             Kind::Bitmap(b) => b.image.as_ref().map(|i| i.id),
-            Kind::Button(b) => Some(b.image().id),
+            Kind::Button(b) => b.image().map(|image| image.id),
             Kind::Image(pic) => pic.image.as_ref().map(|i| i.id),
             _ => None,
         };

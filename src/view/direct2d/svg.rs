@@ -88,12 +88,19 @@ pub(crate) fn svg_image(
     svg: &mut SvgDocument,
     requested: (f32, f32),
     padding: [i32; 4],
-) -> Result<(f32, f32, RgbaImage)> {
+    width_defined: bool,
+    height_defined: bool,
+) -> Result<(f32, f32, Option<RgbaImage>)> {
     Devices::current().get()?.with_canvas(1., |canvas| {
         let dc: ID2D1DeviceContext5 = canvas.dc.cast()?;
         let document = create(&dc, svg, true)?;
         svg.intrinsic = intrinsic(&unsafe { document.GetRoot()? });
-        let (w, h) = svg.meter_size(requested, padding)?;
+        let (full_w, full_h) = svg.meter_size(requested, padding, width_defined, height_defined);
+        let w = full_w - (padding[0] + padding[2]) as f32;
+        let h = full_h - (padding[1] + padding[3]) as f32;
+        if w <= 0. || h <= 0. || svg.intrinsic.0 <= 0. || svg.intrinsic.1 <= 0. {
+            return Ok((full_w, full_h, None));
+        }
         let size = D2D_SIZE_U {
             width: w.ceil() as u32,
             height: h.ceil() as u32,
@@ -106,7 +113,7 @@ pub(crate) fn svg_image(
             dc.EndDraw(None, None)?;
             result
         })?;
-        Ok((w, h, image))
+        Ok((full_w, full_h, Some(image)))
     })
 }
 
@@ -129,6 +136,9 @@ impl Canvas<'_> {
             return Ok(());
         }
         let (width, height) = svg.intrinsic;
+        if width <= 0. || height <= 0. {
+            return Ok(());
+        }
         let ratio = width / height;
         let target_ratio = w / h;
         let bounds = D2D_RECT_F {

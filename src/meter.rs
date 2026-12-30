@@ -203,6 +203,7 @@ impl Meter {
                 Kind::Solid
                     | Kind::Shape(_)
                     | Kind::Bar(_)
+                    | Kind::Button(_)
                     | Kind::Image(_)
                     | Kind::Rotator(_)
                     | Kind::Svg(_)
@@ -219,8 +220,10 @@ impl Meter {
             );
         }
         let padding = padding(opts)?.map(|n| n as f32);
-        w += padding[0] + padding[2];
-        h += padding[1] + padding[3];
+        if !matches!(&kind, Kind::Image(_) | Kind::Svg(_)) {
+            w += padding[0] + padding[2];
+            h += padding[1] + padding[3];
+        }
         let mut meter = Self {
             anchor: (0., 0.),
             x: 0.,
@@ -289,12 +292,11 @@ pub fn preview_size(opts: &Options, values: &Readings) -> Result<Option<(f32, f3
         return Ok(None);
     }
     let mut meter = Meter::parse(opts, None, values)?;
-    let [left, top, right, bottom] = meter.padding;
     if let Kind::Image(picture) = &mut meter.kind
         && let Some((w, h)) = picture.update(opts, values)?
     {
-        meter.w = w + left + right;
-        meter.h = h + top + bottom;
+        meter.w = w;
+        meter.h = h;
     }
     Ok(Some((meter.w, meter.h)))
 }

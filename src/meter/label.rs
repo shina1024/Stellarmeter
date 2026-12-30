@@ -221,8 +221,8 @@ impl Label {
                 .to_ascii_lowercase()
                 .starts_with("justify"),
             vertical,
-            auto_width: !opts.contains_key("w"),
-            auto_height: !opts.contains_key("h"),
+            auto_width: !opts.get("w").is_some_and(|value| !value.is_empty()),
+            auto_height: !opts.get("h").is_some_and(|value| !value.is_empty()),
             max_width: limit("clipstringw", "w"),
             max_height: limit("clipstringh", "h"),
             face: opts
@@ -333,6 +333,8 @@ mod tests {
         assert_eq!(parse(&[("fontsize", "abc")])?.size, 0.);
         assert_eq!(parse(&[("fontsize", "-1")])?.size, 10. * (4. / 3.));
         assert_eq!(parse(&[("fontsize", "0")])?.size, 0.);
+        let label = parse(&[("w", ""), ("h", "")])?;
+        assert!(label.auto_width && label.auto_height);
 
         assert_eq!(parse(&[("angle", "2abc")])?.angle, 2.);
         assert_eq!(parse(&[("angle", "-1")])?.angle, -1.);

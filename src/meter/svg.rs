@@ -43,6 +43,21 @@ impl Svg {
     pub fn parse(opts: &Options, width: &mut f32, height: &mut f32) -> Result<Self> {
         let fit = Fit::parse(opts)?;
         let raw = source(opts);
+        let padding = super::fill::padding(opts)?;
+        let width_defined = opts.get("w").is_some_and(|value| !value.is_empty());
+        let height_defined = opts.get("h").is_some_and(|value| !value.is_empty());
+        let unavailable = (
+            if width_defined {
+                *width + (padding[0] + padding[2]) as f32
+            } else {
+                0.
+            },
+            if height_defined {
+                *height + (padding[1] + padding[3]) as f32
+            } else {
+                0.
+            },
+        );
         let mut svg = Self {
             requested: (*width, *height),
             modified: modified(raw),
@@ -50,10 +65,23 @@ impl Svg {
             image: None,
         };
         if !raw.is_empty() {
-            let padding = super::fill::padding(opts)?;
             let loaded = load(raw, parse_attributes(opts), fit).and_then(|mut document| {
-                let (w, h, pixels) = crate::view::svg_image(&mut document, svg.requested, padding)
-                    .or_else(|_| render_fallback(&mut document, svg.requested, padding))?;
+                let (w, h, pixels) = crate::view::svg_image(
+                    &mut document,
+                    svg.requested,
+                    padding,
+                    width_defined,
+                    height_defined,
+                )
+                .or_else(|_| {
+                    render_fallback(
+                        &mut document,
+                        svg.requested,
+                        padding,
+                        width_defined,
+                        height_defined,
+                    )
+                })?;
                 Ok((document, w, h, pixels))
             });
             match loaded {
@@ -61,10 +89,17 @@ impl Svg {
                     *width = w;
                     *height = h;
                     svg.document = Some(document);
-                    svg.image = Some(raster::render(pixels));
+                    svg.image = pixels.map(raster::render);
                 }
-                Err(error) => crate::debug::push_log("Error", "SVG", format!("{error:#}")),
+                Err(error) => {
+                    crate::debug::push_log("Error", "SVG", format!("{error:#}"));
+                    *width = unavailable.0;
+                    *height = unavailable.1;
+                }
             }
+        } else {
+            *width = unavailable.0;
+            *height = unavailable.1;
         }
         Ok(svg)
     }
@@ -93,7 +128,7 @@ fn parse_attributes(opts: &Options) -> Vec<Attribute> {
         } else {
             format!("attribute{index}")
         };
-        let Some(raw) = opts.get(&key).filter(|s| !s.trim().is_empty()) else {
+        let Some(raw) = opts.get(&key).filter(|s| !s.is_empty()) else {
             break;
         };
         let mut parts = raw.splitn(3, '|').map(str::trim);
@@ -148,7 +183,9 @@ fn render_fallback(
     document: &mut SvgDocument,
     requested: (f32, f32),
     padding: [i32; 4],
-) -> Result<(f32, f32, RgbaImage)> {
+    width_defined: bool,
+    height_defined: bool,
+) -> Result<(f32, f32, Option<RgbaImage>)> {
     let raw = strip_unsupported(&apply_attributes(&document.xml, &document.attributes)?)?;
     let href = resvg::usvg::ImageHrefResolver {
         resolve_string: Box::new(|_, _, _| None),
@@ -158,7 +195,14 @@ fn render_fallback(
     let tree = resvg::usvg::Tree::from_str(&raw, &resvg::usvg::Options::default(), &resolvers)
         .context("invalid SVG image")?;
     document.intrinsic = intrinsic_size(&raw)?;
-    render_tree(&tree, requested, document, padding)
+    render_tree(
+        &tree,
+        requested,
+        document,
+        padding,
+        width_defined,
+        height_defined,
+    )
 }
 
 fn intrinsic_size(xml: &str) -> Result<(f32, f32)> {
@@ -200,30 +244,33 @@ impl SvgDocument {
         &self,
         requested: (f32, f32),
         [left, top, right, bottom]: [i32; 4],
-    ) -> Result<(f32, f32)> {
-        let (natural_w, natural_h) = self.intrinsic;
-        let (natural_w, natural_h) = (natural_w.trunc(), natural_h.trunc());
-        ensure!(natural_w >= 1. && natural_h >= 1., "invalid SVG dimensions");
-        let (mut w, mut h) = requested;
-        match (w > 0., h > 0.) {
-            (false, false) => (w, h) = (natural_w, natural_h),
-            (true, false) => {
-                h = ((w + (left + right) as f32) * natural_h / natural_w)
-                    .trunc()
-                    .max(1.)
-            }
-            (false, true) => {
-                w = ((h + (top + bottom) as f32) * natural_w / natural_h)
-                    .trunc()
-                    .max(1.)
-            }
-            (true, true) => {}
+        width_defined: bool,
+        height_defined: bool,
+    ) -> (f32, f32) {
+        let (pad_w, pad_h) = ((left + right) as f32, (top + bottom) as f32);
+        let (natural_w, natural_h) = (self.intrinsic.0.trunc(), self.intrinsic.1.trunc());
+        if natural_w < 1. || natural_h < 1. {
+            return (
+                if width_defined {
+                    requested.0 + pad_w
+                } else {
+                    0.
+                },
+                if height_defined {
+                    requested.1 + pad_h
+                } else {
+                    0.
+                },
+            );
         }
-        ensure!(
-            w.is_finite() && h.is_finite() && w > 0. && h > 0. && w <= 16384. && h <= 16384.,
-            "invalid SVG meter size"
-        );
-        Ok((w, h))
+        let (mut w, mut h) = (requested.0 + pad_w, requested.1 + pad_h);
+        match (width_defined, height_defined) {
+            (true, true) => {}
+            (true, false) => h = (w * natural_h / natural_w).trunc() + pad_h,
+            (false, true) => w = (h * natural_w / natural_h).trunc() + pad_w,
+            (false, false) => (w, h) = (natural_w + pad_w, natural_h + pad_h),
+        }
+        (w, h)
     }
 }
 
@@ -232,12 +279,29 @@ fn render_tree(
     requested: (f32, f32),
     document: &SvgDocument,
     padding: [i32; 4],
-) -> Result<(f32, f32, RgbaImage)> {
-    let (w, h) = document.meter_size(requested, padding)?;
+    width_defined: bool,
+    height_defined: bool,
+) -> Result<(f32, f32, Option<RgbaImage>)> {
+    let (full_w, full_h) = document.meter_size(requested, padding, width_defined, height_defined);
+    let pad_w = (padding[0] + padding[2]) as f32;
+    let pad_h = (padding[1] + padding[3]) as f32;
+    let (w, h) = (full_w - pad_w, full_h - pad_h);
+    let (natural_w, natural_h) = (tree.size().width(), tree.size().height());
+    if w <= 0. || h <= 0. || natural_w <= 0. || natural_h <= 0. {
+        return Ok((full_w, full_h, None));
+    }
+    ensure!(
+        full_w.is_finite()
+            && full_h.is_finite()
+            && full_w >= 0.
+            && full_h >= 0.
+            && full_w <= 16384.
+            && full_h <= 16384.,
+        "invalid SVG meter size"
+    );
     let (pixel_w, pixel_h) = (w.ceil() as u32, h.ceil() as u32);
     raster::check_size(pixel_w, pixel_h)?;
     let mut pixmap = Pixmap::new(pixel_w, pixel_h).context("invalid SVG surface size")?;
-    let (natural_w, natural_h) = (tree.size().width(), tree.size().height());
     let transform = match document.fit {
         Fit::Fill => Transform::from_scale(w / natural_w, h / natural_h),
         Fit::Contain => {
@@ -269,7 +333,7 @@ fn render_tree(
         let color = src.demultiply();
         dst.0 = [color.red(), color.green(), color.blue(), color.alpha()];
     }
-    Ok((w, h, pixels))
+    Ok((full_w, full_h, Some(pixels)))
 }
 
 fn apply_attributes(source: &str, attributes: &[Attribute]) -> Result<String> {
@@ -518,9 +582,9 @@ mod tests {
         }
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 75 41"><rect width="75" height="41"/></svg>"#;
         let (_, w, h) = parse(svg, &[("w", "90"), ("padding", "5,7,9,1")])?;
-        assert_eq!((w, h), (90., 56.));
+        assert_eq!((w, h), (104., 64.));
         let (_, w, h) = parse(svg, &[("h", "51"), ("padding", "3,4,2,6")])?;
-        assert_eq!((w, h), (111., 51.));
+        assert_eq!((w, h), (116., 61.));
         Ok(())
     }
 
@@ -581,11 +645,12 @@ mod tests {
             raw,
             &[
                 ("attribute", "broken"),
-                ("attribute2", "a | invalid name | 3"),
-                ("attribute3", "missing | fill | yellow"),
-                ("attribute4", "a | fill | blue"),
-                ("attribute5", ""),
-                ("attribute6", "a | fill | red"),
+                ("attribute2", "   "),
+                ("attribute3", "a | invalid name | 3"),
+                ("attribute4", "missing | fill | yellow"),
+                ("attribute5", "a | fill | blue"),
+                ("attribute6", ""),
+                ("attribute7", "a | fill | red"),
             ],
         )?;
         assert_eq!(pixel(&svg, 0, 0), [0, 0, 255, 255]);
@@ -656,6 +721,65 @@ mod tests {
             assert_eq!((w, h), (17., 0.));
             assert!(svg.document().is_none() && svg.image.is_none());
         }
+        let (_, w, h) = parse(
+            "nonexistent-shape.svg",
+            &[("w", "17"), ("padding", "1,2,3,4")],
+        )?;
+        assert_eq!((w, h), (21., 0.));
+        let (_, w, h) = parse("nonexistent-shape.svg", &[("padding", "1,2,3,4")])?;
+        assert_eq!((w, h), (0., 0.));
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_zero_and_padding_dimensions_follow_rainmeter_rounding() -> Result<()> {
+        let raw = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="red"/></svg>"##;
+        let (svg, w, h) = parse(raw, &[("w", "0"), ("padding", "1,0,2,0")])?;
+        assert_eq!((w, h), (3., 6.));
+        assert!(svg.image.is_none());
+        let (svg, w, h) = parse(raw, &[("w", "0"), ("h", "0"), ("padding", "1,2,3,4")])?;
+        assert_eq!((w, h), (4., 6.));
+        assert!(svg.image.is_none());
+        let (svg, w, h) = parse(raw, &[("w", "30"), ("h", "40"), ("padding", "1,2,3,4")])?;
+        assert_eq!((w, h), (34., 46.));
+        assert!(svg.image.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn zero_auto_height_keeps_the_loaded_document_without_rendering() -> Result<()> {
+        let raw = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="1"><rect width="100" height="1" fill="red"/></svg>"##;
+        let (svg, w, h) = parse(raw, &[("w", "1")])?;
+        assert_eq!((w, h), (1., 0.));
+        assert!(svg.document().is_some());
+        assert!(svg.image.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn meter_parse_uses_full_svg_dimensions_without_double_padding() -> Result<()> {
+        let raw = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="red"/></svg>"##;
+        let opts = Options::from([
+            ("meter".into(), "SVG".into()),
+            ("svgimage".into(), raw.into()),
+            ("w".into(), "30".into()),
+            ("h".into(), "40".into()),
+            ("padding".into(), "1,2,3,4".into()),
+        ]);
+        let meter = Meter::parse(&opts, None, &Default::default())?;
+        assert_eq!(
+            (meter.w, meter.h, meter.content_size()),
+            (34., 46., (30., 40.))
+        );
+
+        let opts = Options::from([
+            ("meter".into(), "SVG".into()),
+            ("svgimage".into(), "nonexistent-shape.svg".into()),
+            ("w".into(), "20".into()),
+            ("padding".into(), "1,2,3,4".into()),
+        ]);
+        let meter = Meter::parse(&opts, None, &Default::default())?;
+        assert_eq!((meter.w, meter.h), (24., 0.));
         Ok(())
     }
 
