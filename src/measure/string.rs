@@ -223,7 +223,7 @@ pub(crate) fn read_int_from_float(value: &str, default: i32) -> i32 {
     double_to_i32(read_float(value, f64::from(default)))
 }
 
-fn double_to_i32(value: f64) -> i32 {
+pub(crate) fn double_to_i32(value: f64) -> i32 {
     if value.is_finite() && value >= f64::from(i32::MIN) && value < 2_147_483_648. {
         value as i32
     } else {

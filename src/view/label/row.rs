@@ -110,7 +110,21 @@ impl Layout<'_> {
             };
         }
         if !style.features.is_empty() {
-            font.features = FontFeatures(style.features.clone().into());
+            let features = style
+                .features
+                .iter()
+                .filter_map(|(tag, parameter)| {
+                    let bytes = crate::meter::inline::feature_tag_bytes(tag);
+                    let tag = std::str::from_utf8(&bytes).ok()?.to_owned();
+                    bytes
+                        .iter()
+                        .all(|byte| byte.is_ascii_graphic())
+                        .then_some((tag, *parameter))
+                })
+                .collect::<Vec<_>>();
+            if !features.is_empty() {
+                font.features = FontFeatures(features.into());
+            }
         }
         let thickness = px((size / 16.).max(1.));
         TextRun {

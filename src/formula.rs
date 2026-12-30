@@ -1,6 +1,6 @@
 mod parser;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::f64::consts::{E, PI};
 
 type Unary = fn(f64) -> f64;
@@ -176,6 +176,28 @@ pub fn number(value: &str) -> Result<f64> {
     Ok(n)
 }
 
+pub fn number_prefix(value: &str, mut lookup: impl FnMut(&str) -> Result<f64>) -> Result<f64> {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    ensure!(value.starts_with('('), "formula must start with '('");
+    let mut depth = 0i32;
+    let mut end = None;
+    for (index, ch) in value.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(index + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end.context("missing ')'")?;
+    Formula::parse(&value[..end])?.eval(&mut lookup)
+}
+
 pub(crate) fn truncate_i64(value: f64) -> i64 {
     if value.is_finite() && value < 9_223_372_036_854_775_808. {
         value as i64
@@ -244,6 +266,26 @@ mod tests {
         }
         assert!(Formula::parse(&"(".repeat(5000)).is_err());
         assert!(Formula::parse(&"1+".repeat(2000)).is_err());
+    }
+
+    #[test]
+    fn prefix_formula_stops_at_the_matching_closing_bracket() -> Result<()> {
+        assert_eq!(
+            number_prefix("(1 + 2) * 9", |_| bail!("unexpected reference"))?,
+            3.
+        );
+        assert_eq!(
+            number_prefix("((1 + 2) * 3)tail", |_| bail!("unexpected reference"))?,
+            9.
+        );
+        assert_eq!(
+            number_prefix("(Speed * 2)tail", |name| {
+                Ok(if name == "speed" { 5. } else { 0. })
+            })?,
+            10.
+        );
+        assert!(number_prefix("(1 + 2", |_| bail!("unexpected reference")).is_err());
+        Ok(())
     }
 
     #[test]

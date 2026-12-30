@@ -2,7 +2,7 @@ mod setting;
 #[cfg(test)]
 mod tests;
 
-use crate::{ini::Options, pattern::Pattern};
+use crate::{ini::Options, measure::Readings, pattern::Pattern};
 use anyhow::{Context, Result, ensure};
 use setting::{Case, Setting};
 use std::{collections::BTreeMap, ops::Range};
@@ -44,8 +44,14 @@ pub struct Span {
 }
 
 struct Rule {
-    pattern: Option<Pattern>,
+    matcher: Matcher,
     setting: Setting,
+}
+
+enum Matcher {
+    All,
+    Pattern(Pattern),
+    Never,
 }
 
 pub struct Inline {
@@ -54,32 +60,29 @@ pub struct Inline {
 }
 
 impl Inline {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
         let mut rules = Vec::new();
         for i in 1.. {
             let suffix = if i == 1 { String::new() } else { i.to_string() };
-            let Some(value) = opts.get(&format!("inlinesetting{suffix}")) else {
+            let Some(value) = opts
+                .get(&format!("inlinesetting{suffix}"))
+                .filter(|value| !value.is_empty())
+            else {
                 break;
             };
-            let Some(setting) =
-                Setting::parse(value).with_context(|| format!("invalid InlineSetting{suffix}"))?
-            else {
-                continue;
+            let Some(setting) = Setting::parse(value, values) else {
+                break;
             };
-            if matches!(setting, Setting::Case(_))
-                && opts
-                    .get("meter")
-                    .is_some_and(|v| v.eq_ignore_ascii_case("textedit"))
-            {
-                continue;
-            }
             let pattern = opts
                 .get(&format!("inlinepattern{suffix}"))
-                .filter(|s| !s.is_empty() && *s != ".*")
-                .map(|s| Pattern::new(s))
-                .transpose()
-                .with_context(|| format!("invalid InlinePattern{suffix}"))?;
-            rules.push(Rule { pattern, setting });
+                .map(String::as_str)
+                .unwrap_or_default();
+            let matcher = if pattern.is_empty() || pattern == ".*" {
+                Matcher::All
+            } else {
+                Pattern::new(pattern).map_or(Matcher::Never, Matcher::Pattern)
+            };
+            rules.push(Rule { matcher, setting });
         }
         Ok(Self {
             rules,
@@ -190,22 +193,45 @@ impl Rule {
             }
             Ok(())
         };
-        let Some(pattern) = &self.pattern else {
-            return apply(0..text.len());
+        let pattern = match &self.matcher {
+            Matcher::All => return apply(0..text.len()),
+            Matcher::Never => return Ok(()),
+            Matcher::Pattern(pattern) => pattern,
         };
-        pattern.for_matches(text, |whole, groups| {
-            if groups.len() == 1 {
-                apply(whole)?;
-            } else {
-                for i in 1..groups.len() {
-                    if let Some(range) = groups.range(i)? {
-                        apply(range)?;
+        pattern.for_matches_lenient(text, |whole, groups| {
+            let mut highest = None;
+            for index in (1..groups.len()).rev() {
+                match groups.range(index) {
+                    Ok(Some(_)) => {
+                        highest = Some(index);
+                        break;
                     }
+                    Ok(None) => {}
+                    Err(_) => return Ok(false),
+                }
+            }
+            let Some(highest) = highest else {
+                apply(whole)?;
+                return Ok(true);
+            };
+            for index in (1..=highest).rev() {
+                match groups.range(index) {
+                    Ok(Some(range)) => apply(range)?,
+                    Ok(None) => break,
+                    Err(_) => return Ok(false),
                 }
             }
             Ok(true)
         })
     }
+}
+
+pub fn feature_tag_bytes(tag: &str) -> [u8; 4] {
+    let mut bytes = [0; 4];
+    for (slot, unit) in bytes.iter_mut().zip(tag.encode_utf16()) {
+        *slot = unit as u8;
+    }
+    bytes
 }
 
 #[derive(Default)]

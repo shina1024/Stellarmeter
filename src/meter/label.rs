@@ -235,7 +235,7 @@ impl Label {
             explicit_weight,
             color: color(opts, "fontcolor", 0xff)?,
             effect,
-            inline: super::inline::Inline::parse(opts)?,
+            inline: super::inline::Inline::parse(opts, values)?,
         })
     }
 }

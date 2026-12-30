@@ -113,10 +113,7 @@ fn apply_inline(
             if !style.features.is_empty() {
                 let typography = factory.CreateTypography()?;
                 for (tag, parameter) in &style.features {
-                    let bytes = tag
-                        .as_bytes()
-                        .try_into()
-                        .context("invalid OpenType feature tag")?;
+                    let bytes = crate::meter::inline::feature_tag_bytes(tag);
                     typography.AddFontFeature(DWRITE_FONT_FEATURE {
                         nameTag: DWRITE_FONT_FEATURE_TAG(u32::from_le_bytes(bytes)),
                         parameter: *parameter,

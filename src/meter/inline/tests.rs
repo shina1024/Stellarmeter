@@ -1,4 +1,5 @@
 use super::*;
+use crate::measure::{Reading, Readings};
 
 fn inline(settings: &[(&str, &str)]) -> Result<Inline> {
     let mut opts = Options::new();
@@ -13,7 +14,7 @@ fn inline(settings: &[(&str, &str)]) -> Result<Inline> {
             opts.insert(format!("inlinepattern{suffix}"), pattern.into());
         }
     }
-    Inline::parse(&opts)
+    Inline::parse(&opts, &Readings::new())
 }
 
 #[test]
@@ -128,16 +129,18 @@ fn stretch_parses_directwrite_values_and_clamps() -> Result<()> {
 }
 
 #[test]
-fn invalid_settings_and_byte_splitting_patterns_report_errors() -> Result<()> {
-    assert!(inline(&[("Weight | 1000", "")]).is_err());
-    assert!(inline(&[("Size | -1", "")]).is_err());
-    assert!(inline(&[("Stretch | bad", "")]).is_err());
-    assert!(inline(&[("Color | FF0022", "(")]).is_err());
-    assert!(
-        inline(&[("Underline", r"(\C)\C\C")])?
-            .format("雪".into())
-            .is_err()
-    );
+fn invalid_settings_stop_and_invalid_patterns_are_ignored() -> Result<()> {
+    let mut invalid = inline(&[("Color | FF0022", "("), ("Color | 00FF00", "A")])?;
+    assert_eq!(invalid.rules.len(), 2);
+    let (text, changed) = invalid.format("A".into())?;
+    assert_eq!(text, "A");
+    assert!(changed);
+    assert_eq!(invalid.at(0).unwrap().color, Some(0x00ff00ff));
+
+    let mut byte_pattern = inline(&[("Underline", r"(\C)\C\C")])?;
+    let (text, _) = byte_pattern.format("雪".into())?;
+    assert_eq!(text, "雪");
+    assert!(byte_pattern.spans.iter().all(|span| !span.style.underline));
     Ok(())
 }
 
@@ -184,14 +187,229 @@ fn multiple_shadows_follow_captures_through_case_expansion() -> Result<()> {
 }
 
 #[test]
-fn malformed_inline_paints_report_the_setting_name() {
-    for setting in [
-        "GradientColor | 0 | FF0000 ; 1",
-        "Shadow | 0 | 0 | -1 | FFFFFF",
-        "Shadow | 0 | 2",
-    ] {
-        let err = inline(&[(setting, "")]).err().unwrap();
-        assert!(err.to_string().contains("InlineSetting"));
-    }
-    assert!(inline(&[("GradientColor1 | 90 | Bad ; 0 | FFFFFF ; 1", "")]).is_ok());
+fn rainmeter_inline_edge_cases_do_not_fail_parsing() -> Result<()> {
+    let inline = inline(&[
+        ("GradientColor | 0 | FF0000 ; 1", ""),
+        ("Shadow | 0 | 0 | -1 | FFFFFF", ""),
+        ("Shadow | 0 | 2", ""),
+        ("Color | FF0000", ""),
+    ])?;
+    assert_eq!(inline.rules.len(), 2);
+    assert_eq!(inline.gradient(0).unwrap().source.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn unknown_settings_stop_later_inline_options() -> Result<()> {
+    let mut inline = inline(&[
+        ("Color | FF0000", "A"),
+        ("Sized | 10", ""),
+        ("Color | 00FF00", "B"),
+    ])?;
+    assert_eq!(inline.rules.len(), 1);
+    inline.format("AB".into())?;
+    assert_eq!(inline.at(0).unwrap().color, Some(0xff0000ff));
+    assert_eq!(inline.at(1).unwrap().color, None);
+    Ok(())
+}
+
+#[test]
+fn none_and_empty_arguments_follow_rainmeter_parsing() -> Result<()> {
+    let mut inline = inline(&[
+        ("None", "A"),
+        ("None | ignored", "B"),
+        ("Color||FF0000", ""),
+        ("Size||10", "C"),
+        ("Color|", "C"),
+        ("Color|00FF00", ""),
+    ])?;
+    assert_eq!(inline.rules.len(), 4);
+    inline.format("ABC".into())?;
+    assert_eq!(inline.at(0).unwrap().color, Some(0xff0000ff));
+    assert_eq!(inline.at(0).unwrap().size, None);
+    assert_eq!(inline.at(2).unwrap().size, Some(10. * (4. / 3.)));
+    Ok(())
+}
+
+#[test]
+fn numeric_options_use_rainmeter_coercion_and_formula_prefixes() -> Result<()> {
+    let values = Readings::from([(
+        "speed".into(),
+        Reading {
+            value: 600.,
+            ..Default::default()
+        },
+    )]);
+    let opts = Options::from([
+        ("inlinesetting".into(), "Weight | 1000".into()),
+        ("inlinepattern".into(), "A".into()),
+        ("inlinesetting2".into(), "Stretch | bad".into()),
+        ("inlinepattern2".into(), "B".into()),
+        ("inlinesetting3".into(), "Size | bad".into()),
+        ("inlinepattern3".into(), "C".into()),
+        ("inlinesetting4".into(), "Size | (5 + 5)trailing".into()),
+        ("inlinepattern4".into(), "D".into()),
+        ("inlinesetting5".into(), "Weight | (speed)trailing".into()),
+        ("inlinepattern5".into(), "E".into()),
+    ]);
+    let mut inline = Inline::parse(&opts, &values)?;
+    inline.format("ABCDE".into())?;
+    assert_eq!(inline.at(0).unwrap().weight, Some(999));
+    assert_eq!(inline.at(1).unwrap().stretch, Some(1));
+    assert_eq!(inline.at(2).unwrap().size, Some(0.000001));
+    assert_eq!(inline.at(3).unwrap().size, Some(10. * (4. / 3.)));
+    assert_eq!(inline.at(4).unwrap().weight, Some(600));
+    Ok(())
+}
+
+#[test]
+fn character_spacing_clamps_and_negative_advance_leaves_existing_value() -> Result<()> {
+    let mut inline = inline(&[
+        ("CharacterSpacing | 3 | 6 | 12", ""),
+        ("CharacterSpacing | 3 | 6 | -6", "A"),
+        ("CharacterSpacing | bad | bad | bad", "B"),
+        ("CharacterSpacing | 99999 | -99999 | 99999", "C"),
+    ])?;
+    inline.format("ABC".into())?;
+    assert_eq!(
+        inline.at(0).unwrap().spacing,
+        [Some(4.), Some(8.), Some(16.)]
+    );
+    assert_eq!(
+        inline.at(1).unwrap().spacing,
+        [Some(0.), Some(0.), Some(0.)]
+    );
+    assert_eq!(
+        inline.at(2).unwrap().spacing,
+        [
+            Some(16384. * (4. / 3.)),
+            Some(-16384. * (4. / 3.)),
+            Some(16384. * (4. / 3.))
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn gradients_support_single_stops_and_gamma_suffixes() -> Result<()> {
+    let mut inline = inline(&[
+        ("GradientColor | 0 | FF0000 ; 0.25", ""),
+        ("GradientColor2 | 90 | 0000FF ; 0.75", "B"),
+    ])?;
+    let first = inline.gradient(0).unwrap();
+    assert_eq!(first.angle, 0.);
+    assert!(!first.gamma);
+    assert_eq!(first.source, [(0.25, 0xff0000ff), (1., 0)]);
+    let second = inline.gradient(1).unwrap();
+    assert_eq!(second.angle, 90.);
+    assert!(second.gamma);
+    assert_eq!(second.source, [(0., 0), (0.75, 0x0000ffff)]);
+    inline.format("AB".into())?;
+    assert!(inline.painted());
+    Ok(())
+}
+
+#[test]
+fn captures_apply_highest_first_and_stop_at_first_unset() -> Result<()> {
+    let mut captured = inline(&[("Color | FF0000", "(a)(b)?(c)")])?;
+    captured.format("ac".into())?;
+    assert_eq!(captured.at(0).unwrap().color, None);
+    assert_eq!(captured.at(1).unwrap().color, Some(0xff0000ff));
+
+    let mut whole = inline(&[("Color | 00FF00", "(?:a(b)?)")])?;
+    whole.format("a".into())?;
+    assert_eq!(whole.at(0).unwrap().color, Some(0x00ff00ff));
+    Ok(())
+}
+
+#[test]
+fn no_arg_settings_require_a_whole_name_and_ignore_trailing_arguments() -> Result<()> {
+    let mut inline = inline(&[
+        ("Italic | ignored", "A"),
+        ("Underline", "B"),
+        ("ItalicX", "C"),
+        ("Color | FF0000", "C"),
+    ])?;
+    assert_eq!(inline.rules.len(), 2);
+    inline.format("ABC".into())?;
+    assert_eq!(inline.at(0).unwrap().slant, Some(Slant::Italic));
+    assert!(inline.at(1).unwrap().underline);
+    assert_eq!(inline.at(2).unwrap().color, None);
+    Ok(())
+}
+
+#[test]
+fn shadows_accept_rainmeter_ranges_and_clamp_for_rendering() -> Result<()> {
+    let inline = inline(&[
+        ("Shadow | 99999 | -99999 | 999 | FF0000", ""),
+        ("Shadow | 0 | 0 | -1 | 00FF00", "A"),
+    ])?;
+    let shadows = inline.shadows().collect::<Vec<_>>();
+    assert_eq!(shadows.len(), 2);
+    assert_eq!(
+        (shadows[0].1.x, shadows[0].1.y, shadows[0].1.blur),
+        (16384., -16384., 250.)
+    );
+    assert_eq!(
+        (shadows[1].1.x, shadows[1].1.y, shadows[1].1.blur),
+        (0., 0., 0.)
+    );
+    Ok(())
+}
+
+#[test]
+fn color_and_gradient_replace_each_other() -> Result<()> {
+    let mut color_wins = inline(&[
+        ("GradientColor | 0 | FF0000 ; 0 | 0000FF ; 1", ""),
+        ("Color | 00FF00", "A"),
+    ])?;
+    color_wins.format("A".into())?;
+    assert_eq!(color_wins.at(0).unwrap().color, Some(0x00ff00ff));
+    assert_eq!(color_wins.at(0).unwrap().gradient, None);
+
+    let mut gradient_wins = inline(&[
+        ("Color | 00FF00", ""),
+        ("GradientColor | 0 | FF0000 ; 0 | 0000FF ; 1", "A"),
+    ])?;
+    gradient_wins.format("A".into())?;
+    assert_eq!(gradient_wins.at(0).unwrap().color, None);
+    assert!(gradient_wins.at(0).unwrap().gradient.is_some());
+    Ok(())
+}
+
+#[test]
+fn typography_preserves_case_defaults_parameters_and_replaces_prior_features() -> Result<()> {
+    let mut tagged = inline(&[("Typography | SS01", "A")])?;
+    tagged.format("A".into())?;
+    assert_eq!(tagged.at(0).unwrap().features, [("SS01".to_string(), 1)]);
+
+    let mut replaced = inline(&[
+        ("Typography | ss01 | 2", ""),
+        ("Typography | ss02 | bad", "A"),
+    ])?;
+    replaced.format("AB".into())?;
+    assert_eq!(replaced.at(0).unwrap().features, [("ss02".to_string(), 0)]);
+    assert_eq!(replaced.at(1).unwrap().features, [("ss01".to_string(), 2)]);
+    Ok(())
+}
+
+#[test]
+fn invalid_case_stops_inline_parsing() -> Result<()> {
+    let inline = inline(&[("Case | Unknown", ""), ("Color | FF0000", "")])?;
+    assert_eq!(inline.rules.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn textedit_inline_case_is_applied() -> Result<()> {
+    let opts = Options::from([
+        ("meter".into(), "TextEdit".into()),
+        ("inlinesetting".into(), "Case | Upper".into()),
+        ("inlinepattern".into(), ".*".into()),
+    ]);
+    let mut inline = Inline::parse(&opts, &Readings::new())?;
+    let (text, changed) = inline.format("abc".into())?;
+    assert_eq!(text, "ABC");
+    assert!(changed);
+    Ok(())
 }

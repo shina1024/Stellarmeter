@@ -104,6 +104,18 @@ fn stops<'a>(
         colors.iter().all(|(at, _)| at.abs() <= 1_000_000.),
         "gradient position out of range"
     );
+    build_stops(colors, gamma, source)
+}
+
+fn build_stops(
+    mut colors: Vec<(f32, u32)>,
+    gamma: bool,
+    source: &mut Vec<(f32, u32)>,
+) -> Result<Vec<GradientStop>> {
+    if colors.is_empty() {
+        source.clear();
+        return Ok(Vec::new());
+    }
     colors.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut stops = colors
         .iter()
@@ -186,24 +198,24 @@ pub(crate) struct Ramp {
 }
 
 impl Ramp {
-    pub fn parse<'a>(
-        angle: &str,
-        parts: impl Iterator<Item = &'a str>,
-        gamma: bool,
-    ) -> Result<Self> {
-        let angle = parse_float(angle, 0.).rem_euclid(360.) as f32;
-        let parts = parts.filter(|s| !s.is_empty()).collect::<Vec<_>>();
-        ensure!(
-            parts.len() >= 2,
-            "GradientColor requires at least two stops"
-        );
+    pub fn from_stops(mut angle: f32, mut colors: Vec<(f32, u32)>, gamma: bool) -> Self {
+        if !angle.is_finite() {
+            angle = 0.;
+        }
+        for (at, _) in &mut colors {
+            if !at.is_finite() {
+                *at = 0.;
+            }
+            *at = at.clamp(-1_000_000., 1_000_000.);
+        }
         let mut source = Vec::new();
-        Ok(Self {
+        let colors = build_stops(colors, gamma, &mut source).unwrap_or_default();
+        Self {
             angle,
-            colors: stops(parts.into_iter(), gamma, false, &mut source)?,
+            colors,
             source,
             gamma,
-        })
+        }
     }
 
     pub fn paint(&self, left: f32, top: f32, right: f32, bottom: f32) -> Option<Paint<'static>> {

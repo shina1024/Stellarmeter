@@ -55,14 +55,39 @@ impl Pattern {
     pub fn for_matches(
         &self,
         text: &str,
+        visit: impl FnMut(Range<usize>, Groups<'_, '_>) -> Result<bool>,
+    ) -> Result<()> {
+        self.for_matches_with(text, false, visit)
+    }
+
+    pub fn for_matches_lenient(
+        &self,
+        text: &str,
+        visit: impl FnMut(Range<usize>, Groups<'_, '_>) -> Result<bool>,
+    ) -> Result<()> {
+        self.for_matches_with(text, true, visit)
+    }
+
+    fn for_matches_with(
+        &self,
+        text: &str,
+        ignore_match_errors: bool,
         mut visit: impl FnMut(Range<usize>, Groups<'_, '_>) -> Result<bool>,
     ) -> Result<()> {
         let mut locations = self.0.capture_locations();
         let mut start = 0;
-        while let Some(m) = self
-            .0
-            .captures_read_at(&mut locations, text.as_bytes(), start)?
-        {
+        loop {
+            let found = match self
+                .0
+                .captures_read_at(&mut locations, text.as_bytes(), start)
+            {
+                Ok(found) => found,
+                Err(_) if ignore_match_errors => break,
+                Err(error) => return Err(error.into()),
+            };
+            let Some(m) = found else {
+                break;
+            };
             let range = m.start()..m.end();
             ensure!(
                 range.start >= start && text.get(range.clone()).is_some(),

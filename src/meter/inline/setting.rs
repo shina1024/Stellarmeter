@@ -1,7 +1,13 @@
 use super::{Shadow, Slant, Style};
-use crate::meter::gradient::Ramp;
-use crate::{formula::number, meter::fill::color_value};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    formula::number_prefix,
+    measure::{
+        Readings,
+        string::{double_to_i32, parse_float, parse_int, read_uint},
+    },
+    meter::{fill::color_value, gradient::Ramp},
+};
+use anyhow::Context;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Case {
@@ -12,6 +18,7 @@ pub(super) enum Case {
 }
 
 pub(super) enum Setting {
+    None,
     Color(u32),
     Gradient(Ramp),
     Shadow(Shadow),
@@ -28,85 +35,196 @@ pub(super) enum Setting {
 }
 
 impl Setting {
-    pub fn parse(input: &str) -> Result<Option<Self>> {
-        let mut fields = input.split('|').map(str::trim);
-        let key = fields.next().unwrap_or_default().to_ascii_lowercase();
-        let value = fields.next().unwrap_or_default();
-        let result = match key.as_str() {
-            "color" => Self::Color(color_value(value)),
-            "gradientcolor" | "gradientcolor1" => {
-                Self::Gradient(Ramp::parse(value, fields, key.ends_with('1'))?)
+    pub fn parse(input: &str, values: &Readings) -> Option<Self> {
+        let mut cursor = Cursor::new(input);
+        if cursor.consume("None") {
+            return Some(Self::None);
+        } else if cursor.consume("Case") {
+            if !cursor.consume_separator() {
+                return None;
             }
-            "shadow" => {
-                let x = number(value)? as f32;
-                let y = number(fields.next().context("missing Shadow Y offset")?)? as f32;
-                let blur = number(fields.next().context("missing Shadow blur")?)? as f32;
-                let color = color_value(fields.next().context("missing Shadow color")?);
-                ensure!(
-                    x.abs() <= 16384. && y.abs() <= 16384. && (0.0..=250.0).contains(&blur),
-                    "invalid Shadow parameters"
-                );
-                Self::Shadow(Shadow { x, y, blur, color })
+            let case = match cursor.consume_next_value() {
+                value if value.eq_ignore_ascii_case("Lower") => Case::Lower,
+                value if value.eq_ignore_ascii_case("Upper") => Case::Upper,
+                value if value.eq_ignore_ascii_case("Proper") => Case::Proper,
+                value if value.eq_ignore_ascii_case("Sentence") => Case::Sentence,
+                _ => return None,
+            };
+            return Some(Self::Case(case));
+        } else if cursor.consume("CharacterSpacing") {
+            if !cursor.consume_separator() {
+                return None;
             }
-            "size" => {
-                let size = number(value)? as f32;
-                ensure!(size > 0. && size <= 12288., "invalid inline font size");
-                Self::Size(size * (4. / 3.))
+            let leading = cursor.consume_next_value();
+            if leading.is_empty() {
+                return None;
             }
-            "face" => Self::Face(value.into()),
-            "weight" => {
-                let weight = number(value)?;
-                ensure!((1.0..=999.0).contains(&weight), "invalid inline weight");
-                Self::Weight(weight as u16)
+            let leading = spacing_value(leading, values);
+            let trailing = spacing_value(cursor.consume_next_value(), values);
+            let advance = cursor.consume_next_value();
+            let advance = if advance.is_empty() {
+                None
+            } else {
+                let value = to_double(advance, values);
+                (value >= 0.).then(|| clamp_f32(value, 0., 16384.) * (4. / 3.))
+            };
+            return Some(Self::Spacing([leading, trailing, advance]));
+        } else if cursor.consume("Color") {
+            if !cursor.consume_separator() {
+                return None;
             }
-            "italic" => Self::Slant(Slant::Italic),
-            "oblique" => Self::Slant(Slant::Oblique),
-            "underline" => Self::Underline,
-            "strikethrough" => Self::Strike,
-            "case" => Self::Case(match value.to_ascii_lowercase().as_str() {
-                "lower" => Case::Lower,
-                "upper" => Case::Upper,
-                "proper" => Case::Proper,
-                "sentence" => Case::Sentence,
-                _ => return Ok(None),
-            }),
-            "characterspacing" => {
-                let mut spacing = [None; 3];
-                for (slot, s) in spacing.iter_mut().zip(std::iter::once(value).chain(fields)) {
-                    if !matches!(s, "" | "*") {
-                        let n = number(s)? as f32;
-                        ensure!(n.abs() <= 16384., "invalid inline character spacing");
-                        *slot = Some(n * (4. / 3.));
-                    }
+            let color = cursor.consume_next_value();
+            if color.is_empty() {
+                return None;
+            }
+            return Some(Self::Color(color_value(color)));
+        } else if cursor.consume("Face") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let face = cursor.consume_next_value();
+            if face.is_empty() {
+                return None;
+            }
+            return Some(Self::Face(face.to_owned()));
+        } else if cursor.consume("GradientColor") {
+            let alt_gamma = cursor.consume_until('|', false);
+            let angle = cursor.consume_next_value();
+            if angle.is_empty() {
+                return None;
+            }
+            let alt_gamma = to_int(alt_gamma, values) != 0;
+            let angle = (360. + (to_double(angle, values) % 360.)) % 360.;
+            let mut stops = Vec::new();
+            while !cursor.is_consumed() {
+                let value = cursor.consume_next_value();
+                if value.is_empty() {
+                    break;
                 }
-                ensure!(spacing[2].is_none_or(|n| n >= 0.), "negative advance width");
-                Self::Spacing(spacing)
+                let mut stop = Cursor::new(value);
+                let color = stop.consume_until(';', true);
+                stop.skip_ws();
+                let parsed = if stop.is_consumed() {
+                    (0., 0)
+                } else {
+                    let position = stop.consume_until_or_rest(';', true);
+                    stop.skip_ws();
+                    if stop.is_consumed() {
+                        (to_double(position, values) as f32, color_value(color))
+                    } else {
+                        (0., 0)
+                    }
+                };
+                stops.push(parsed);
             }
-            "typography" => {
-                ensure!(
-                    value.len() == 4 && value.is_ascii(),
-                    "invalid OpenType feature tag"
-                );
-                let index = fields
-                    .next()
-                    .unwrap_or("1")
-                    .parse()
-                    .context("invalid feature index")?;
-                Self::Typography(value.to_ascii_lowercase(), index)
+            if stops.is_empty() {
+                return None;
             }
-            "stretch" => {
-                let stretch = number(value)?;
-                ensure!(stretch.is_finite(), "invalid inline stretch");
-                Self::Stretch(stretch.trunc().clamp(1., 9.) as u8)
+            if stops.len() == 1 {
+                let position = if stops[0].0 < 0.5 { 1. } else { 0. };
+                stops.push((position, 0));
             }
-            _ => return Ok(None),
-        };
-        Ok(Some(result))
+            return Some(Self::Gradient(Ramp::from_stops(
+                angle as f32,
+                stops,
+                alt_gamma,
+            )));
+        } else if cursor.consume("Italic") {
+            if !cursor.is_whole_value() {
+                return None;
+            }
+            return Some(Self::Slant(Slant::Italic));
+        } else if cursor.consume("Oblique") {
+            if !cursor.is_whole_value() {
+                return None;
+            }
+            return Some(Self::Slant(Slant::Oblique));
+        } else if cursor.consume("Shadow") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let x = cursor.consume_next_value();
+            let y = cursor.consume_next_value();
+            let blur = cursor.consume_next_value();
+            let color = cursor.consume_next_value();
+            if x.is_empty() || y.is_empty() || blur.is_empty() || color.is_empty() {
+                return None;
+            }
+            return Some(Self::Shadow(Shadow {
+                x: clamp_f32(to_double(x, values), -16384., 16384.),
+                y: clamp_f32(to_double(y, values), -16384., 16384.),
+                blur: clamp_f32(to_double(blur, values), 0., 250.),
+                color: color_value(color),
+            }));
+        } else if cursor.consume("Size") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let size = cursor.consume_next_value();
+            if size.is_empty() {
+                return None;
+            }
+            let size = to_double(size, values) as f32;
+            let size = if size <= 0. || size.is_nan() {
+                0.000001
+            } else {
+                size.min(12288.) * (4. / 3.)
+            };
+            return Some(Self::Size(size));
+        } else if cursor.consume("Stretch") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let stretch = cursor.consume_next_value();
+            if stretch.is_empty() {
+                return None;
+            }
+            return Some(Self::Stretch(to_int(stretch, values).clamp(1, 9) as u8));
+        } else if cursor.consume("Strikethrough") {
+            if !cursor.is_whole_value() {
+                return None;
+            }
+            return Some(Self::Strike);
+        } else if cursor.consume("Typography") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let tag = cursor.consume_next_value();
+            if tag.encode_utf16().count() != 4 {
+                return None;
+            }
+            let parameter = cursor.consume_next_value();
+            let parameter = if parameter.is_empty() {
+                1
+            } else {
+                to_uint(parameter, values)
+            };
+            return Some(Self::Typography(tag.to_owned(), parameter));
+        } else if cursor.consume("Underline") {
+            if !cursor.is_whole_value() {
+                return None;
+            }
+            return Some(Self::Underline);
+        } else if cursor.consume("Weight") {
+            if !cursor.consume_separator() {
+                return None;
+            }
+            let weight = cursor.consume_next_value();
+            if weight.is_empty() {
+                return None;
+            }
+            return Some(Self::Weight(to_int(weight, values).clamp(1, 999) as u16));
+        }
+        None
     }
 
     pub fn apply(&self, style: &mut Style, start: usize, rule: usize) {
         match self {
-            Self::Color(c) => style.color = Some(*c),
+            Self::None => {}
+            Self::Color(c) => {
+                style.color = Some(*c);
+                style.gradient = None;
+            }
             Self::Gradient(_) => {
                 style.gradient = Some((rule, start));
                 style.color = None;
@@ -131,10 +249,159 @@ impl Setting {
                 }
             }
             Self::Typography(tag, index) => {
-                style.features.retain(|(key, _)| key != tag);
+                style.features.clear();
                 style.features.push((tag.clone(), *index));
             }
             Self::Stretch(stretch) => style.stretch = Some(*stretch),
         }
     }
+}
+
+struct Cursor<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { rest: input }
+    }
+
+    fn is_consumed(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn skip_ws(&mut self) {
+        self.rest = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    }
+
+    fn consume(&mut self, literal: &str) -> bool {
+        self.skip_ws();
+        let Some(head) = self.rest.get(..literal.len()) else {
+            return false;
+        };
+        if !head.eq_ignore_ascii_case(literal) {
+            return false;
+        }
+        self.rest = &self.rest[literal.len()..];
+        true
+    }
+
+    fn consume_separator(&mut self) -> bool {
+        self.consume("|")
+    }
+
+    fn has_next_value(&mut self) -> bool {
+        self.skip_ws();
+        !self.rest.is_empty()
+    }
+
+    fn is_whole_value(&mut self) -> bool {
+        !self.has_next_value() || self.consume_separator()
+    }
+
+    fn delimiter_index(&self, delimiter: char, nested: bool) -> Option<usize> {
+        let mut depth = 0i32;
+        for (index, ch) in self.rest.char_indices() {
+            if nested && ch == '(' {
+                depth += 1;
+            } else if nested && ch == ')' {
+                depth -= 1;
+            } else if depth == 0 && ch == delimiter {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    fn consume_until(&mut self, delimiter: char, nested: bool) -> &'a str {
+        self.skip_ws();
+        let text = self.rest;
+        let Some(index) = self.delimiter_index(delimiter, nested) else {
+            self.rest = "";
+            return "";
+        };
+        let value = trim_end_whitespace(&text[..index]);
+        self.rest = &text[index + delimiter.len_utf8()..];
+        value
+    }
+
+    fn consume_until_or_rest(&mut self, delimiter: char, nested: bool) -> &'a str {
+        self.skip_ws();
+        let text = self.rest;
+        if let Some(index) = self.delimiter_index(delimiter, nested) {
+            let value = trim_end_whitespace(&text[..index]);
+            self.rest = &text[index + delimiter.len_utf8()..];
+            value
+        } else {
+            self.rest = "";
+            trim_end_whitespace(text)
+        }
+    }
+
+    fn consume_next_value(&mut self) -> &'a str {
+        while !self.rest.is_empty() {
+            let value = self.consume_until_or_rest('|', false);
+            if !value.is_empty() {
+                return value;
+            }
+        }
+        ""
+    }
+}
+
+fn trim_end_whitespace(value: &str) -> &str {
+    value.trim_end_matches(char::is_whitespace)
+}
+
+fn formula_number(value: &str, values: &Readings) -> Option<f64> {
+    number_prefix(value, |name| {
+        values
+            .get(name)
+            .map(|reading| reading.value)
+            .context("unknown numeric reference")
+    })
+    .ok()
+}
+
+fn to_double(value: &str, values: &Readings) -> f64 {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    if value.starts_with('(') {
+        formula_number(value, values).unwrap_or(0.)
+    } else {
+        parse_float(value, 0.)
+    }
+}
+
+fn to_int(value: &str, values: &Readings) -> i32 {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    if value.starts_with('(') {
+        formula_number(value, values).map_or(0, double_to_i32)
+    } else {
+        parse_int(value, 0)
+    }
+}
+
+fn to_uint(value: &str, values: &Readings) -> u32 {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    if value.starts_with('(') {
+        formula_number(value, values).map_or(0, |value| crate::formula::truncate_i64(value) as u32)
+    } else {
+        read_uint(value, 0)
+    }
+}
+
+fn clamp_f32(value: f64, min: f32, max: f32) -> f32 {
+    let value = value as f32;
+    if value.is_nan() {
+        0.
+    } else {
+        value.clamp(min, max)
+    }
+}
+
+fn spacing_value(value: &str, values: &Readings) -> Option<f32> {
+    if value.is_empty() || value.starts_with('*') {
+        return None;
+    }
+    Some(clamp_f32(to_double(value, values), -16384., 16384.) * (4. / 3.))
 }
