@@ -446,14 +446,90 @@ fn forward_containers_can_be_changed_or_detached_at_runtime() -> Result<()> {
 }
 
 #[test]
-fn invalid_container_references_are_reported() {
-    for target in ["Self", "Missing", "Child"] {
-        let raw = format!(
-            "[Self]\nMeter=Image\nW=8\nH=8\nContainer={target}\n[Child]\nMeter=Image\nW=8\nH=8\nContainer=Self"
-        );
-        let error = skin(&raw).err().unwrap();
-        assert!(format!("{error:#}").contains("Container"));
+fn invalid_container_references_leave_the_meter_uncontained() -> Result<()> {
+    for target in ["Self", "Missing"] {
+        let mut skin = skin(&format!(
+            "[Self]\nMeter=Image\nX=4\nY=6\nW=8\nH=8\nContainer={target}\n[Child]\nMeter=Image\nX=1\nY=1\nW=8\nH=8\nContainer=Self"
+        ))?;
+        skin.reflow(measure)?;
+        assert!(skin.layers[0].container.is_none(), "{target}");
+        assert_eq!(skin.layers[0].children, [1], "{target}");
+        assert_eq!(skin.ini.meters["self"], [4, 6, 8, 8], "{target}");
+        assert_eq!(skin.ini.meters["child"], [5, 7, 8, 8], "{target}");
     }
+    let mut skin = skin(
+        "[Panel]\nMeter=Image\nX=20\nY=30\nW=40\nH=40\n[Child]\nMeter=Image\nContainer=Panel\nX=1\nY=1\nW=8\nH=8",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.ini.meters["child"], [21, 31, 8, 8]);
+    skin.execute(
+        "[!SetOption Child Container Missing][!UpdateMeter Child][!Redraw]",
+        "child",
+        clock(),
+    )?;
+    skin.reflow(measure)?;
+    assert!(skin.layers[1].container.is_none());
+    assert!(skin.layers[0].children.is_empty());
+    assert_eq!(skin.ini.meters["child"], [1, 1, 8, 8]);
+    Ok(())
+}
+
+#[test]
+fn container_cycles_are_broken_without_failing_the_skin() -> Result<()> {
+    let mut skin = skin(
+        "[First]\nMeter=Image\nX=1\nY=2\nW=10\nH=10\nContainer=Second\n[Second]\nMeter=Image\nX=20\nY=30\nW=10\nH=10\nContainer=First",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.layers[0].container, Some(1));
+    assert_eq!(skin.layers[1].container, None);
+    assert!(skin.layers[0].children.is_empty());
+    assert_eq!(skin.layers[1].children, [0]);
+    assert_eq!(skin.ini.meters["first"], [21, 32, 10, 10]);
+    assert_eq!(skin.ini.meters["second"], [20, 30, 10, 10]);
+    assert_eq!((skin.width, skin.height), (30., 40.));
+    Ok(())
+}
+
+#[test]
+fn nested_containers_place_children_relative_to_their_own_container() -> Result<()> {
+    let mut skin = skin(
+        "[Outer]\nMeter=Image\nX=10\nY=20\nW=100\nH=80\n[Middle]\nMeter=Image\nContainer=Outer\nX=5\nY=6\nW=40\nH=30\n[Inner]\nMeter=Image\nContainer=Middle\nX=2\nY=3\nW=8\nH=9\n[Next]\nMeter=Image\nContainer=Outer\nX=4R\nY=1r\nW=5\nH=5",
+    )?;
+    skin.reflow(measure)?;
+    assert_eq!(skin.layers[0].children, [1, 3]);
+    assert_eq!(skin.layers[1].children, [2]);
+    assert_eq!(skin.ini.meters["middle"], [15, 26, 40, 30]);
+    assert_eq!(skin.ini.meters["inner"], [17, 29, 8, 9]);
+    assert_eq!(skin.ini.meters["next"], [59, 27, 5, 5]);
+    assert_eq!((skin.width, skin.height), (110., 100.));
+    Ok(())
+}
+
+#[test]
+fn nested_containers_clip_input_through_every_ancestor() -> Result<()> {
+    let mut skin = skin(
+        "[Outer]\nMeter=Shape\nX=10\nY=10\nW=60\nH=60\nShape=Rectangle 0,0,60,60 | StrokeWidth 0\n[Middle]\nMeter=Image\nContainer=Outer\nX=10\nY=10\nW=20\nH=20\n[Inner]\nMeter=Image\nContainer=Middle\nX=0\nY=0\nW=50\nH=50\nLeftMouseUpAction=[!Redraw]",
+    )?;
+    skin.reflow(measure)?;
+    assert!(skin.hit_test(2, 25., 25.));
+    assert!(!skin.hit_test(2, 45., 45.));
+    assert!(!skin.hit_test(2, 5., 5.));
+    assert!(skin.shaped_input(2));
+    let regions = skin.mouse_regions(2);
+    assert_eq!(regions, [[20., 20., 20., 20.]]);
+    for y in 0..80 {
+        for x in 0..80 {
+            let (x, y) = (x as f32, y as f32);
+            assert_eq!(
+                skin.hit_test(2, x, y),
+                regions
+                    .iter()
+                    .any(|&[l, t, w, h]| { (l..l + w).contains(&x) && (t..t + h).contains(&y) }),
+                "{x},{y}"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]

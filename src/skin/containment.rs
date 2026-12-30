@@ -1,6 +1,6 @@
 use super::Skin;
 use crate::meter::Kind;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 
 impl Skin {
@@ -11,32 +11,36 @@ impl Skin {
             .enumerate()
             .map(|(i, layer)| (layer.section.name.as_str(), i))
             .collect();
-        let parents = self
+        let requested: Vec<Option<usize>> = self
             .layers
             .iter()
             .map(|layer| {
-                let Some(name) = layer
+                let name = layer
                     .section
                     .options
                     .get("container")
-                    .filter(|s| !s.trim().is_empty())
-                else {
-                    return Ok(None);
-                };
-                let parent = names
-                    .get(name.trim().to_ascii_lowercase().as_str())
-                    .copied()
-                    .with_context(|| {
-                        format!("[{}] unknown Container {name}", layer.section.name)
-                    })?;
-                Ok(Some(parent))
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())?;
+                if name.eq_ignore_ascii_case(&layer.section.name) {
+                    return None;
+                }
+                names.get(name.to_ascii_lowercase().as_str()).copied()
             })
-            .collect::<Result<Vec<_>>>()?;
-        for (i, parent) in parents.iter().enumerate() {
-            if let Some(p) = *parent {
-                let name = &self.layers[i].section.name;
-                ensure!(p != i, "[{name}] Container refers to itself");
-                ensure!(parents[p].is_none(), "[{name}] nested Container");
+            .collect();
+        let mut parents = vec![None; self.layers.len()];
+        for (i, target) in requested.into_iter().enumerate() {
+            let Some(target) = target else { continue };
+            let mut cursor = Some(target);
+            let mut cyclic = false;
+            while let Some(j) = cursor {
+                if j == i {
+                    cyclic = true;
+                    break;
+                }
+                cursor = parents[j];
+            }
+            if !cyclic {
+                parents[i] = Some(target);
             }
         }
         for layer in &mut self.layers {
@@ -88,11 +92,15 @@ impl Skin {
     }
 
     pub(crate) fn shaped_input(&self, index: usize) -> bool {
-        let layer = &self.layers[index];
-        matches!(layer.meter.kind, Kind::Shape(_))
-            || layer
-                .container
-                .is_some_and(|p| matches!(self.layers[p].meter.kind, Kind::Shape(_)))
+        let mut current = Some(index);
+        while let Some(i) = current {
+            let layer = &self.layers[i];
+            if matches!(layer.meter.kind, Kind::Shape(_)) {
+                return true;
+            }
+            current = layer.container;
+        }
+        false
     }
 
     fn local_regions(&self, index: usize) -> impl Iterator<Item = [f32; 4]> + '_ {
@@ -112,37 +120,73 @@ impl Skin {
             self.local_regions(i)
                 .any(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)
         };
-        contains(index) && self.layers[index].container.is_none_or(contains)
+        let mut current = Some(index);
+        while let Some(i) = current {
+            if !contains(i) {
+                return false;
+            }
+            current = self.layers[i].container;
+        }
+        true
     }
 
     pub(crate) fn mouse_regions(&self, index: usize) -> Vec<[f32; 4]> {
-        let own = self.local_regions(index);
-        let Some(parent) = self.layers[index].container else {
-            return own.collect();
-        };
-        let mask: Vec<_> = self.local_regions(parent).collect();
-        let mut regions = Vec::new();
-        for [x, y, w, h] in own {
-            let start = mask.partition_point(|r| r[1] + r[3] <= y);
-            for &[mx, my, mw, mh] in mask[start..].iter().take_while(|r| r[1] < y + h) {
-                let left = x.max(mx);
-                let top = y.max(my);
-                let width = (x + w).min(mx + mw) - left;
-                let height = (y + h).min(my + mh) - top;
-                if width > 0. && height > 0. {
-                    regions.push([left, top, width, height]);
+        let mut regions: Vec<[f32; 4]> = self.local_regions(index).collect();
+        let mut parent = self.layers[index].container;
+        while let Some(p) = parent {
+            let mask: Vec<_> = self.local_regions(p).collect();
+            let mut next = Vec::new();
+            for [x, y, w, h] in regions {
+                let start = mask.partition_point(|r| r[1] + r[3] <= y);
+                for &[mx, my, mw, mh] in mask[start..].iter().take_while(|r| r[1] < y + h) {
+                    let left = x.max(mx);
+                    let top = y.max(my);
+                    let width = (x + w).min(mx + mw) - left;
+                    let height = (y + h).min(my + mh) - top;
+                    if width > 0. && height > 0. {
+                        next.push([left, top, width, height]);
+                    }
                 }
             }
+            next.sort_by(|a, b| (a[1] + a[3]).total_cmp(&(b[1] + b[3])));
+            regions = next;
+            if regions.is_empty() {
+                break;
+            }
+            parent = self.layers[p].container;
         }
         regions
     }
 
     pub(super) fn placement_order(&self) -> Vec<usize> {
         let mut order = Vec::with_capacity(self.layers.len());
-        for (i, layer) in self.layers.iter().enumerate() {
-            if layer.container.is_none_or(|p| p < i) {
-                order.push(i);
-                order.extend(layer.children.iter().copied().take_while(|&j| j < i));
+        let mut placed = vec![false; self.layers.len()];
+        for start in 0..self.layers.len() {
+            if placed[start] {
+                continue;
+            }
+            let mut stack = vec![(start, false)];
+            while let Some((i, expanded)) = stack.pop() {
+                if placed[i] {
+                    continue;
+                }
+                if expanded {
+                    placed[i] = true;
+                    order.push(i);
+                    continue;
+                }
+                stack.push((i, true));
+                let layer = &self.layers[i];
+                if let Some(p) = layer.previous
+                    && !placed[p]
+                {
+                    stack.push((p, false));
+                }
+                if let Some(p) = layer.container
+                    && !placed[p]
+                {
+                    stack.push((p, false));
+                }
             }
         }
         order
@@ -163,7 +207,11 @@ impl Skin {
         layer
             .meter
             .place(&layer.section.options, previous, container)?;
-        if !layer.children.is_empty() && layer.meter.w > 0. && layer.meter.h > 0. {
+        if layer.container.is_none()
+            && !layer.children.is_empty()
+            && layer.meter.w > 0.
+            && layer.meter.h > 0.
+        {
             crate::raster::check_size(layer.meter.w.ceil() as u32, layer.meter.h.ceil() as u32)
                 .with_context(|| format!("Container [{}]", layer.section.name))?;
         }
@@ -225,12 +273,18 @@ impl Skin {
                 self.link_meters()?;
             } else if !reflow {
                 self.place_meter(i)?;
-                let children = self.layers[i].children.clone();
-                for child in children {
-                    self.place_meter(child)?;
-                }
+                self.place_descendants(i)?;
             }
         }
         Ok(changed)
+    }
+
+    fn place_descendants(&mut self, i: usize) -> Result<()> {
+        let mut stack: Vec<usize> = self.layers[i].children.iter().rev().copied().collect();
+        while let Some(child) = stack.pop() {
+            self.place_meter(child)?;
+            stack.extend(self.layers[child].children.iter().rev().copied());
+        }
+        Ok(())
     }
 }

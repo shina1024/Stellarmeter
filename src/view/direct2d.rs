@@ -835,7 +835,7 @@ pub(super) fn render(devices: &Devices, scene: Scene<'_>) -> Result<RgbaImage> {
                 .layers
                 .iter()
                 .enumerate()
-                .filter(|(_, l)| !l.children.is_empty() && !l.hidden)
+                .filter(|(_, l)| !l.children.is_empty() && !l.hidden && l.container.is_none())
                 .peekable();
             unsafe {
                 if containers.peek().is_some() {
