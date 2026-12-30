@@ -315,11 +315,11 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
-        let pressed = e.pressed_button.map(button_name);
+        let pressed = crate::desktop::mouse_capture::held_mouse_buttons();
         let events = self
             .skin
             .measures
-            .mouse_move_events(pressed, std::time::Instant::now());
+            .mouse_move_events(&pressed, std::time::Instant::now());
         self.run_mouse_events(events, e.position, window, cx);
     }
 

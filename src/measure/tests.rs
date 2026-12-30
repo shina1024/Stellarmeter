@@ -947,7 +947,7 @@ LeftMouseDownAction=[!SetVariable State disabled]
     assert!(!measures.has_mouse_action(&["rightmouseupaction"]));
 
     let start = std::time::Instant::now();
-    let moved = measures.mouse_move_events(Some("left"), start);
+    let moved = measures.mouse_move_events(&["left"], start);
     assert_eq!(
         moved
             .iter()
@@ -957,14 +957,63 @@ LeftMouseDownAction=[!SetVariable State disabled]
     );
     assert!(
         measures
-            .mouse_move_events(Some("left"), start + std::time::Duration::from_millis(49))
+            .mouse_move_events(&["left"], start + std::time::Duration::from_millis(49))
             .is_empty()
     );
     assert_eq!(
         measures
-            .mouse_move_events(None, start + std::time::Duration::from_millis(50))
+            .mouse_move_events(&[], start + std::time::Duration::from_millis(50))
             .len(),
         1
+    );
+    Ok(())
+}
+
+#[test]
+fn mouse_move_events_emit_all_pressed_drag_actions_in_upstream_order() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Pointer]
+Measure=Mouse
+Delay=0
+MouseMoveAction=[!SetVariable State move]
+LeftMouseDragAction=[!SetVariable State left]
+MiddleMouseDragAction=[!SetVariable State middle]
+RightMouseDragAction=[!SetVariable State right]
+X1MouseDragAction=[!SetVariable State x1]
+X2MouseDragAction=[!SetVariable State x2]
+"#,
+    )?;
+    let mut measures = Measures::parse(&ini)?;
+    let moved = measures.mouse_move_events(
+        &["right", "left", "middle", "x1", "x2"],
+        std::time::Instant::now(),
+    );
+    assert_eq!(
+        moved
+            .iter()
+            .map(|event| event.action.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "[!SetVariable State move]",
+            "[!SetVariable State left]",
+            "[!SetVariable State middle]",
+            "[!SetVariable State right]",
+            "[!SetVariable State x1]",
+            "[!SetVariable State x2]",
+        ]
+    );
+    let moved = measures.mouse_move_events(&["right", "left", "left"], std::time::Instant::now());
+    assert_eq!(
+        moved
+            .iter()
+            .map(|event| event.action.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "[!SetVariable State move]",
+            "[!SetVariable State left]",
+            "[!SetVariable State right]",
+        ]
     );
     Ok(())
 }

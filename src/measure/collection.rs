@@ -1298,10 +1298,9 @@ impl Measures {
 
     pub fn mouse_move_events(
         &mut self,
-        pressed: Option<&str>,
+        pressed: &[&str],
         now: Instant,
     ) -> Vec<crate::measure::MouseEvent> {
-        let drag = pressed.map(|button| format!("{button}mousedragaction"));
         let mut events = Vec::new();
         for (section, measure) in &mut self.entries {
             if section.enabled("paused") || section.enabled("disabled") {
@@ -1313,10 +1312,22 @@ impl Measures {
             if !mouse.movement_ready(now) {
                 continue;
             }
-            for key in [
-                "mousemoveaction".to_owned(),
-                drag.clone().unwrap_or_default(),
-            ] {
+            if let Some(action) = section
+                .options
+                .get("mousemoveaction")
+                .filter(|value| !value.is_empty())
+            {
+                events.push(crate::measure::MouseEvent {
+                    name: section.name.clone(),
+                    action: action.clone(),
+                    relative_to_skin: mouse.relative_to_skin,
+                });
+            }
+            for button in ["left", "middle", "right", "x1", "x2"] {
+                if !pressed.contains(&button) {
+                    continue;
+                }
+                let key = format!("{button}mousedragaction");
                 if let Some(action) = section.options.get(&key).filter(|value| !value.is_empty()) {
                     events.push(crate::measure::MouseEvent {
                         name: section.name.clone(),

@@ -168,6 +168,23 @@ fn held_buttons() -> u8 {
     held
 }
 
+fn mouse_button_names(held: u8) -> Vec<&'static str> {
+    [
+        (BUTTON_LEFT, "left"),
+        (BUTTON_MIDDLE, "middle"),
+        (BUTTON_RIGHT, "right"),
+        (BUTTON_X1, "x1"),
+        (BUTTON_X2, "x2"),
+    ]
+    .into_iter()
+    .filter_map(|(bit, name)| (held & bit != 0).then_some(name))
+    .collect()
+}
+
+pub(crate) fn held_mouse_buttons() -> Vec<&'static str> {
+    mouse_button_names(held_buttons())
+}
+
 impl MouseCapture {
     pub fn new(color: u32, cursor_name: &str, base: &Path) -> Result<Self> {
         // SAFETY: GetSystemMetrics takes no pointers and returns global desktop metrics.
@@ -438,5 +455,18 @@ mod tests {
         assert_eq!(cursor_path("custom.cur", &dir), Some(file));
         assert_eq!(cursor_path("missing.cur", &dir), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mouse_button_names_follow_rainmeter_drag_order() {
+        assert!(mouse_button_names(0).is_empty());
+        assert_eq!(
+            mouse_button_names(BUTTON_LEFT | BUTTON_MIDDLE | BUTTON_RIGHT | BUTTON_X1 | BUTTON_X2),
+            vec!["left", "middle", "right", "x1", "x2"]
+        );
+        assert_eq!(
+            mouse_button_names(BUTTON_X2 | BUTTON_RIGHT),
+            vec!["right", "x2"]
+        );
     }
 }

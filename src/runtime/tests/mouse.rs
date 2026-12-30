@@ -37,9 +37,7 @@ Text=Mouse
     skin.execute(&down[0].action, &down[0].name, morning())?;
     assert_eq!(skin.ini.variable("last"), Some("down"));
 
-    let moved = skin
-        .measures
-        .mouse_move_events(Some("left"), Instant::now());
+    let moved = skin.measures.mouse_move_events(&["left"], Instant::now());
     assert_eq!(
         moved
             .iter()
