@@ -2,12 +2,28 @@ mod palette;
 pub(crate) use palette::Palette;
 
 use super::Readings;
+use crate::displays::Area;
 use crate::ini::{Ini, Options};
 use std::{
+    ffi::c_void,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::SystemTime,
 };
+use windows::{
+    Wdk::System::SystemServices::RtlGetVersion,
+    Win32::{
+        System::{
+            Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
+            SystemInformation::OSVERSIONINFOW,
+        },
+        UI::Shell::{DesktopWallpaper, IDesktopWallpaper},
+    },
+    core::{PCWSTR, PWSTR},
+};
+
+const CROP_MAX: i32 = 16_777_215;
+const WINDOWS_11_24H2_BUILD: u32 = 26100;
 
 pub(super) enum Chameleon {
     Parent(Image),
@@ -18,12 +34,38 @@ pub(super) enum Chameleon {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    Desktop,
+}
+
+enum Source {
+    File(String),
+    Desktop,
+}
+
+#[derive(PartialEq, Eq)]
+struct CacheKey {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    crop: [i32; 4],
+    context: [i32; 4],
+    context_aware: bool,
+    icon: bool,
+    skin: Option<Area>,
+    monitor: Option<Area>,
+}
+
 pub(super) struct Image {
-    file: Option<String>,
-    crop: [u32; 4],
+    kind: Kind,
+    source: Source,
+    crop: [i32; 4],
+    context: [i32; 4],
+    context_aware: bool,
     icon: bool,
     fallback: [u32; 4],
-    cached: Option<(PathBuf, Option<SystemTime>, Arc<Palette>)>,
+    cached: Option<(CacheKey, Arc<Palette>)>,
 }
 
 fn index(name: &str) -> Option<usize> {
@@ -57,28 +99,36 @@ impl Chameleon {
                 decimal: option("format").eq_ignore_ascii_case("dec"),
             });
         }
-        let file = match option("type").to_ascii_lowercase().as_str() {
-            "file" => Some(option("path").to_owned()),
-            "" | "desktop" => None,
+        let (kind, source) = match option("type").to_ascii_lowercase().as_str() {
+            "file" => (Kind::File, Source::File(option("path").to_owned())),
+            "" | "desktop" => (Kind::Desktop, Source::Desktop),
             _ => return None,
         };
         let channel = |key, default| crate::meter::color(opts, key, default).unwrap_or(default);
         let bg = channel("fallbackbg1", 0xffffffff);
         let fg = channel("fallbackfg1", 0x000000ff);
-        let dimension = |key, fallback| {
+        let integer = |key, fallback| {
             opts.get(key)
                 .and_then(|value| crate::formula::number(value).ok())
-                .map_or(fallback, |v| v as u32)
+                .map_or(fallback, |v| v as i32)
         };
         Some(Self::Parent(Image {
-            file,
+            kind,
+            source,
             crop: [
-                dimension("cropx", 0),
-                dimension("cropy", 0),
-                dimension("cropw", u32::MAX),
-                dimension("croph", u32::MAX),
+                integer("cropx", 0),
+                integer("cropy", 0),
+                integer("cropw", CROP_MAX),
+                integer("croph", CROP_MAX),
             ],
-            icon: option("forceicon") == "1",
+            context: [
+                integer("contextx", 0),
+                integer("contexty", 0),
+                integer("contextw", 0),
+                integer("contexth", 0),
+            ],
+            context_aware: boolean(opts, "contextawarecolors", true),
+            icon: boolean(opts, "forceicon", false),
             fallback: [
                 bg,
                 fg,
@@ -97,9 +147,9 @@ impl Chameleon {
     ) -> (f64, Option<Arc<Palette>>) {
         match self {
             Self::Parent(image) => {
-                let path = image.path(ini, values);
+                let (path, palette) = image.read(ini, values);
                 *text = Some(path.to_string_lossy().into_owned());
-                (0., Some(image.sample(path)))
+                (0., Some(palette))
             }
             Self::Child {
                 parent,
@@ -128,30 +178,150 @@ impl Chameleon {
     }
 }
 
-impl Image {
-    fn path(&self, ini: &Ini, values: &Readings) -> PathBuf {
-        let Some(file) = &self.file else {
-            return crate::layout::current_wallpaper()
-                .ok()
-                .flatten()
-                .unwrap_or_default();
+fn boolean(opts: &Options, key: &str, default: bool) -> bool {
+    let Some(value) = opts.get(key) else {
+        return default;
+    };
+    !matches!(
+        value.as_str(),
+        "" | "0" | "False" | "false" | "No" | "no" | "F" | "f" | "N" | "n"
+    )
+}
+
+fn skin_area(ini: &Ini) -> Option<Area> {
+    let read = |key| ini.variable(key)?.parse::<i32>().ok();
+    Some(Area {
+        x: read("$skinphysicalx")?,
+        y: read("$skinphysicaly")?,
+        w: read("$skinphysicalw")?,
+        h: read("$skinphysicalh")?,
+    })
+}
+
+fn monitor_for_skin(ini: &Ini, skin: Option<Area>) -> Option<&crate::displays::Monitor> {
+    skin.and_then(|area| ini.displays.current_number(area))
+        .and_then(|number| ini.displays.get(Some(number)))
+        .or_else(|| ini.displays.get(None))
+}
+
+fn windows_11_24h2_or_greater() -> bool {
+    static VALUE: OnceLock<bool> = OnceLock::new();
+    *VALUE.get_or_init(|| {
+        let mut info = OSVERSIONINFOW {
+            dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
         };
-        let file = crate::section::expand_in("", file, values, ini);
-        if file.is_empty() {
-            return PathBuf::new();
+        // SAFETY: info is a sized writable version structure on this stack frame.
+        if unsafe { RtlGetVersion(&mut info) }.ok().is_ok() {
+            info.dwMajorVersion == 10 && info.dwBuildNumber >= WINDOWS_11_24H2_BUILD
+        } else {
+            true
         }
-        Path::new(ini.variable("currentpath").unwrap_or_default()).join(file)
+    })
+}
+
+struct TaskString(PWSTR);
+
+impl TaskString {
+    fn path(&self) -> Option<PathBuf> {
+        // SAFETY: COM returned a NUL-terminated UTF-16 allocation that lives in this guard.
+        let value = unsafe { self.0.to_string() }.ok()?;
+        (!value.is_empty()).then(|| PathBuf::from(value))
+    }
+}
+
+impl Drop for TaskString {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: this guard owns the matching COM task allocation exactly once.
+            unsafe { CoTaskMemFree(Some(self.0.0.cast::<c_void>())) };
+        }
+    }
+}
+
+fn desktop_wallpaper(monitor: &crate::displays::Monitor) -> Option<PathBuf> {
+    let _com = crate::com::Com::enter().ok();
+    // SAFETY: COM is initialized on this thread and the class id is a static DesktopWallpaper CLSID.
+    let wallpaper: IDesktopWallpaper =
+        unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: wallpaper is a live COM interface and the output count is local.
+    let count = unsafe { wallpaper.GetMonitorDevicePathCount() }.ok()?;
+    for index in 0..count {
+        // SAFETY: index is below the count returned by the same interface.
+        let Ok(device) = (unsafe { wallpaper.GetMonitorDevicePathAt(index) }) else {
+            continue;
+        };
+        let device = TaskString(device);
+        // SAFETY: device owns a live NUL-terminated string from this COM interface.
+        let Ok(rect) = (unsafe { wallpaper.GetMonitorRECT(PCWSTR(device.0.0)) }) else {
+            continue;
+        };
+        if rect.left != monitor.bounds.x || rect.top != monitor.bounds.y {
+            continue;
+        }
+        // SAFETY: device still owns the live monitor path while requesting its wallpaper.
+        let path = unsafe { wallpaper.GetWallpaper(PCWSTR(device.0.0)) }.ok()?;
+        return TaskString(path).path();
+    }
+    None
+}
+
+impl Image {
+    fn custom_crop(&self) -> bool {
+        self.crop != [0, 0, CROP_MAX, CROP_MAX]
     }
 
-    fn sample(&mut self, path: PathBuf) -> Arc<Palette> {
+    fn custom_context(&self) -> bool {
+        let [x, y, w, h] = self.context;
+        x != 0 || y != 0 || x.saturating_add(w) != 0 || y.saturating_add(h) != 0
+    }
+
+    fn read(&mut self, ini: &Ini, values: &Readings) -> (PathBuf, Arc<Palette>) {
+        let skin = skin_area(ini);
+        let (path, monitor) = match &self.source {
+            Source::File(file) => {
+                let file = crate::section::expand_in("", file, values, ini);
+                let path = if file.is_empty() {
+                    PathBuf::new()
+                } else {
+                    Path::new(ini.variable("currentpath").unwrap_or_default()).join(file)
+                };
+                (path, None)
+            }
+            Source::Desktop => {
+                let monitor = monitor_for_skin(ini, skin);
+                let path = monitor.and_then(desktop_wallpaper).unwrap_or_default();
+                (path, monitor.map(|monitor| monitor.bounds))
+            }
+        };
+        let palette = self.sample(path.clone(), monitor, skin);
+        (path, palette)
+    }
+
+    fn sample(&mut self, path: PathBuf, monitor: Option<Area>, skin: Option<Area>) -> Arc<Palette> {
         let modified = crate::config::local_path(&path)
             .then(|| path.metadata().ok())
             .flatten()
             .filter(|info| info.is_file())
             .and_then(|info| info.modified().ok());
-        if let Some((previous, stamp, palette)) = &self.cached
-            && *previous == path
-            && *stamp == modified
+        let context_skin =
+            if self.kind == Kind::Desktop && self.context_aware && !windows_11_24h2_or_greater() {
+                skin
+            } else {
+                None
+            };
+        let key = CacheKey {
+            path: path.clone(),
+            modified,
+            crop: self.crop,
+            context: self.context,
+            context_aware: self.context_aware,
+            icon: self.icon,
+            skin: context_skin,
+            monitor,
+        };
+        if let Some((previous, palette)) = &self.cached
+            && *previous == key
         {
             return Arc::clone(palette);
         }
@@ -160,15 +330,82 @@ impl Image {
                 self.cached = None;
                 return Arc::new(Palette::fallback(self.fallback));
             };
-            Palette::sample(&image, self.crop, self.icon)
+            self.palette(&image, monitor, skin)
                 .unwrap_or_else(|| Palette::fallback(self.fallback))
         } else {
             Palette::fallback(self.fallback)
         };
         let palette = Arc::new(palette);
-        self.cached = Some((path, modified, Arc::clone(&palette)));
+        self.cached = Some((key, Arc::clone(&palette)));
         palette
     }
+
+    fn palette(
+        &self,
+        image: &image::RgbaImage,
+        monitor: Option<Area>,
+        skin: Option<Area>,
+    ) -> Option<Palette> {
+        let width = i64::from(image.width());
+        let height = i64::from(image.height());
+        let custom_crop = self.custom_crop();
+        let mut crop = if custom_crop {
+            let [x, y, w, h] = self.crop.map(i64::from);
+            [x, y, x + w, y + h]
+        } else {
+            [0, 0, width, height]
+        };
+        if self.kind == Kind::Desktop && custom_crop {
+            let monitor = monitor?;
+            crop = scale_to_monitor(crop, width, height, monitor);
+        }
+        let mut palette = Palette::sample_rect(image, crop, self.icon)?;
+        if self.kind == Kind::Desktop && self.context_aware {
+            let average = if windows_11_24h2_or_greater() {
+                [0.; 3]
+            } else {
+                self.context_average(image, monitor, skin)
+                    .unwrap_or([0.; 3])
+            };
+            palette.apply_context_average(average);
+        }
+        Some(palette)
+    }
+
+    fn context_average(
+        &self,
+        image: &image::RgbaImage,
+        monitor: Option<Area>,
+        skin: Option<Area>,
+    ) -> Option<[f64; 3]> {
+        let monitor = monitor?;
+        let mut context = if self.custom_context() {
+            let [x, y, w, h] = self.context.map(i64::from);
+            [x, y, x + w, y + h]
+        } else {
+            let skin = skin?;
+            let [x, y, w, h] = [skin.x, skin.y, skin.w, skin.h].map(i64::from);
+            [x, y, x + w, y + h]
+        };
+        context = scale_to_monitor(
+            context,
+            i64::from(image.width()),
+            i64::from(image.height()),
+            monitor,
+        );
+        Palette::average_rect(image, context)
+    }
+}
+
+fn scale_to_monitor(mut rect: [i64; 4], width: i64, height: i64, monitor: Area) -> [i64; 4] {
+    let monitor_x = i64::from(monitor.x);
+    let monitor_y = i64::from(monitor.y);
+    rect[0] -= monitor_x;
+    rect[1] -= monitor_y;
+    rect[2] -= monitor_x;
+    rect[3] -= monitor_y;
+    let scale = (width as f32 / monitor.w as f32).min(height as f32 / monitor.h as f32);
+    rect.map(|value| (value as f32 * scale) as i64)
 }
 
 #[cfg(test)]
@@ -195,13 +432,70 @@ mod tests {
         let Chameleon::Parent(mut parent) = Chameleon::parse(&Options::new()).unwrap() else {
             unreachable!()
         };
-        assert_eq!(parent.sample(file.clone()).colors[0], [255; 3]);
+        assert_eq!(parent.sample(file.clone(), None, None).colors[0], [255; 3]);
         RgbaImage::from_pixel(3, 3, Rgba([12, 34, 56, 255])).save(&file)?;
-        let loaded = parent.sample(file.clone());
+        let loaded = parent.sample(file.clone(), None, None);
         assert_eq!(loaded.colors[0], [12, 34, 56]);
-        assert!(Arc::ptr_eq(&loaded, &parent.sample(file.clone())));
+        assert!(Arc::ptr_eq(
+            &loaded,
+            &parent.sample(file.clone(), None, None)
+        ));
         std::fs::remove_file(&file)?;
-        assert_eq!(parent.sample(file).colors[0], [255; 3]);
+        assert_eq!(parent.sample(file, None, None).colors[0], [255; 3]);
         Ok(())
+    }
+
+    #[test]
+    fn booleans_follow_rainmeter_read_bool() {
+        let opts = Options::from([
+            ("zero".into(), "0".into()),
+            ("false".into(), "False".into()),
+            ("no".into(), "no".into()),
+            ("short".into(), "F".into()),
+            ("empty".into(), String::new()),
+            ("one".into(), "1".into()),
+            ("yes".into(), "yes".into()),
+            ("upper".into(), "FALSE".into()),
+        ]);
+        for key in ["zero", "false", "no", "short", "empty"] {
+            assert!(!boolean(&opts, key, true), "{key}");
+        }
+        assert!(boolean(&opts, "missing", true));
+        assert!(!boolean(&opts, "missing", false));
+        for key in ["one", "yes", "upper"] {
+            assert!(boolean(&opts, key, false), "{key}");
+        }
+    }
+
+    #[test]
+    fn desktop_crop_scales_from_global_desktop_to_image_pixels() {
+        let monitor = Area {
+            x: -1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        assert_eq!(
+            scale_to_monitor([-1920, 0, 0, 1080], 2560, 1440, monitor),
+            [0, 0, 2560, 1440]
+        );
+        assert_eq!(
+            scale_to_monitor([-1920, 0, -960, 1080], 2560, 1440, monitor),
+            [0, 0, 1280, 1440]
+        );
+    }
+
+    #[test]
+    fn context_rect_is_custom_when_any_edge_is_nonzero() {
+        let Chameleon::Parent(mut parent) =
+            Chameleon::parse(&Options::from([("contextx".into(), "5".into())])).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(parent.custom_context());
+        parent.context = [5, 0, -5, 0];
+        assert!(parent.custom_context());
+        parent.context = [0, 0, 0, 0];
+        assert!(!parent.custom_context());
     }
 }
