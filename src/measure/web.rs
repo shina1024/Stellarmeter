@@ -608,8 +608,13 @@ pub struct Web {
 }
 
 impl Web {
+    #[cfg(test)]
     pub fn parse(opts: &Options) -> Result<Self> {
-        let source = opts.get("url").context("WebParser requires URL")?;
+        Self::parse_in(opts, "WebParser")
+    }
+
+    pub fn parse_in(opts: &Options, section: &str) -> Result<Self> {
+        let url_source = opts.get("url").context("WebParser requires URL")?;
         let pattern = opts
             .get("regexp")
             .filter(|p| !p.is_empty())
@@ -647,7 +652,7 @@ impl Web {
                 path
             }
         });
-        let number_format = NumberFormat::parse(opts)?;
+        let number_format = NumberFormat::parse(opts, section)?;
         let download = crate::section::enabled(opts, "download");
         let mut download_file = download
             .then(|| {
@@ -741,9 +746,9 @@ impl Web {
                 debug_file: debug_file.clone(),
             })
         };
-        let (input, own_template) = if source.trim().is_empty() {
+        let (input, own_template) = if url_source.trim().is_empty() {
             (Input::Idle, None)
-        } else if let Some(name) = source
+        } else if let Some(name) = url_source
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .filter(|name| !name.contains(['[', ']']))
@@ -755,8 +760,8 @@ impl Web {
                 },
                 None,
             )
-        } else if let Some((name, _, _)) = bracket_reference(source) {
-            let url = Url::parse(source)?;
+        } else if let Some((name, _, _)) = bracket_reference(url_source) {
+            let url = Url::parse(url_source)?;
             ensure!(
                 matches!(url.scheme(), "file" | "http" | "https"),
                 "unsupported WebParser protocol"
@@ -770,16 +775,16 @@ impl Web {
                 (
                     Input::Template {
                         name,
-                        template: source.to_owned(),
+                        template: url_source.to_owned(),
                         request: template,
                     },
                     None,
                 )
             }
-        } else if source.contains('[') {
+        } else if url_source.contains('[') {
             (Input::Idle, None)
         } else {
-            let url = Url::parse(source)?;
+            let url = Url::parse(url_source)?;
             ensure!(
                 matches!(url.scheme(), "file" | "http" | "https"),
                 "unsupported WebParser protocol"

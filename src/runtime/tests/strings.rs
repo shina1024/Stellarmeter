@@ -81,6 +81,10 @@ Measure=String
 String=a[b[
 RegExpSubstitute=1
 Substitute="[":"x"
+[BadNumberFormat]
+Measure=String
+String=1
+NumberConversionFormat=Bogus
 [Label]
 Meter=String
 MeasureName=BadSyntax
@@ -88,6 +92,18 @@ MeasureName2=BadRegex
 Text=%1 / %2"#,
     )?;
     assert_eq!(layer(&skin, "label").text, "abc / axbx");
+    let entries = crate::debug::test_log_entries();
+    assert!(entries.iter().any(|(source, message)| {
+        source == "badsyntax" && message == r#"Measure: Invalid Substitute="a":"b","broken"#
+    }));
+    assert!(
+        entries.iter().any(|(source, message)| {
+            source == "badregex" && message.starts_with("Substitute: ")
+        })
+    );
+    assert!(entries.iter().any(|(source, message)| {
+        source == "badnumberformat" && message == "Measure: Invalid NumberConversionFormat=Bogus"
+    }));
     Ok(())
 }
 

@@ -125,7 +125,11 @@ impl Config {
         let recursive = match crate::measure::string::read_int(raw("recursive"), 0) {
             1 => Recursion::Totals,
             2 => Recursion::Files,
-            _ => Recursion::None,
+            0 => Recursion::None,
+            _ => {
+                crate::debug::push_log("Warning", source.to_owned(), "Invalid Recursive type");
+                Recursion::None
+            }
         };
         let sort_type = raw("sorttype");
         let order = match sort_type.to_ascii_lowercase().as_str() {
@@ -449,5 +453,23 @@ mod tests {
             source == "fileview-sortdatetype-fallback-test"
                 && message == "SortDateType=Bogus is not valid"
         }));
+    }
+
+    #[test]
+    fn invalid_recursive_type_falls_back_and_logs() {
+        let config = Config::parse(
+            &Options::from([("recursive".into(), "3".into())]),
+            "fileview-recursive-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(config.recursive, Recursion::None));
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "fileview-recursive-fallback-test"
+                        && message == "Invalid Recursive type"
+                })
+        );
     }
 }

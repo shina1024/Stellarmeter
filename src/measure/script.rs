@@ -87,10 +87,10 @@ fn report_error(section: &str, context: &str, error: impl std::fmt::Display) {
 }
 
 impl Script {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         Ok(Self {
             file: opts.get("scriptfile").cloned().unwrap_or_default(),
-            number: NumberFormat::parse(opts)?,
+            number: NumberFormat::parse(opts, source)?,
             engine: RefCell::new(None),
             failed: Cell::new(false),
             value: RefCell::new(Default::default()),

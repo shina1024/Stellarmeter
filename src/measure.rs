@@ -309,7 +309,7 @@ impl Measure {
                 }
                 Source::Cpu(Cpu::new(index.unwrap_or(0)))
             }
-            "string" => Source::Text(string::Text::parse(opts)?),
+            "string" => Source::Text(string::Text::parse(opts, section_name)?),
             "configactive" => Source::ConfigActive(config_active::ConfigActive::parse(opts)),
             kind @ ("quote" | "folderinfo" | "fileview") => Source::File(Box::new(
                 files::FileMeasure::parse(kind, opts, section_name)?,
@@ -348,7 +348,7 @@ impl Measure {
                 Source::UsageMonitor(usage_monitor::UsageMonitor::parse(opts, section_name)?)
             }
             "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts, section_name)?),
-            "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
+            "script" => Source::Script(Box::new(script::Script::parse(opts, section_name)?)),
             "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts, section_name)?),
             "power" | "powerplugin" => Source::Power(power::Power::parse(opts)),
             "physicalmemory" => Source::Ram {
@@ -364,7 +364,7 @@ impl Measure {
             "netin" => Source::Network(Network::parse(opts, Direction::In)?),
             "netout" => Source::Network(Network::parse(opts, Direction::Out)?),
             "nettotal" => Source::Network(Network::parse(opts, Direction::Total)?),
-            "webparser" => Source::Web(Box::new(Web::parse(opts)?)),
+            "webparser" => Source::Web(Box::new(Web::parse_in(opts, section_name)?)),
             "freediskspace" => Source::Storage(Storage::disk(opts)?),
             "recyclemanager" => Source::Storage(Storage::recycle(opts, section_name)),
             "calc" => Source::Calc(calc::Calc::parse(opts)?),
@@ -388,16 +388,20 @@ impl Measure {
                 average::Average::parse(opts),
             )
         };
-        let substitutions = match Substitutions::parse(
+        let substitutions = match Substitutions::parse_in(
             opts.get("substitute").map_or("", String::as_str),
             crate::section::enabled(opts, "regexpsubstitute"),
+            section_name,
         ) {
             Ok(substitutions) => substitutions,
-            Err(error) => {
+            Err(_) => {
                 crate::debug::push_log(
                     "Error",
                     section_name,
-                    format!("Measure: Invalid Substitute: {error:#}"),
+                    format!(
+                        "Measure: Invalid Substitute={}",
+                        opts.get("substitute").map_or("", String::as_str)
+                    ),
                 );
                 Substitutions::default()
             }

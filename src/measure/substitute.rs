@@ -14,7 +14,12 @@ struct Rule {
 pub struct Substitutions(Arc<[Rule]>);
 
 impl Substitutions {
+    #[cfg(test)]
     pub fn parse(raw: &str, regex: bool) -> Result<Self> {
+        Self::parse_in(raw, regex, "Measure")
+    }
+
+    pub fn parse_in(raw: &str, regex: bool, source: &str) -> Result<Self> {
         let restored;
         let mut rest = raw.trim();
         if matches!(rest, "\"\"" | "''") {
@@ -39,9 +44,9 @@ impl Substitutions {
                         Ok(pattern) => Some(pattern),
                         Err(error) => {
                             crate::debug::push_log(
-                                "Warning",
-                                "Measure",
-                                format!("Substitute: {error:#}"),
+                                "Notice",
+                                source.to_owned(),
+                                format!("Substitute: {error}"),
                             );
                             None
                         }

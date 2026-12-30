@@ -13,9 +13,9 @@ pub struct Text {
 }
 
 impl Text {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         let value = opts.get("string").cloned().unwrap_or_default();
-        let number = NumberFormat::parse(opts)?.convert(&value);
+        let number = NumberFormat::parse(opts, source)?.convert(&value);
         Ok(Self { value, number })
     }
 }
@@ -26,12 +26,12 @@ pub(super) enum NumberFormat {
 }
 
 impl NumberFormat {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         let mode = opts
             .get("numberconversionformat")
-            .map_or("default", String::as_str);
+            .map_or("", String::as_str);
         match mode.to_ascii_lowercase().as_str() {
-            "default" | "" => Ok(Self::Default),
+            "" | "default" => Ok(Self::Default),
             "locale" => Ok(Self::Locale {
                 decimal: separator(LOCALE_SDECIMAL)?,
                 group: separator(LOCALE_STHOUSAND)?,
@@ -39,8 +39,8 @@ impl NumberFormat {
             _ => {
                 crate::debug::push_log(
                     "Error",
-                    "Measure",
-                    format!("Invalid NumberConversionFormat={mode}"),
+                    source.to_owned(),
+                    format!("Measure: Invalid NumberConversionFormat={mode}"),
                 );
                 Ok(Self::Default)
             }

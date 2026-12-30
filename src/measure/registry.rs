@@ -68,7 +68,7 @@ impl Registry {
                 .get("outputdelimiter")
                 .cloned()
                 .unwrap_or_else(|| "\n".into()),
-            number: NumberFormat::parse(opts)?,
+            number: NumberFormat::parse(opts, source)?,
         })
     }
 
