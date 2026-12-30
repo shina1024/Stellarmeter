@@ -154,6 +154,7 @@ thread_local! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PlayerType {
+    None,
     Artist,
     Album,
     Title,
@@ -175,8 +176,9 @@ enum PlayerType {
 }
 
 impl PlayerType {
-    fn parse(raw: &str) -> Result<Self> {
-        Ok(match raw.trim().to_ascii_lowercase().as_str() {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" => Self::None,
             "artist" => Self::Artist,
             "album" => Self::Album,
             "title" => Self::Title,
@@ -195,8 +197,15 @@ impl PlayerType {
             "state" => Self::State,
             "status" => Self::Status,
             "volume" => Self::Volume,
-            other => bail!("unknown PlayerType {other}"),
-        })
+            other => {
+                crate::debug::push_log(
+                    "Error",
+                    "NowPlaying",
+                    format!("PlayerType={other} is not valid"),
+                );
+                Self::None
+            }
+        }
     }
 }
 
@@ -371,7 +380,7 @@ pub struct NowPlaying {
 impl NowPlaying {
     pub fn parse(opts: &Options) -> Result<Self> {
         let player = Player::parse(opts.get("playername").map(String::as_str));
-        let kind = PlayerType::parse(opts.get("playertype").map_or("Title", String::as_str))?;
+        let kind = PlayerType::parse(opts.get("playertype").map_or("", String::as_str));
         let disable_leading_zero = crate::section::enabled(opts, "disableleadingzero");
         let player_path = opts
             .get("playerpath")
@@ -443,6 +452,7 @@ impl NowPlaying {
             self.observe_track(&snapshot.track_key);
         }
         match self.kind {
+            PlayerType::None => Ok((0., 1.)),
             PlayerType::Artist => {
                 *text = Some(snapshot.artist);
                 Ok((0., 1.))
@@ -667,6 +677,7 @@ impl NowPlaying {
 
     fn inactive(&self, text: &mut Option<String>) -> (f64, f64) {
         match self.kind {
+            PlayerType::None => (0., 1.),
             PlayerType::Duration | PlayerType::Position => {
                 *text = Some(format_time(0, self.disable_leading_zero));
                 (0., 1.)
@@ -3948,8 +3959,10 @@ mod tests {
 
     #[test]
     fn player_types_and_commands_are_case_insensitive() -> Result<()> {
-        assert_eq!(PlayerType::parse("title")?, PlayerType::Title);
-        assert_eq!(PlayerType::parse("PROGRESS")?, PlayerType::Progress);
+        assert_eq!(PlayerType::parse("title"), PlayerType::Title);
+        assert_eq!(PlayerType::parse("PROGRESS"), PlayerType::Progress);
+        assert_eq!(PlayerType::parse(""), PlayerType::None);
+        assert_eq!(PlayerType::parse("invalid"), PlayerType::None);
         assert_eq!(Command::parse("toggleplay")?, Command::TogglePlay);
         assert_eq!(Command::parse("NextTrack")?, Command::Next);
         assert_eq!(Command::parse("OpenPlayer")?, Command::OpenPlayer);
@@ -3973,6 +3986,13 @@ mod tests {
         assert!(Command::parse("SetPosition").is_err());
         assert!(Command::parse("SetRating").is_err());
         assert!(Command::parse("SetVolume").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn omitted_player_type_defaults_to_none() -> Result<()> {
+        let opts = Options::from([("measure".into(), "NowPlaying".into())]);
+        assert_eq!(NowPlaying::parse(&opts)?.kind, PlayerType::None);
         Ok(())
     }
 
