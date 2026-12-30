@@ -1,6 +1,6 @@
 use super::Bang;
 use crate::formula::number;
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 #[derive(Clone)]
 pub enum TextEdit {
@@ -22,7 +22,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         "dismiss" if args.is_empty() => {
             return Ok(Bang::TextEdit(String::new(), TextEdit::Dismiss));
         }
-        _ => bail!("invalid !TextEdit:{verb}"),
+        _ => return Err(super::incorrect_arguments(&format!("textedit:{verb}"))),
     };
     let explicit = args.len() == arity + 1;
     let (name, args) = if args.len() == arity {
@@ -30,7 +30,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
     } else if explicit {
         (args[0], &args[1..])
     } else {
-        bail!("invalid arguments for !TextEdit:{verb}");
+        return Err(super::incorrect_arguments(&format!("textedit:{verb}")));
     };
     let command = match (verb, args) {
         ("focus", []) => TextEdit::Focus,
@@ -45,7 +45,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
             let n = number(length)?;
             if n < 0. { usize::MAX } else { n as usize }
         }),
-        _ => bail!("invalid !TextEdit:{verb}"),
+        _ => return Err(super::incorrect_arguments(&format!("textedit:{verb}"))),
     };
     if explicit && let Some(group) = super::group_selector(name) {
         Ok(Bang::TextEditGroup(group.into(), command))

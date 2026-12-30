@@ -1,6 +1,6 @@
 use super::{Bang, bang_integer, group_selector};
 use crate::measure::AudioAction;
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
     let (name, explicit, value) = match (verb, args) {
@@ -8,7 +8,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         ("setvolume" | "setoutputindex", [name, value]) => (*name, Some(*name), Some(*value)),
         ("mute" | "unmute" | "togglemute", []) => (current, None, None),
         ("mute" | "unmute" | "togglemute", [name]) => (*name, Some(*name), None),
-        _ => bail!("invalid arguments for !Audio:{verb}"),
+        _ => return Err(super::incorrect_arguments(&format!("audio:{verb}"))),
     };
     let action = match (verb, value) {
         ("setvolume", Some(value)) => {
@@ -30,7 +30,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
         ("mute", None) => AudioAction::Mute,
         ("unmute", None) => AudioAction::Unmute,
         ("togglemute", None) => AudioAction::ToggleMute,
-        _ => bail!("invalid !Audio:{verb}"),
+        _ => return Err(super::incorrect_arguments(&format!("audio:{verb}"))),
     };
     if let Some(group) = explicit.and_then(group_selector) {
         Ok(Bang::AudioGroup(group.into(), action))
@@ -43,6 +43,7 @@ pub(super) fn parse(verb: &str, args: &[&str], current: &str) -> Result<Bang> {
 mod tests {
     use super::*;
     use crate::measure::AudioAction;
+    use anyhow::bail;
 
     #[test]
     fn audio_bangs_accept_optional_target_and_relative_values() -> Result<()> {

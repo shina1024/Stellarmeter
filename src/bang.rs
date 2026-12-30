@@ -95,7 +95,7 @@ impl LogLevel {
             "error" => Ok(Self::Error),
             "warning" => Ok(Self::Warning),
             "debug" => Ok(Self::Debug),
-            _ => bail!("invalid !Log type"),
+            _ => bail!("!Log: Invalid type"),
         }
     }
 
@@ -114,6 +114,228 @@ fn execute_body(input: &str) -> Option<&str> {
     rest.get(..7)
         .filter(|prefix| prefix.eq_ignore_ascii_case("execute"))
         .map(|_| &rest[7..])
+}
+
+fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    value
+        .get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &value[prefix.len()..])
+}
+
+fn canonical_group_bang_name(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "refreshgroup" => "RefreshGroup",
+        "updategroup" => "UpdateGroup",
+        "redrawgroup" => "RedrawGroup",
+        "deactivateconfiggroup" => "DeactivateConfigGroup",
+        "setvariablegroup" => "SetVariableGroup",
+        "showgroup" => "ShowGroup",
+        "hidegroup" => "HideGroup",
+        "togglegroup" => "ToggleGroup",
+        "showfadegroup" => "ShowFadeGroup",
+        "hidefadegroup" => "HideFadeGroup",
+        "togglefadegroup" => "ToggleFadeGroup",
+        "zposgroup" => "ZPosGroup",
+        "changezposgroup" => "ChangeZPosGroup",
+        "clickthroughgroup" => "ClickThroughGroup",
+        "draggablegroup" => "DraggableGroup",
+        "snapedgesgroup" => "SnapEdgesGroup",
+        "fadedurationgroup" => "FadeDurationGroup",
+        "keeponscreengroup" => "KeepOnScreenGroup",
+        "autoselectscreengroup" => "AutoSelectScreenGroup",
+        "settransparencygroup" => "SetTransparencyGroup",
+        "showblurgroup" => "ShowBlurGroup",
+        "hideblurgroup" => "HideBlurGroup",
+        "toggleblurgroup" => "ToggleBlurGroup",
+        "addblurgroup" => "AddBlurGroup",
+        "removeblurgroup" => "RemoveBlurGroup",
+        "setzoomfactorgroup" => "SetZoomFactorGroup",
+        "movegroup" => "MoveGroup",
+        "setwindowpositiongroup" => "SetWindowPositionGroup",
+        "setanchorgroup" => "SetAnchorGroup",
+        "disablemouseactionskingroup" => "DisableMouseActionSkinGroup",
+        "clearmouseactionskingroup" => "ClearMouseActionSkinGroup",
+        "enablemouseactionskingroup" => "EnableMouseActionSkinGroup",
+        "togglemouseactionskingroup" => "ToggleMouseActionSkinGroup",
+        "hidemetergroup" => "HideMeterGroup",
+        "showmetergroup" => "ShowMeterGroup",
+        "togglemetergroup" => "ToggleMeterGroup",
+        "updatemetergroup" => "UpdateMeterGroup",
+        "movemetergroup" => "MoveMeterGroup",
+        "disablemouseactiongroup" => "DisableMouseActionGroup",
+        "clearmouseactiongroup" => "ClearMouseActionGroup",
+        "enablemouseactiongroup" => "EnableMouseActionGroup",
+        "togglemouseactiongroup" => "ToggleMouseActionGroup",
+        "disablemeasuregroup" => "DisableMeasureGroup",
+        "enablemeasuregroup" => "EnableMeasureGroup",
+        "togglemeasuregroup" => "ToggleMeasureGroup",
+        "pausemeasuregroup" => "PauseMeasureGroup",
+        "unpausemeasuregroup" => "UnpauseMeasureGroup",
+        "togglepausemeasuregroup" => "TogglePauseMeasureGroup",
+        "updatemeasuregroup" => "UpdateMeasureGroup",
+        "commandmeasuregroup" => "CommandMeasureGroup",
+        "setoptiongroup" => "SetOptionGroup",
+        "sendkeygroup" => "SendKeyGroup",
+        "resetstatsgroup" => "ResetStatsGroup",
+        "delaygroup" => "DelayGroup",
+        "editskingroup" => "EditSkinGroup",
+        "skinmenugroup" => "SkinMenuGroup",
+        "skincustommenugroup" => "SkinCustomMenuGroup",
+        "loop:resetgroup" => "Loop:ResetGroup",
+        "webparser:refetchgroup" => "WebParser:RefetchGroup",
+        "webparser:clearresultsgroup" => "WebParser:ClearResultsGroup",
+        "windowmessage:sendgroup" => "WindowMessage:SendGroup",
+        "runcommand:rungroup" => "RunCommand:RunGroup",
+        "runcommand:closegroup" => "RunCommand:CloseGroup",
+        "runcommand:killgroup" => "RunCommand:KillGroup",
+        _ => return None,
+    })
+}
+
+fn canonical_base_bang_name(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "refresh" => "Refresh",
+        "redraw" => "Redraw",
+        "update" => "Update",
+        "forceenablevisiblemode" => "ForceEnableVisibleMode",
+        "show" => "Show",
+        "hide" => "Hide",
+        "toggle" => "Toggle",
+        "showfade" => "ShowFade",
+        "hidefade" => "HideFade",
+        "togglefade" => "ToggleFade",
+        "showblur" => "ShowBlur",
+        "hideblur" => "HideBlur",
+        "toggleblur" => "ToggleBlur",
+        "addblur" => "AddBlur",
+        "removeblur" => "RemoveBlur",
+        "fadeduration" => "FadeDuration",
+        "settransparency" => "SetTransparency",
+        "draggable" => "Draggable",
+        "clickthrough" => "ClickThrough",
+        "zpos" => "ZPos",
+        "changezpos" => "ChangeZPos",
+        "keeponscreen" => "KeepOnScreen",
+        "snapedges" => "SnapEdges",
+        "autoselectscreen" => "AutoSelectScreen",
+        "setzoomfactor" => "SetZoomFactor",
+        "move" => "Move",
+        "setwindowposition" => "SetWindowPosition",
+        "setanchor" => "SetAnchor",
+        "hidemeter" => "HideMeter",
+        "showmeter" => "ShowMeter",
+        "togglemeter" => "ToggleMeter",
+        "movemeter" => "MoveMeter",
+        "updatemeter" => "UpdateMeter",
+        "disablemouseaction" => "DisableMouseAction",
+        "clearmouseaction" => "ClearMouseAction",
+        "enablemouseaction" => "EnableMouseAction",
+        "togglemouseaction" => "ToggleMouseAction",
+        "disablemeasure" => "DisableMeasure",
+        "enablemeasure" => "EnableMeasure",
+        "togglemeasure" => "ToggleMeasure",
+        "pausemeasure" => "PauseMeasure",
+        "unpausemeasure" => "UnpauseMeasure",
+        "togglepausemeasure" => "TogglePauseMeasure",
+        "updatemeasure" => "UpdateMeasure",
+        "commandmeasure" => "CommandMeasure",
+        "pluginbang" => "PluginBang",
+        "setupdate" => "SetUpdate",
+        "setvariable" => "SetVariable",
+        "setoption" => "SetOption",
+        "writekeyvalue" => "WriteKeyValue",
+        "setclip" => "SetClip",
+        "setwallpaper" => "SetWallpaper",
+        "sendkey" => "SendKey",
+        "log" => "Log",
+        "delay" => "Delay",
+        "editskin" => "EditSkin",
+        "skin:edit" => "Skin:Edit",
+        "skinmenu" => "SkinMenu",
+        "skincustommenu" => "SkinCustomMenu",
+        "activateconfig" => "ActivateConfig",
+        "toggleconfig" => "ToggleConfig",
+        "skin:load" => "Skin:Load",
+        "skin:toggle" => "Skin:Toggle",
+        "skin:unload" => "Skin:Unload",
+        "deactivateconfig" => "DeactivateConfig",
+        "loadlayout" => "LoadLayout",
+        "quit" => "Quit",
+        "refreshapp" => "RefreshApp",
+        "restart" => "Restart",
+        "manage" => "Manage",
+        "about" => "About",
+        "debug" => "Debug",
+        "traymenu" => "TrayMenu",
+        "lsboxhook" => "LsBoxHook",
+        "resetstats" => "ResetStats",
+        "windowmessage:send" => "WindowMessage:Send",
+        "runcommand:run" => "RunCommand:Run",
+        "runcommand:close" => "RunCommand:Close",
+        "runcommand:kill" => "RunCommand:Kill",
+        "loop:reset" => "Loop:Reset",
+        "webparser:refetch" => "WebParser:Refetch",
+        "webparser:clearresults" => "WebParser:ClearResults",
+        "audio:setvolume" => "Audio:SetVolume",
+        "audio:setoutputindex" => "Audio:SetOutputIndex",
+        "audio:mute" => "Audio:Mute",
+        "audio:unmute" => "Audio:Unmute",
+        "audio:togglemute" => "Audio:ToggleMute",
+        "nowplaying:play" => "NowPlaying:Play",
+        "nowplaying:pause" => "NowPlaying:Pause",
+        "nowplaying:toggleplay" => "NowPlaying:TogglePlay",
+        "nowplaying:stop" => "NowPlaying:Stop",
+        "nowplaying:next" => "NowPlaying:Next",
+        "nowplaying:previous" => "NowPlaying:Previous",
+        "nowplaying:openplayer" => "NowPlaying:OpenPlayer",
+        "nowplaying:closeplayer" => "NowPlaying:ClosePlayer",
+        "nowplaying:toggleplayer" => "NowPlaying:TogglePlayer",
+        "nowplaying:setposition" => "NowPlaying:SetPosition",
+        "nowplaying:setrating" => "NowPlaying:SetRating",
+        "nowplaying:setvolume" => "NowPlaying:SetVolume",
+        "nowplaying:setshuffle" => "NowPlaying:SetShuffle",
+        "nowplaying:setrepeat" => "NowPlaying:SetRepeat",
+        "mouse:startcapture" => "Mouse:StartCapture",
+        "mouse:stopcapture" => "Mouse:StopCapture",
+        "textedit:focus" => "TextEdit:Focus",
+        "textedit:submit" => "TextEdit:Submit",
+        "textedit:dismiss" => "TextEdit:Dismiss",
+        "textedit:clear" => "TextEdit:Clear",
+        "textedit:reset" => "TextEdit:Reset",
+        "textedit:settext" => "TextEdit:SetText",
+        "textedit:scrollbyline" => "TextEdit:ScrollByLine",
+        "textedit:resetscroll" => "TextEdit:ResetScroll",
+        "textedit:selectall" => "TextEdit:SelectAll",
+        "textedit:select" => "TextEdit:Select",
+        "recyclemanager:openbin" => "RecycleManager:OpenBin",
+        "recyclemanager:emptybin" => "RecycleManager:EmptyBin",
+        "recyclemanager:emptybinsilent" => "RecycleManager:EmptyBinSilent",
+        "actiontimer:execute" => "ActionTimer:Execute",
+        "actiontimer:stop" => "ActionTimer:Stop",
+        _ => return None,
+    })
+}
+
+pub(super) fn canonical_bang_name(command: &str) -> Option<&'static str> {
+    canonical_group_bang_name(command).or_else(|| canonical_base_bang_name(command))
+}
+
+pub(super) fn incorrect_arguments_named(name: &str) -> anyhow::Error {
+    anyhow::anyhow!("!{name}: Incorrect number of arguments")
+}
+
+pub(super) fn incorrect_arguments(command: &str) -> anyhow::Error {
+    incorrect_arguments_named(canonical_bang_name(command).unwrap_or(command))
+}
+
+pub(super) fn invalid_bang(original: &str) -> anyhow::Error {
+    anyhow::anyhow!("Invalid bang: !{original}")
+}
+
+pub(super) fn bang_not_applicable(command: &str) -> anyhow::Error {
+    let name = canonical_bang_name(command).unwrap_or(command);
+    anyhow::anyhow!("!{name}: Bang does not apply to a skin")
 }
 
 fn bracket_commands<'a>(input: &'a str, source: Option<&str>) -> Result<Vec<&'a str>> {
@@ -298,9 +520,9 @@ impl Bang {
         let Some(verb) = head.strip_prefix('!') else {
             return Ok(Self::Open(tokens.iter().map(|s| (*s).to_owned()).collect()));
         };
-        let command = verb.to_ascii_lowercase();
-        let command = command.strip_prefix("rainmeter").unwrap_or(&command);
-        routing::parse(command, raw, current)
+        let original = strip_prefix_ignore_ascii_case(verb, "rainmeter").unwrap_or(verb);
+        let command = original.to_ascii_lowercase();
+        routing::parse(&command, original, raw, current)
     }
 
     fn play(
@@ -362,22 +584,30 @@ impl Bang {
         let Some(verb) = head.strip_prefix('!') else {
             return Ok(Self::Open(tokens.iter().map(|s| resolve(s)).collect()));
         };
-        let command = verb.to_ascii_lowercase();
-        let command = command.strip_prefix("rainmeter").unwrap_or(&command);
+        let original = strip_prefix_ignore_ascii_case(verb, "rainmeter").unwrap_or(verb);
+        let command = original.to_ascii_lowercase();
         let args: Vec<_> = raw.iter().map(|s| resolve(s)).collect();
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        routing::parse(command, &args, current)
+        routing::parse(&command, original, &args, current)
     }
 
-    fn local(command: &str, args: &[&str], current: &str) -> Result<Self> {
+    fn local(command: &str, original: &str, args: &[&str], current: &str) -> Result<Self> {
         if let Some(verb) = command.strip_prefix("audio:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             return audio::parse(verb, args, current);
         }
         if let Some(verb) = command.strip_prefix("nowplaying:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             let (target, explicit, action) = match verb {
                 "play" | "pause" | "toggleplay" | "stop" | "next" | "previous" | "openplayer"
                 | "closeplayer" | "toggleplayer" => {
-                    ensure!(args.len() <= 1, "too many arguments for !NowPlaying:{verb}");
+                    if args.len() > 1 {
+                        return Err(incorrect_arguments(command));
+                    }
                     (
                         args.first().copied().unwrap_or(current),
                         !args.is_empty(),
@@ -388,11 +618,11 @@ impl Bang {
                     let (target, explicit, value) = match args {
                         [value] => (current, false, *value),
                         [target, value] => (*target, true, *value),
-                        _ => bail!("invalid arguments for !NowPlaying:{verb}"),
+                        _ => return Err(incorrect_arguments(command)),
                     };
                     (target, explicit, format!("{verb} {value}"))
                 }
-                _ => bail!("unknown NowPlaying bang"),
+                _ => return Err(invalid_bang(original)),
             };
             return if explicit && let Some(group) = group_selector(target) {
                 Ok(Self::NowPlayingGroup(group.into(), action))
@@ -401,12 +631,17 @@ impl Bang {
             };
         }
         if let Some(verb) = command.strip_prefix("mouse:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             let action = match verb {
                 "startcapture" => "StartCapture",
                 "stopcapture" => "StopCapture",
-                _ => bail!("unknown Mouse bang"),
+                _ => return Err(invalid_bang(original)),
             };
-            ensure!(args.len() <= 1, "too many arguments for !Mouse:{verb}");
+            if args.len() > 1 {
+                return Err(incorrect_arguments(command));
+            }
             let explicit = args.first().copied();
             let target = explicit.unwrap_or(current);
             return if let Some(group) = explicit.and_then(group_selector) {
@@ -416,19 +651,24 @@ impl Bang {
             };
         }
         if let Some(verb) = command.strip_prefix("textedit:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             return textedit::parse(verb, args, current);
         }
         if let Some(verb) = command.strip_prefix("recyclemanager:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             let action = match verb {
                 "openbin" => "OpenBin",
                 "emptybin" => "EmptyBin",
                 "emptybinsilent" => "EmptyBinSilent",
-                _ => bail!("unknown RecycleManager bang"),
+                _ => return Err(invalid_bang(original)),
             };
-            ensure!(
-                args.len() <= 1,
-                "too many arguments for !RecycleManager:{verb}"
-            );
+            if args.len() > 1 {
+                return Err(incorrect_arguments(command));
+            }
             let explicit = args.first().copied();
             let target = explicit.unwrap_or(current);
             return if let Some(group) = explicit.and_then(group_selector) {
@@ -442,15 +682,18 @@ impl Bang {
             };
         }
         if let Some(verb) = command.strip_prefix("actiontimer:") {
+            if canonical_bang_name(command).is_none() {
+                return Err(invalid_bang(original));
+            }
             let action = match verb {
                 "execute" => "Execute",
                 "stop" => "Stop",
-                _ => bail!("unknown ActionTimer bang"),
+                _ => return Err(invalid_bang(original)),
             };
             let (target, explicit, index) = match args {
                 [index] => (current, false, *index),
                 [target, index] => (*target, true, *index),
-                _ => bail!("invalid arguments for !ActionTimer:{verb}"),
+                _ => return Err(incorrect_arguments(command)),
             };
             let action = format!("{action} {index}");
             return if explicit && let Some(group) = group_selector(target) {
@@ -471,12 +714,12 @@ impl Bang {
         if let Some(mode) = MouseActionMode::from_verb(name) {
             let (target, options) = if group {
                 let [options, group] = args else {
-                    bail!("invalid arguments for !{command}");
+                    return Err(incorrect_arguments(command));
                 };
                 (mouse_group_target(group), *options)
             } else {
                 let [meter, options] = args else {
-                    bail!("invalid arguments for !{command}");
+                    return Err(incorrect_arguments(command));
                 };
                 (mouse_meter_target(meter), *options)
             };
@@ -496,17 +739,19 @@ impl Bang {
         let subject = || target(args.first().copied().unwrap_or(current));
         if name == "pluginbang" && !group {
             let [combined] = args else {
-                bail!("invalid arguments for !PluginBang");
+                return Err(incorrect_arguments(command));
             };
             let (measure, action) = combined.split_once(' ').unwrap_or((combined, ""));
-            ensure!(!measure.is_empty(), "invalid arguments for !PluginBang");
+            if measure.is_empty() {
+                return Err(incorrect_arguments(command));
+            }
             return Ok(Self::Command(measure.to_ascii_lowercase(), action.into()));
         }
         let result = match (name, args) {
             ("commandmeasure", [combined]) if !group => {
-                let (name, action) = combined
-                    .split_once(' ')
-                    .context("invalid arguments for !CommandMeasure")?;
+                let Some((name, action)) = combined.split_once(' ') else {
+                    return Err(incorrect_arguments(command));
+                };
                 crate::debug::push_log(
                     "Warning",
                     current.to_owned(),
@@ -637,6 +882,7 @@ impl Bang {
             ("editskin", []) => Self::EditSkin,
             ("skinmenu", []) => Self::SkinMenu,
             ("skincustommenu", []) => Self::SkinCustomMenu,
+            ("setclip", []) if !group => bail!("!SetClip: Invalid parameter"),
             ("setclip", [text, ..]) if !group => Self::SetClip((*text).into()),
             ("setwallpaper", [file, rest @ ..]) if !group && rest.len() <= 1 => {
                 let style = rest
@@ -652,7 +898,10 @@ impl Bang {
                 };
                 Self::Log((*message).into(), level)
             }
-            ("sendkey", [key]) => Self::SendKey(crate::desktop::keys::Key::parse(key)?),
+            ("sendkey", [key]) => Self::SendKey(
+                crate::desktop::keys::Key::parse(key)
+                    .map_err(|_| anyhow::anyhow!("!SendKey: Unknown key: {key}"))?,
+            ),
             ("windowmessage:send", [message, wparam, lparam]) => Self::Command(
                 current.to_ascii_lowercase(),
                 format!(
@@ -698,7 +947,10 @@ impl Bang {
                 }
             }
             ("deactivateconfig", []) => Self::Close,
-            _ => bail!("unknown bang or invalid arguments: !{command}"),
+            _ if canonical_bang_name(command).is_some() => {
+                return Err(incorrect_arguments(command));
+            }
+            _ => return Err(invalid_bang(original)),
         };
         Ok(result)
     }
@@ -1723,5 +1975,60 @@ mod tests {
             assert!(bang_integer(invalid).is_err(), "{invalid}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn bang_errors_match_rainmeter_messages() {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let error = |command: &str| match Bang::parse(command, "current", &values, &ini) {
+            Ok(_) => panic!("expected error for {command}"),
+            Err(error) => format!("{error:#}"),
+        };
+
+        assert_eq!(error("!BoGuS"), "Invalid bang: !BoGuS");
+        assert_eq!(error("!RainmeterBoGuS"), "Invalid bang: !BoGuS");
+        assert_eq!(error("!Audio:Bogus"), "Invalid bang: !Audio:Bogus");
+        assert_eq!(
+            error("!SetVariable Key"),
+            "!SetVariable: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!CommandMeasure OnlyOne"),
+            "!CommandMeasure: Incorrect number of arguments"
+        );
+        assert_eq!(error("!SendKey"), "!SendKey: Incorrect number of arguments");
+        assert_eq!(
+            error("!SendKey MediaPlayPause Suite\\Clock"),
+            "!SendKey: Incorrect number of arguments"
+        );
+        assert_eq!(error("!SendKey Nope"), "!SendKey: Unknown key: Nope");
+        assert_eq!(
+            error("!Audio:SetVolume"),
+            "!Audio:SetVolume: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!NowPlaying:Play A B"),
+            "!NowPlaying:Play: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!TextEdit:Focus A B"),
+            "!TextEdit:Focus: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!WindowMessage:Send 1 2"),
+            "!WindowMessage:Send: Incorrect number of arguments"
+        );
+        assert_eq!(error("!Log message Invalid"), "!Log: Invalid type");
+        assert_eq!(error("!SetClip"), "!SetClip: Invalid parameter");
+        assert_eq!(
+            error("!Skin:Refresh"),
+            "!Skin:Refresh: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!Skin:Quit Suite\\Clock"),
+            "!Quit: Bang does not apply to a skin"
+        );
+        assert_eq!(error("!Skin:Bogus Suite\\Clock"), "Invalid bang: !Bogus");
     }
 }

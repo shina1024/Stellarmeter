@@ -1,5 +1,5 @@
 use super::{Bang, Target};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 #[derive(Clone)]
 pub enum HostAction {
@@ -90,6 +90,28 @@ fn skin_targetable(name: &str) -> bool {
             | "skin:unload"
             | "skin:toggle"
             | "skin:edit"
+            | "refreshgroup"
+            | "updategroup"
+            | "redrawgroup"
+            | "setvariablegroup"
+            | "showgroup"
+            | "hidegroup"
+            | "togglegroup"
+            | "showfadegroup"
+            | "hidefadegroup"
+            | "togglefadegroup"
+            | "zposgroup"
+            | "clickthroughgroup"
+            | "draggablegroup"
+            | "snapedgesgroup"
+            | "fadedurationgroup"
+            | "keeponscreengroup"
+            | "autoselectscreengroup"
+            | "settransparencygroup"
+            | "disablemouseactionskingroup"
+            | "clearmouseactionskingroup"
+            | "enablemouseactionskingroup"
+            | "togglemouseactionskingroup"
     )
 }
 
@@ -107,11 +129,13 @@ fn local_arity(name: &str) -> Option<usize> {
     })
 }
 
-pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang> {
+pub(super) fn parse(command: &str, original: &str, args: &[&str], current: &str) -> Result<Bang> {
     if let Some(verb) = command.strip_suffix("skingroup")
         && let Some(mode) = crate::mouse_actions::MouseActionMode::from_verb(verb)
     {
-        ensure!(args.len() == 2, "invalid arguments for !{command}");
+        if args.len() != 2 {
+            return Err(super::incorrect_arguments(command));
+        }
         return Ok(deliver(
             Target::Group(args[1].into()),
             Bang::MouseAction(Target::Name("rainmeter".into()), args[0].into(), mode),
@@ -121,16 +145,20 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         && super::window::arity(verb).is_some()
         && let Some((group, local)) = args.split_last()
     {
-        ensure!(!group.is_empty(), "missing skin group");
+        if group.is_empty() {
+            return Err(super::incorrect_arguments(command));
+        }
         return Ok(deliver(
             Target::Group((*group).into()),
-            Bang::local(verb, local, current)?,
+            Bang::local(verb, original, local, current)?,
         ));
     }
     match (command, args) {
         ("restart", _) => return Ok(Bang::Host(HostAction::Restart)),
         ("manage", args) => {
-            ensure!(args.len() <= 3, "invalid arguments for !Manage");
+            if args.len() > 3 {
+                return Err(anyhow::anyhow!("!Manage: Invalid parameters"));
+            }
             let value = |index: usize| {
                 args.get(index)
                     .filter(|value| !value.is_empty())
@@ -160,27 +188,32 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
                     config: None,
                 })),
                 [tab, config] if tab.eq_ignore_ascii_case("skin") => {
-                    ensure!(!config.is_empty(), "invalid arguments for !Debug");
+                    if config.is_empty() {
+                        return Err(anyhow::anyhow!("!Debug: Invalid parameters"));
+                    }
                     Ok(Bang::Host(HostAction::Debug {
                         tab: Some("Skin".into()),
                         config: Some((*config).into()),
                     }))
                 }
-                _ => Err(anyhow::anyhow!("invalid arguments for !Debug")),
+                _ => Err(anyhow::anyhow!("!Debug: Invalid parameters")),
             };
         }
         ("traymenu", _) => return Ok(Bang::Host(HostAction::TrayMenu)),
         ("lsboxhook", _) => return Ok(Bang::Host(HostAction::Noop)),
         ("editskin" | "skin:edit", []) => return Ok(Bang::EditSkin),
         ("editskin" | "skin:edit", [config]) => {
-            ensure!(!config.is_empty(), "invalid arguments for !{command}");
+            if config.is_empty() {
+                let name = super::canonical_bang_name(command).unwrap_or(command);
+                return Err(anyhow::anyhow!("!{name}: Invalid parameters"));
+            }
             return Ok(deliver(Target::Name((*config).into()), Bang::EditSkin));
         }
         ("editskin" | "skin:edit", [config, file, ..]) => {
-            ensure!(
-                !config.is_empty() && !file.is_empty(),
-                "invalid arguments for !{command}"
-            );
+            if config.is_empty() || file.is_empty() {
+                let name = super::canonical_bang_name(command).unwrap_or(command);
+                return Err(anyhow::anyhow!("!{name}: Invalid parameters"));
+            }
             return Ok(Bang::EditSkinFile((*config).into(), (*file).into()));
         }
         ("skinmenu" | "skincustommenu", args) if args.len() <= 1 => {
@@ -195,7 +228,10 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
             });
         }
         ("activateconfig" | "toggleconfig" | "skin:load" | "skin:toggle", [name] | [name, _]) => {
-            ensure!(!name.is_empty(), "missing config name");
+            if name.is_empty() {
+                let name = super::canonical_bang_name(command).unwrap_or(command);
+                return Err(anyhow::anyhow!("!{name}: Invalid parameters"));
+            }
             return Ok(Bang::Host(HostAction::Activate {
                 config: (*name).into(),
                 file: args.get(1).filter(|f| !f.is_empty()).map(|f| (*f).into()),
@@ -203,10 +239,13 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
             }));
         }
         ("loadlayout", [name]) => {
-            ensure!(!name.is_empty(), "missing layout name");
+            if name.is_empty() {
+                return Err(anyhow::anyhow!("!LoadLayout: Invalid parameters"));
+            }
             return Ok(Bang::Host(HostAction::LoadLayout((*name).into())));
         }
-        ("skin:unload", [target]) => return Ok(deliver(config(target), Bang::Close)),
+        ("skin:unload", []) => return Ok(Bang::Close),
+        ("skin:unload", [target, ..]) => return Ok(deliver(config(target), Bang::Close)),
         ("quit", []) => return Ok(Bang::Host(HostAction::Quit)),
         ("refreshapp", []) => return Ok(Bang::Host(HostAction::RefreshApp)),
         (
@@ -220,27 +259,36 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
             let name = command.trim_end_matches("group");
             return Ok(deliver(
                 Target::Group((*group).into()),
-                Bang::local(name, local, current)?,
+                Bang::local(name, original, local, current)?,
             ));
         }
         _ => {}
     }
 
-    if let Some(name) = command.strip_prefix("skin:")
-        && (local_arity(name).is_some() || section_bang(name))
-    {
+    if let Some(name) = command.strip_prefix("skin:") {
         let Some((target, local)) = args.split_first() else {
-            anyhow::bail!("missing skin target");
+            return Err(super::incorrect_arguments_named(original));
         };
-        ensure!(skin_targetable(name), "bang does not apply to a skin");
-        return Ok(deliver(config(target), Bang::local(name, local, current)?));
+        let inner_original = original.get(5..).unwrap_or(original);
+        if super::canonical_bang_name(name).is_none() {
+            return Err(super::invalid_bang(inner_original));
+        }
+        if !skin_targetable(name) {
+            return Err(super::bang_not_applicable(name));
+        }
+        return Ok(deliver(
+            config(target),
+            Bang::local(name, inner_original, local, current)?,
+        ));
     }
 
     if section_bang(command) {
-        return Bang::local(command, args, current);
+        return Bang::local(command, original, args, current);
     }
 
-    let arity = if command == "setwindowposition" && args.len() >= 4 {
+    let arity = if command == "sendkey" {
+        None
+    } else if command == "setwindowposition" && args.len() >= 4 {
         Some(4)
     } else {
         local_arity(command)
@@ -254,9 +302,9 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
                 "setwindowposition" | "deactivateconfig" | "sendkey"
             );
         if !standard && args.len() != arity + 1 {
-            return Bang::local(command, args, current);
+            return Bang::local(command, original, args, current);
         }
-        let bang = Bang::local(command, &args[..arity], current)?;
+        let bang = Bang::local(command, original, &args[..arity], current)?;
         if !args[arity].is_empty() {
             return Ok(deliver(config(args[arity]), bang));
         }
@@ -265,7 +313,7 @@ pub(super) fn parse(command: &str, args: &[&str], current: &str) -> Result<Bang>
         }
         return Ok(bang);
     }
-    Bang::local(command, args, current)
+    Bang::local(command, original, args, current)
 }
 
 #[cfg(test)]

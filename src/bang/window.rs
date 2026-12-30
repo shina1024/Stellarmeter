@@ -123,6 +123,6 @@ pub(super) fn parse(verb: &str, args: &[&str]) -> Result<WindowAction> {
             };
             WindowAction::Zoom(zoom)
         }
-        _ => bail!("invalid arguments for !{verb}"),
+        _ => return Err(super::incorrect_arguments(verb)),
     })
 }

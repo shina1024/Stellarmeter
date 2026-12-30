@@ -234,6 +234,31 @@ fn malformed_multi_bang_text_does_not_abort_valid_actions() -> Result<()> {
 }
 
 #[test]
+fn invalid_bangs_log_rainmeter_messages_without_aborting_later_actions() -> Result<()> {
+    let mut skin = example()?;
+    skin.execute(
+        "[!BoGuS][!SetVariable MissingArgs][!Skin:Quit Suite\\Clock][!SetVariable After yes]",
+        "amount",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    let entries = crate::debug::test_log_entries();
+    for message in [
+        "Invalid bang: !BoGuS",
+        "!SetVariable: Incorrect number of arguments",
+        "!Quit: Bang does not apply to a skin",
+    ] {
+        assert!(
+            entries
+                .iter()
+                .any(|(source, logged)| source == "amount" && logged == message),
+            "missing {message}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_command_measure_logs_not_found_and_continues() -> Result<()> {
     let mut skin = example()?;
     skin.execute(
