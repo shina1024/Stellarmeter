@@ -470,6 +470,16 @@ impl Ini {
                 merged.insert(key.into(), directory.to_string_lossy().into_owned());
             }
         }
+        if merged
+            .iter()
+            .any(|(key, value)| key.starts_with("inlinesetting") && value.contains('$'))
+        {
+            for (key, value) in &self.builtins {
+                if key.starts_with('$') {
+                    merged.insert(key.clone(), value.clone());
+                }
+            }
+        }
         Ok(merged)
     }
 
@@ -674,4 +684,23 @@ fn download_path(folder: &Path, raw: &str) -> Result<PathBuf> {
         "DownloadFile cannot be empty"
     );
     Ok(folder.join(clean))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_dollar_builtins_are_exposed_to_formula_parsing() -> Result<()> {
+        let mut ini = Ini::parse(
+            b"[Rainmeter]\n[Label]\nMeter=String\nInlineSetting=Size | ($SkinW / 10)\n",
+        )?;
+        ini.builtins.insert("$skinw".into(), "200".into());
+        let options = ini.resolve("label")?;
+        assert_eq!(options.get("$skinw").map(String::as_str), Some("200"));
+
+        let plain = Ini::parse(b"[Rainmeter]\n[Label]\nMeter=String\nText=Hello\n")?;
+        assert!(!plain.resolve("label")?.contains_key("$skinw"));
+        Ok(())
+    }
 }

@@ -70,7 +70,7 @@ impl Inline {
             else {
                 break;
             };
-            let Some(setting) = Setting::parse(value, values) else {
+            let Some(setting) = Setting::parse(value, opts, values) else {
                 break;
             };
             let pattern = opts

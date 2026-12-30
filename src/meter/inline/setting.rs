@@ -1,6 +1,7 @@
 use super::{Shadow, Slant, Style};
 use crate::{
     formula::number_prefix,
+    ini::Options,
     measure::{
         Readings,
         string::{double_to_i32, parse_float, parse_int, read_uint},
@@ -35,7 +36,7 @@ pub(super) enum Setting {
 }
 
 impl Setting {
-    pub fn parse(input: &str, values: &Readings) -> Option<Self> {
+    pub fn parse(input: &str, opts: &Options, values: &Readings) -> Option<Self> {
         let mut cursor = Cursor::new(input);
         if cursor.consume("None") {
             return Some(Self::None);
@@ -59,13 +60,13 @@ impl Setting {
             if leading.is_empty() {
                 return None;
             }
-            let leading = spacing_value(leading, values);
-            let trailing = spacing_value(cursor.consume_next_value(), values);
+            let leading = spacing_value(leading, opts, values);
+            let trailing = spacing_value(cursor.consume_next_value(), opts, values);
             let advance = cursor.consume_next_value();
             let advance = if advance.is_empty() {
                 None
             } else {
-                let value = to_double(advance, values);
+                let value = to_double(advance, opts, values);
                 (value >= 0.).then(|| clamp_f32(value, 0., 16384.) * (4. / 3.))
             };
             return Some(Self::Spacing([leading, trailing, advance]));
@@ -93,8 +94,8 @@ impl Setting {
             if angle.is_empty() {
                 return None;
             }
-            let alt_gamma = to_int(alt_gamma, values) != 0;
-            let angle = (360. + (to_double(angle, values) % 360.)) % 360.;
+            let alt_gamma = to_int(alt_gamma, opts, values) != 0;
+            let angle = (360. + (to_double(angle, opts, values) % 360.)) % 360.;
             let mut stops = Vec::new();
             while !cursor.is_consumed() {
                 let value = cursor.consume_next_value();
@@ -110,7 +111,7 @@ impl Setting {
                     let position = stop.consume_until_or_rest(';', true);
                     stop.skip_ws();
                     if stop.is_consumed() {
-                        (to_double(position, values) as f32, color_value(color))
+                        (to_double(position, opts, values) as f32, color_value(color))
                     } else {
                         (0., 0)
                     }
@@ -151,9 +152,9 @@ impl Setting {
                 return None;
             }
             return Some(Self::Shadow(Shadow {
-                x: clamp_f32(to_double(x, values), -16384., 16384.),
-                y: clamp_f32(to_double(y, values), -16384., 16384.),
-                blur: clamp_f32(to_double(blur, values), 0., 250.),
+                x: clamp_f32(to_double(x, opts, values), -16384., 16384.),
+                y: clamp_f32(to_double(y, opts, values), -16384., 16384.),
+                blur: clamp_f32(to_double(blur, opts, values), 0., 250.),
                 color: color_value(color),
             }));
         } else if cursor.consume("Size") {
@@ -164,7 +165,7 @@ impl Setting {
             if size.is_empty() {
                 return None;
             }
-            let size = to_double(size, values) as f32;
+            let size = to_double(size, opts, values) as f32;
             let size = if size <= 0. || size.is_nan() {
                 0.000001
             } else {
@@ -179,7 +180,9 @@ impl Setting {
             if stretch.is_empty() {
                 return None;
             }
-            return Some(Self::Stretch(to_int(stretch, values).clamp(1, 9) as u8));
+            return Some(Self::Stretch(
+                to_int(stretch, opts, values).clamp(1, 9) as u8
+            ));
         } else if cursor.consume("Strikethrough") {
             if !cursor.is_whole_value() {
                 return None;
@@ -197,7 +200,7 @@ impl Setting {
             let parameter = if parameter.is_empty() {
                 1
             } else {
-                to_uint(parameter, values)
+                to_uint(parameter, opts, values)
             };
             return Some(Self::Typography(tag.to_owned(), parameter));
         } else if cursor.consume("Underline") {
@@ -213,7 +216,9 @@ impl Setting {
             if weight.is_empty() {
                 return None;
             }
-            return Some(Self::Weight(to_int(weight, values).clamp(1, 999) as u16));
+            return Some(Self::Weight(
+                to_int(weight, opts, values).clamp(1, 999) as u16
+            ));
         }
         None
     }
@@ -353,8 +358,13 @@ fn trim_end_whitespace(value: &str) -> &str {
     value.trim_end_matches(char::is_whitespace)
 }
 
-fn formula_number(value: &str, values: &Readings) -> Option<f64> {
+fn formula_number(value: &str, opts: &Options, values: &Readings) -> Option<f64> {
     number_prefix(value, |name| {
+        if name.starts_with('$') {
+            let raw = opts.get(name).context("unknown dollar variable")?;
+            return crate::measure::string::whole_number(raw)
+                .context("invalid dollar variable number");
+        }
         values
             .get(name)
             .map(|reading| reading.value)
@@ -363,28 +373,29 @@ fn formula_number(value: &str, values: &Readings) -> Option<f64> {
     .ok()
 }
 
-fn to_double(value: &str, values: &Readings) -> f64 {
+fn to_double(value: &str, opts: &Options, values: &Readings) -> f64 {
     let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
     if value.starts_with('(') {
-        formula_number(value, values).unwrap_or(0.)
+        formula_number(value, opts, values).unwrap_or(0.)
     } else {
         parse_float(value, 0.)
     }
 }
 
-fn to_int(value: &str, values: &Readings) -> i32 {
+fn to_int(value: &str, opts: &Options, values: &Readings) -> i32 {
     let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
     if value.starts_with('(') {
-        formula_number(value, values).map_or(0, double_to_i32)
+        formula_number(value, opts, values).map_or(0, double_to_i32)
     } else {
         parse_int(value, 0)
     }
 }
 
-fn to_uint(value: &str, values: &Readings) -> u32 {
+fn to_uint(value: &str, opts: &Options, values: &Readings) -> u32 {
     let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
     if value.starts_with('(') {
-        formula_number(value, values).map_or(0, |value| crate::formula::truncate_i64(value) as u32)
+        formula_number(value, opts, values)
+            .map_or(0, |value| crate::formula::truncate_i64(value) as u32)
     } else {
         read_uint(value, 0)
     }
@@ -399,9 +410,9 @@ fn clamp_f32(value: f64, min: f32, max: f32) -> f32 {
     }
 }
 
-fn spacing_value(value: &str, values: &Readings) -> Option<f32> {
+fn spacing_value(value: &str, opts: &Options, values: &Readings) -> Option<f32> {
     if value.is_empty() || value.starts_with('*') {
         return None;
     }
-    Some(clamp_f32(to_double(value, values), -16384., 16384.) * (4. / 3.))
+    Some(clamp_f32(to_double(value, opts, values), -16384., 16384.) * (4. / 3.))
 }

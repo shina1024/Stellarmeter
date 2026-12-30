@@ -413,3 +413,24 @@ fn textedit_inline_case_is_applied() -> Result<()> {
     assert!(changed);
     Ok(())
 }
+
+#[test]
+fn formula_dollar_variables_use_builtin_values_and_require_whole_numbers() -> Result<()> {
+    let opts = Options::from([
+        ("$skinw".into(), "200".into()),
+        ("inlinesetting".into(), "Size | ($skinw / 10)".into()),
+        ("inlinepattern".into(), "A".into()),
+    ]);
+    let mut inline = Inline::parse(&opts, &Readings::new())?;
+    inline.format("A".into())?;
+    assert_eq!(inline.at(0).unwrap().size, Some(20. * (4. / 3.)));
+
+    let bad_opts = Options::from([
+        ("$skinw".into(), "200px".into()),
+        ("inlinesetting".into(), "Size | ($skinw)".into()),
+    ]);
+    let mut bad = Inline::parse(&bad_opts, &Readings::new())?;
+    bad.format("A".into())?;
+    assert_eq!(bad.at(0).unwrap().size, Some(0.000001));
+    Ok(())
+}
