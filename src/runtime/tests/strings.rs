@@ -222,25 +222,63 @@ fn uptime_supports_windows_integer_formats_and_literal_escapes() -> Result<()> {
 }
 
 #[test]
-fn invalid_format_is_a_load_error() {
-    for format in [
-        "%7",
-        "%10!i!",
-        "%1!.+5i!",
-        "%1!10f!",
-        "%1!900i!",
-        "%2!i",
-        "%4!*d!",
-        "%3!*.*u!",
-        "%1!.999x!",
-        "%1!s!",
-        "%1!n!",
+fn uptime_invalid_formats_load_and_fall_back_like_rainmeter() -> Result<()> {
+    for (format, expected) in [
+        ("%5", ""),
+        ("%6", ""),
+        ("%7", ""),
+        ("%10!i!", ""),
+        ("%1!.+5i!", "+5i"),
+        ("%1!10f!", "f"),
+        ("%2!i", ""),
+        ("%4!*d!", ""),
+        ("%3!*.*u!", ""),
+        ("%1!s!", ""),
+        ("%2!s!", "(null)"),
+        ("%1!n!", "n"),
+        ("%1", ""),
+        ("%2", "(null)"),
+        ("A%0B", "A"),
+        ("A%", ""),
+        ("A%qB", "AqB"),
+        ("%1!4096i!", ""),
     ] {
-        assert!(
-            init(&format!(
-                "[Rainmeter]\n[U]\nMeasure=Uptime\nFormat={format}\n[Label]\nMeter=String"
-            ))
-            .is_err()
+        let skin = init(&format!(
+            "[Rainmeter]\n[U]\nMeasure=Uptime\nSecondsValue=93615\nFormat={format}\n[Label]\nMeter=String\nMeasureName=U"
+        ))?;
+        assert_eq!(
+            skin.measures.values["u"].text.as_deref(),
+            Some(expected),
+            "{format}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn uptime_large_width_precision_and_char_formats_match_rainmeter() -> Result<()> {
+    let wide = init(
+        "[Rainmeter]\n[U]\nMeasure=Uptime\nSecondsValue=93615\nFormat=%1!4095i!\n[Label]\nMeter=String\nMeasureName=U",
+    )?;
+    let text = wide.measures.values["u"].text.as_deref().unwrap();
+    assert_eq!(text.len(), 4095);
+    assert!(text.ends_with("15"));
+    assert_eq!(text.chars().filter(|&c| c == ' ').count(), 4093);
+
+    let precision = init(
+        "[Rainmeter]\n[U]\nMeasure=Uptime\nSecondsValue=93615\nFormat=%1!.999x!\n[Label]\nMeter=String\nMeasureName=U",
+    )?;
+    let text = precision.measures.values["u"].text.as_deref().unwrap();
+    assert_eq!(text.len(), 512);
+    assert!(text.ends_with('f'));
+    assert_eq!(text.chars().filter(|&c| c == '0').count(), 511);
+
+    let char = init(
+        "[Rainmeter]\n[U]\nMeasure=Uptime\nSecondsValue=93615\nFormat=%1!10c!\n[Label]\nMeter=String\nMeasureName=U",
+    )?;
+    let text = char.measures.values["u"].text.as_deref().unwrap();
+    assert_eq!(text.chars().count(), 10);
+    assert!(text.starts_with("         "));
+    assert!(text.ends_with('\u{000F}'));
+    Ok(())
 }
