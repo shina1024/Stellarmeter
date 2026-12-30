@@ -67,7 +67,7 @@ impl Widget {
                 self.field_command(&name, command, window, cx);
             }
         } else {
-            let clipboard = if control && key == "v" {
+            let clipboard = if control && key == "v" && !field.read_only {
                 cx.read_from_clipboard().and_then(|item| item.text())
             } else {
                 None
@@ -106,7 +106,10 @@ impl Widget {
                 }
                 (true, "c" | "x") => {
                     let b = &field.state.buffer;
-                    if !field.password && !b.selection().is_empty() {
+                    if !field.password
+                        && (key == "c" || !field.read_only)
+                        && !b.selection().is_empty()
+                    {
                         cx.write_to_clipboard(ClipboardItem::new_string(
                             b.text[b.selection()].into(),
                         ));
@@ -120,7 +123,7 @@ impl Widget {
                     }
                 }
                 (true, "v") => match clipboard.filter(|s| !s.is_empty()) {
-                    Some(value) => field.replace(None, &value),
+                    Some(value) => field.paste(&value),
                     None => Ok(()),
                 },
                 _ => return,

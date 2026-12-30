@@ -6,9 +6,16 @@ use std::{collections::VecDeque, ops::Range};
 #[derive(Clone, Copy, PartialEq)]
 enum Edit {
     Typing,
-    Backspace,
-    Delete,
+    Deleting,
+    Cut,
+    Paste,
     Separate,
+}
+
+enum Input {
+    Text,
+    Paste,
+    Composition(Option<Range<usize>>),
 }
 
 #[derive(Default)]
@@ -39,7 +46,10 @@ fn truncate(text: &mut String, units: usize) {
 
 impl State {
     fn record(&mut self, next: Buffer, kind: Edit) {
-        if self.buffer.marked.is_none() && (kind == Edit::Separate || self.last != Some(kind)) {
+        let merge = self.last == Some(kind)
+            && matches!(kind, Edit::Typing | Edit::Deleting)
+            && (kind != Edit::Typing || self.buffer.selection().is_empty());
+        if self.buffer.marked.is_none() && !merge {
             if self.undo.len() >= 100 {
                 self.undo.pop_front();
             }
@@ -124,7 +134,7 @@ impl Field {
         if self.pattern == old.pattern {
             self.mask = std::mem::take(&mut old.mask);
         }
-        if old.state.tracking && old.initial != self.initial {
+        if old.state.tracking {
             self.state.submitted = old.state.submitted;
             return;
         }
@@ -133,10 +143,12 @@ impl Field {
         let buffer = &mut self.state.buffer;
         buffer.multiline = self.multiline;
         if text != buffer.text {
+            let caret = buffer.utf16(0..buffer.caret).end;
+            let anchor = buffer.utf16(0..buffer.anchor).end;
             buffer.text = text;
-            buffer.move_caret(buffer.caret, false);
-            self.state.undo.clear();
-            self.state.redo.clear();
+            buffer.caret = buffer.bytes(0..caret).end;
+            buffer.anchor = buffer.bytes(0..anchor).end;
+            buffer.marked = None;
         }
     }
 
@@ -173,6 +185,8 @@ impl Field {
         };
         if let Some((mut prev, trailing)) = from.pop_back() {
             prev.marked = None;
+            prev.multiline = self.multiline;
+            apply_case(&mut prev, self.case);
             to.push_back((std::mem::replace(&mut state.buffer, prev), state.trailing));
             state.trailing = trailing;
             state.submitted = false;
@@ -182,7 +196,11 @@ impl Field {
     }
 
     pub fn replace(&mut self, range: Option<Range<usize>>, input: &str) -> Result<()> {
-        self.insert(range, input, None)
+        self.insert(range, input, Input::Text)
+    }
+
+    pub fn paste(&mut self, input: &str) -> Result<()> {
+        self.insert(None, input, Input::Paste)
     }
 
     pub fn compose(
@@ -191,20 +209,27 @@ impl Field {
         input: &str,
         selected: Option<Range<usize>>,
     ) -> Result<()> {
-        self.insert(range, input, Some(selected))
+        self.insert(range, input, Input::Composition(selected))
     }
 
-    fn insert(
-        &mut self,
-        range: Option<Range<usize>>,
-        input: &str,
-        marked: Option<Option<Range<usize>>>,
-    ) -> Result<()> {
+    fn insert(&mut self, range: Option<Range<usize>>, input: &str, source: Input) -> Result<()> {
         if self.read_only {
             return Ok(());
         }
         let mut next = self.state.buffer.clone();
-        let mut text = self.input_case.apply(self.normalize(input));
+        let mut text = if matches!(source, Input::Paste) {
+            let mut text = input.replace("\r\n", "\n").replace('\r', "\n");
+            if !self.multiline {
+                text.retain(|c| c != '\n');
+            }
+            if text.is_empty() {
+                return Ok(());
+            }
+            text
+        } else {
+            self.normalize(input)
+        };
+        text = self.input_case.apply(text);
         if self.max_length > 0 {
             let span = range
                 .clone()
@@ -215,25 +240,36 @@ impl Field {
                 + next.text[span.end..].encode_utf16().count();
             truncate(&mut text, self.max_length.saturating_sub(kept));
         }
-        if !input.is_empty() && text.is_empty() {
+        if !input.is_empty() && text.is_empty() && !matches!(source, Input::Paste) {
             return Ok(());
         }
-        let kind = if marked.is_none()
-            && next.marked.is_none()
-            && range.is_none()
-            && next.selection().is_empty()
-            && text.chars().count() == 1
-            && text != "\n"
-        {
-            Edit::Typing
-        } else {
-            Edit::Separate
+        let kind = match source {
+            Input::Paste => {
+                let span = next.selection();
+                let end = span.start + text.len();
+                next.text.replace_range(span, &text);
+                next.move_caret(end, false);
+                Edit::Paste
+            }
+            Input::Composition(selected) => {
+                next.compose(range, &text, selected);
+                Edit::Separate
+            }
+            Input::Text => {
+                let typing = next.marked.is_none()
+                    && range.is_none()
+                    && input.chars().count() == 1
+                    && text != "\n";
+                next.replace(range, &text);
+                if input.is_empty() {
+                    Edit::Cut
+                } else if typing {
+                    Edit::Typing
+                } else {
+                    Edit::Separate
+                }
+            }
         };
-        if let Some(selected) = marked {
-            next.compose(range, &text, selected);
-        } else {
-            next.replace(range, &text);
-        }
         self.commit(next, kind)
     }
 
@@ -242,13 +278,6 @@ impl Field {
             return Ok(());
         }
         let mut next = self.state.buffer.clone();
-        let kind = if !next.selection().is_empty() {
-            Edit::Separate
-        } else if backward {
-            Edit::Backspace
-        } else {
-            Edit::Delete
-        };
         if next.selection().is_empty()
             && let Some(byte) = adjacent
         {
@@ -258,23 +287,23 @@ impl Field {
             next.move_caret(byte, true);
         }
         next.delete(backward);
-        self.commit(next, kind)
+        if next.text == self.state.buffer.text {
+            return Ok(());
+        }
+        self.commit(next, Edit::Deleting)
     }
 
     fn commit(&mut self, mut next: Buffer, kind: Edit) -> Result<()> {
-        if !matches!(self.case, Case::Literal) {
-            let convert = |i| self.case.apply(next.text[..i].into()).len();
-            next.anchor = convert(next.anchor);
-            next.caret = convert(next.caret);
-            next.marked = next.marked.map(|r| convert(r.start)..convert(r.end));
-            next.text = self.case.apply(next.text);
-        }
-        if let Some(mask) = self.input_mask()
+        apply_case(&mut next, self.case);
+        if !matches!(kind, Edit::Deleting | Edit::Cut)
+            && let Some(mask) = self.input_mask()
             && !mask.accepts(&next.text)?
         {
             return Ok(());
         }
-        if self.state.buffer.text == next.text {
+        if self.state.buffer.text == next.text
+            && (next.marked.is_some() || self.state.buffer.marked.is_some())
+        {
             self.state.buffer = next;
             self.state.moved();
         } else {
@@ -282,5 +311,18 @@ impl Field {
             self.state.submitted = false;
         }
         Ok(())
+    }
+}
+
+fn apply_case(next: &mut Buffer, case: Case) {
+    if !matches!(case, Case::Literal) {
+        let convert = |i| case.apply(next.text[..i].into()).len();
+        next.anchor = convert(next.anchor);
+        next.caret = convert(next.caret);
+        next.marked = next
+            .marked
+            .as_ref()
+            .map(|r| convert(r.start)..convert(r.end));
+        next.text = case.apply(std::mem::take(&mut next.text));
     }
 }

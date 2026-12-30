@@ -132,13 +132,94 @@ fn field_actions_capture_input_before_clear_and_delay_without_parsing_it_as_comm
 }
 
 #[test]
+fn filtered_edits_allow_deleting_required_separators_and_reject_invalid_replacements() -> Result<()>
+{
+    let mut skin = fixture("InitialText=AB-42\nInputFilter=RegExp\nInputRegExp=[A-Z]{2}-[0-9]{2}")?;
+    let f = entry(&mut skin);
+    f.state.select(2, 0);
+    f.delete(false, Some(3))?;
+    assert_eq!(f.state.buffer.text, "AB42");
+    f.replace(None, "X")?;
+    assert_eq!(f.state.buffer.text, "AB42");
+    f.undo(false);
+    assert_eq!(f.state.buffer.text, "AB-42");
+    f.state.select(2, 1);
+    f.paste("X")?;
+    f.paste("\r\n")?;
+    assert_eq!(f.state.buffer.selection(), 2..3);
+    f.undo(true);
+    assert_eq!(f.state.buffer.text, "AB42");
+    f.replace(None, "-")?;
+    assert_eq!(f.state.buffer.text, "AB-42");
+    f.state.select(2, 1);
+    f.replace(None, "")?;
+    assert_eq!(f.state.buffer.text, "AB42");
+    Ok(())
+}
+
+#[test]
+fn paste_preserves_tabs_normalizes_line_breaks_and_separates_single_character_undo() -> Result<()> {
+    let mut skin = fixture("MultiLine=1\nMaxLength=10")?;
+    let f = entry(&mut skin);
+    f.replace(None, "A")?;
+    f.paste("B")?;
+    f.replace(None, "C")?;
+    f.paste("\tD\r\nE\rF𠮷")?;
+    assert_eq!(f.state.buffer.text, "ABC\tD\nE\nF");
+    for expected in ["ABC", "AB", "A", ""] {
+        f.undo(false);
+        assert_eq!(f.state.buffer.text, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn typing_over_a_selection_and_consecutive_deletions_each_undo_as_one_run() -> Result<()> {
+    let mut skin = fixture("InitialText=abcd")?;
+    let f = entry(&mut skin);
+    f.state.select(1, 2);
+    f.replace(None, "X")?;
+    f.replace(None, "Y")?;
+    f.delete(false, None)?;
+    f.delete(true, None)?;
+    assert_eq!(f.state.buffer.text, "aX");
+    f.undo(false);
+    assert_eq!(f.state.buffer.text, "aXYd");
+    f.undo(false);
+    assert_eq!(f.state.buffer.text, "abcd");
+    assert_eq!(f.state.buffer.selection(), 1..3);
+    Ok(())
+}
+
+#[test]
+fn dynamic_case_changes_keep_the_selection_and_apply_to_undo_snapshots() -> Result<()> {
+    let mut skin = fixture("InitialText=ab\nDynamicVariables=1")?;
+    let f = entry(&mut skin);
+    f.state.select(1, 1);
+    f.replace(None, "c")?;
+    f.state.select(0, 1);
+    skin.execute(
+        "[!SetOption Entry StringCase Upper][!UpdateMeter Entry]",
+        "entry",
+        morning(),
+    )?;
+    let f = entry(&mut skin);
+    assert_eq!(f.state.buffer.text, "AC");
+    assert_eq!(f.state.buffer.selection(), 0..1);
+    f.undo(false);
+    assert_eq!(f.state.buffer.text, "AB");
+    assert_eq!(f.state.buffer.selection(), 1..2);
+    Ok(())
+}
+
+#[test]
 fn partial_mask_rejects_invalid_paste_and_submits_captures() -> Result<()> {
     let mut skin = fixture(
         "InputFilter=RegExp\nInputRegExp=([A-Z]{2})-([0-9]{2})\nInputCase=Upper\nOnSubmitAction=[!SetVariable Code \"[$Input:Match2]/[$Input:Match1]\"]",
     )?;
     let f = entry(&mut skin);
     f.replace(None, "ab-")?;
-    f.replace(None, "3x")?;
+    f.paste("3x")?;
     assert_eq!(f.state.buffer.text, "AB-");
     f.replace(None, "42")?;
     skin.execute("[!TextEdit:Submit Entry]", "other", morning())?;
