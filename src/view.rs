@@ -268,7 +268,7 @@ impl Widget {
             }
             let clip = match &meter.kind {
                 Kind::String(label) => label.wrap || meter.edit.is_some(),
-                Kind::Rotator(_) | Kind::Bitmap(_) | Kind::Shape(_) => false,
+                Kind::Rotator(_) | Kind::Bitmap(_) | Kind::Shape(_) | Kind::Button(_) => false,
                 _ => true,
             };
             let outer = div()
@@ -280,12 +280,17 @@ impl Widget {
                 .bg(paint(meter.fill))
                 .when(clip, |d| d.overflow_hidden());
             let (w, h) = meter.content_size();
+            let (layer_w, layer_h) = if matches!(meter.kind, Kind::Button(_)) {
+                (meter.w, meter.h)
+            } else {
+                (w, h)
+            };
             let mut layer = div()
                 .absolute()
                 .left(px(meter.padding[0]))
                 .top(px(meter.padding[1]))
-                .w(px(w))
-                .h(px(h))
+                .w(px(layer_w))
+                .h(px(layer_h))
                 .when(clip, |d| d.overflow_hidden());
             match &meter.kind {
                 Kind::Solid => {}

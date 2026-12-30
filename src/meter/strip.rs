@@ -1,5 +1,5 @@
 use crate::ini::Options;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use image::{RgbaImage, imageops};
 
 pub(crate) struct Strip {
@@ -11,10 +11,6 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
-    pub fn parse(opts: &Options, key: &str, count: u32) -> Result<Self> {
-        Self::parse_optional(opts, key, count)?.with_context(|| format!("missing {key}"))
-    }
-
     pub fn parse_optional(opts: &Options, key: &str, count: u32) -> Result<Option<Self>> {
         let Some(name) = opts.get(key).filter(|v| !v.is_empty()) else {
             return Ok(None);

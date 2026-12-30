@@ -4,31 +4,48 @@ use crate::{
     raster,
     vector::Brush,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use std::sync::Arc;
 use tiny_skia::Pixmap;
 
 #[derive(Default)]
-pub(super) struct Images([Option<Arc<Pixmap>>; 3]);
+pub(super) struct Images {
+    frames: [Option<Arc<Pixmap>>; 3],
+    active: bool,
+}
 
 impl Images {
     pub(super) fn load(opts: &Options, count: usize) -> Result<Self> {
-        let mut images = Self::default();
         let names = ["primary", "secondary", "both"];
         let key = |prefix: &str| {
             opts.get(&format!("{prefix}image"))
                 .filter(|s| !s.trim().is_empty())
         };
         if names.iter().all(|prefix| key(prefix).is_none()) {
-            return Ok(images);
+            return Ok(Self {
+                frames: [None, None, None],
+                active: true,
+            });
         }
-        for (i, prefix) in names
-            .iter()
-            .take(if count == 1 { 1 } else { 3 })
-            .enumerate()
+        if count > 1
+            && key("primary").is_some()
+            && (key("secondary").is_none() || key("both").is_none())
         {
-            let name =
-                key(prefix).with_context(|| format!("expected {prefix} image for histogram"))?;
+            crate::debug::push_log(
+                "Warning",
+                "Histogram",
+                "SecondaryImage and BothImage not defined",
+            );
+            return Ok(Self::default());
+        }
+        let mut images = Self {
+            frames: [None, None, None],
+            active: true,
+        };
+        for (i, prefix) in names.iter().enumerate() {
+            let Some(name) = key(prefix) else {
+                continue;
+            };
             let settings = opts
                 .iter()
                 .filter_map(|(key, value)| {
@@ -37,28 +54,26 @@ impl Images {
                 })
                 .collect();
             let path = picture::path(&settings, name);
-            let pixels = raster::load(&path, &settings)
-                .with_context(|| format!("loading {prefix} histogram image"))?;
-            let (w, h) = pixels.dimensions();
-            if let Some(first) = &images.0[0] {
-                ensure!(
-                    (first.width(), first.height()) == (w, h),
-                    "histogram images must have the same dimensions"
-                );
-            }
-            images.0[i] = Some(Arc::new(raster::pixmap(pixels)?));
+            let Some(pixels) = picture::load_optional(&path, &settings)? else {
+                return Ok(Self::default());
+            };
+            images.frames[i] = Some(Arc::new(raster::pixmap(pixels)?));
         }
         Ok(images)
     }
 
+    pub(super) fn active(&self) -> bool {
+        self.active
+    }
+
     pub(super) fn size(&self) -> Option<(f32, f32)> {
-        self.0[0]
+        self.frames[0]
             .as_ref()
             .map(|p| (p.width() as f32, p.height() as f32))
     }
 
     pub(super) fn brush(&self, index: usize, fallback: Fill) -> Brush {
-        self.0[index]
+        self.frames[index]
             .as_ref()
             .map_or_else(|| fallback.into(), |p| Brush::Image(p.clone()))
     }

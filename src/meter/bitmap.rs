@@ -15,7 +15,7 @@ struct Transition {
 }
 
 pub struct Bitmap {
-    pub(crate) strip: Strip,
+    pub(crate) strip: Option<Strip>,
     displayed: Vec<u32>,
     key: String,
     stride: u32,
@@ -50,7 +50,7 @@ impl Bitmap {
             transitions >= 0 && transitions < count,
             "invalid BitmapFrames or BitmapTransitionFrames"
         );
-        let strip = Strip::parse(opts, "bitmapimage", count as u32)?;
+        let strip = Strip::parse_optional(opts, "bitmapimage", count as u32)?;
         let extend = crate::section::enabled(opts, "bitmapextend");
         let zero = crate::section::enabled(opts, "bitmapzeroframe");
         let digits = integer("bitmapdigits", 0)?;
@@ -64,18 +64,20 @@ impl Bitmap {
             Some("center") => Align::Center,
             _ => Align::Left,
         };
-        let extra = ((digits - 1) * separation).max(0);
-        let extent = |length: u32| (length as i32 * digits.max(1) + extra) as f32;
-        *w = if extend && !strip.vertical {
-            extent(strip.w)
-        } else {
-            strip.w as f32
-        };
-        *h = if extend && strip.vertical {
-            extent(strip.h)
-        } else {
-            strip.h as f32
-        };
+        if let Some(strip) = &strip {
+            let extra = ((digits - 1) * separation).max(0);
+            let extent = |length: u32| (length as i32 * digits.max(1) + extra) as f32;
+            *w = if extend && !strip.vertical {
+                extent(strip.w)
+            } else {
+                strip.w as f32
+            };
+            *h = if extend && strip.vertical {
+                extent(strip.h)
+            } else {
+                strip.h as f32
+            };
+        }
         ensure!(*w <= 16384. && *h <= 16384., "invalid bitmap size");
         Ok(Self {
             strip,
@@ -95,14 +97,17 @@ impl Bitmap {
     }
 
     fn frames(&self, value: f64) -> Vec<u32> {
-        let count = self.strip.count / self.stride;
+        let Some(strip) = &self.strip else {
+            return Vec::new();
+        };
+        let count = strip.count / self.stride;
         if !self.extend {
             let scale = if self.zero { count - 1 } else { count };
             let frame = (value.clamp(0., 1.) * f64::from(scale)) as u32;
             return vec![frame.min(count - 1) * self.stride];
         }
         let mut number = (value as i64).max(0) as u64;
-        let total = u64::from(self.strip.count);
+        let total = u64::from(strip.count);
         let real_frames = u64::from(count);
         let digits = if self.digits > 0 {
             self.digits as usize
@@ -128,6 +133,9 @@ impl Bitmap {
     }
 
     pub fn update(&mut self, readings: &Readings) -> Result<bool> {
+        if self.strip.is_none() {
+            return Ok(false);
+        }
         let reading = &readings[&self.key];
         let target = self.frames(if self.extend {
             reading.value
@@ -154,6 +162,11 @@ impl Bitmap {
     }
 
     pub fn animate(&mut self, now: Instant, interval: u32) -> Result<bool> {
+        let Some(strip) = &self.strip else {
+            self.transition = None;
+            return Ok(false);
+        };
+        let count = strip.count as i32;
         let Some(transition) = &mut self.transition else {
             return Ok(false);
         };
@@ -168,7 +181,6 @@ impl Bitmap {
         if !final_frame {
             for (frame, &from) in indices.iter_mut().zip(&transition.from) {
                 let delta = *frame as i32 - from as i32;
-                let count = self.strip.count as i32;
                 let distance = if self.extend {
                     delta.rem_euclid(count)
                 } else {
@@ -185,18 +197,30 @@ impl Bitmap {
     }
 
     pub(crate) fn positions(&self) -> impl Iterator<Item = (f32, u32)> + '_ {
-        let advance = self.strip.w as i32 + self.separation;
+        let available = self.strip.is_some();
+        let advance = self
+            .strip
+            .as_ref()
+            .map_or(0, |strip| strip.w as i32 + self.separation);
         let end = advance * (self.displayed.len() as i32 - 1);
-        self.displayed.iter().enumerate().map(move |(i, &frame)| {
-            (
-                self.offset + (end.max(0) - i as i32 * advance) as f32,
-                frame,
-            )
-        })
+        self.displayed
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &frame)| {
+                available.then_some((
+                    self.offset + (end.max(0) - i as i32 * advance) as f32,
+                    frame,
+                ))
+            })
     }
 
     fn paint(&mut self, frames: &[u32]) -> Result<()> {
-        let advance = self.strip.w as i32 + self.separation;
+        let Some(strip) = &self.strip else {
+            self.displayed.clear();
+            self.image = None;
+            return Ok(());
+        };
+        let advance = strip.w as i32 + self.separation;
         let len = frames.len() as i32;
         let start = if self.extend {
             match self.align {
@@ -209,18 +233,18 @@ impl Bitmap {
         };
         let end = advance * (len - 1);
         self.offset = (start + end.min(0)) as f32;
-        let width = self.strip.w + end.unsigned_abs();
-        raster::check_size(width, self.strip.h)?;
+        let width = strip.w + end.unsigned_abs();
+        raster::check_size(width, strip.h)?;
         self.displayed.clear();
         self.displayed.extend_from_slice(frames);
         let pixels = if frames.len() == 1 {
-            self.strip.frame(frames[0])
+            strip.frame(frames[0])
         } else {
-            let mut pixels = RgbaImage::new(width, self.strip.h);
+            let mut pixels = RgbaImage::new(width, strip.h);
             for (x, frame) in self.positions() {
                 imageops::overlay(
                     &mut pixels,
-                    &self.strip.frame(frame),
+                    &strip.frame(frame),
                     (x - self.offset) as i64,
                     0,
                 );

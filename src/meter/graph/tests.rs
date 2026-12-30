@@ -314,13 +314,52 @@ fn histogram_uses_cropped_image_dimensions_and_prefixed_filters() -> Result<()> 
 }
 
 #[test]
-fn paired_histogram_rejects_missing_or_mismatched_images() -> Result<()> {
+fn missing_or_incomplete_histogram_images_disable_drawing_without_failing() -> Result<()> {
+    use crate::{measure::Clock, meter::Kind, skin::Skin};
+    use chrono::{Local, Locale};
     let dir = tempfile::tempdir()?;
     texture(dir.path(), "first.png", 45, 4, 4)?;
     texture(dir.path(), "other.png", 84, 3, 4)?;
     let base = dir.path().display();
-    let raw = format!("PrimaryImage={base}/first.png\nSecondaryImage={base}/first.png");
-    assert!(graph(true, &raw).is_err());
-    assert!(graph(true, &format!("{raw}\nBothImage={base}/other.png")).is_err());
+
+    let (mut incomplete, values) = graph(
+        true,
+        &format!("PrimaryImage={base}/first.png\nSecondaryImage={base}/first.png"),
+    )?;
+    assert_eq!(incomplete.image_size(), None);
+    incomplete.update(&values, (4., 4.))?;
+    assert!(incomplete.drawing.meshes.is_empty());
+
+    let (mut missing, values) = graph(true, &format!("PrimaryImage={base}/missing.png"))?;
+    assert_eq!(missing.image_size(), None);
+    missing.update(&values, (10., 10.))?;
+    assert!(missing.drawing.meshes.is_empty());
+
+    let (mut mismatched, values) = graph(
+        true,
+        &format!(
+            "PrimaryImage={base}/first.png\nSecondaryImage={base}/other.png\nBothImage={base}/first.png"
+        ),
+    )?;
+    assert_eq!(mismatched.image_size(), Some((4., 4.)));
+    mismatched.update(&values, (4., 4.))?;
+    assert!(!mismatched.drawing.meshes.is_empty());
+
+    let path = dir.path().join("histogram.ini");
+    std::fs::write(
+        &path,
+        b"[Rainmeter]\nUpdate=-1\n[Data]\nMeasure=Calc\nFormula=100\n[Meter]\nMeter=Histogram\nMeasureName=Data\nPrimaryImage=missing.png",
+    )?;
+    let mut skin = Skin::load(&path)?;
+    skin.tick(Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    })?;
+    let meter = &skin.layers[0].meter;
+    assert_eq!((meter.w, meter.h), (0., 0.));
+    let Kind::Graph(histogram) = &meter.kind else {
+        unreachable!()
+    };
+    assert!(histogram.drawing.meshes.is_empty());
     Ok(())
 }

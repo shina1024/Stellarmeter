@@ -194,10 +194,17 @@ impl Graph {
         matrix: Transform,
         origin: (f32, f32),
     ) -> Result<()> {
-        ensure!(
-            (1.0..=16384.).contains(&w) && (1.0..=16384.).contains(&h),
-            "invalid graph dimensions"
-        );
+        if matches!(&self.kind, GraphKind::Histogram { images, .. } if !images.active())
+            || w < 1.
+            || h < 1.
+        {
+            self.drawing = Arc::new(Drawing {
+                anti_alias: self.anti_alias,
+                ..Drawing::default()
+            });
+            return Ok(());
+        }
+        ensure!(w <= 16384. && h <= 16384., "invalid graph dimensions");
         let size = if self.horizontal {
             h as usize
         } else {

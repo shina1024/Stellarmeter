@@ -194,7 +194,7 @@ impl Painter<'_> {
             }
             Kind::Button(button) => {
                 if let Some(frame) = button.image() {
-                    image(target, frame, rect, Some(&Fit::Fill), matrix)?;
+                    image(target, frame, [x, y, m.w, m.h], Some(&Fit::Fill), matrix)?;
                 }
             }
             Kind::Image(pic) => {

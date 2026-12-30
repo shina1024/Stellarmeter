@@ -204,9 +204,11 @@ impl Meter {
                     | Kind::Shape(_)
                     | Kind::Bar(_)
                     | Kind::Button(_)
+                    | Kind::Bitmap(_)
                     | Kind::Image(_)
                     | Kind::Rotator(_)
                     | Kind::Svg(_)
+                    | Kind::Graph(_)
             )
         {
             ensure!(

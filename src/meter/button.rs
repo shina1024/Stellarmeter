@@ -83,7 +83,8 @@ impl Button {
         if !(0.0..strip.w as f32).contains(&x) || !(0.0..strip.h as f32).contains(&y) {
             return false;
         }
-        strip.pixels[(x as u32, y as u32)][3] != 0
+        let (origin_x, origin_y) = strip.origin(self.index());
+        strip.pixels[(origin_x + x as u32, origin_y + y as u32)][3] != 0
     }
 
     pub fn pointer(&mut self, event: ButtonEvent, x: f32, y: f32) -> (bool, bool) {
@@ -167,6 +168,27 @@ mod tests {
             assert_eq!(button.pointer(ButtonEvent::Up, -1., -1.), (true, true));
             assert_eq!(button.pointer(ButtonEvent::Move, 13., 0.), (true, false));
             assert_eq!(button.pointer(ButtonEvent::Down, 13., 0.), (false, false));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hit_testing_uses_the_current_button_frame_alpha() -> Result<()> {
+        for vertical in [false, true] {
+            let (w, h) = if vertical { (5, 12) } else { (15, 4) };
+            let sheet = RgbaImage::from_fn(w, h, |x, y| {
+                let (frame, local_x) = if vertical { (y / 4, x) } else { (x / 5, x % 5) };
+                let transparent = (frame == 1 && local_x == 0) || (frame == 2 && local_x == 4);
+                Rgba([0, 0, 0, if transparent { 0 } else { 255 }])
+            });
+            let strip = Strip::new(sheet, 3)?;
+            let bounds = (strip.w as f32, strip.h as f32);
+            let mut button = Button::new(Some(strip), [0.; 4], bounds);
+            assert!(button.hit(0., 0.));
+            assert_eq!(button.pointer(ButtonEvent::Move, 0., 0.), (true, false));
+            assert!(!button.hit(4., 0.));
+            assert_eq!(button.pointer(ButtonEvent::Down, 0., 0.), (true, false));
+            assert!(!button.hit(0., 0.));
         }
         Ok(())
     }

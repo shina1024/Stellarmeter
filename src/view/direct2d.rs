@@ -583,12 +583,13 @@ impl Canvas<'_> {
                 }
             }
             Kind::Bitmap(bitmap) => {
-                let strip = &bitmap.strip;
-                self.strip(
-                    strip,
-                    [rect[0], rect[1], strip.w as f32, strip.h as f32],
-                    bitmap.positions(),
-                )?;
+                if let Some(strip) = &bitmap.strip {
+                    self.strip(
+                        strip,
+                        [rect[0], rect[1], strip.w as f32, strip.h as f32],
+                        bitmap.positions(),
+                    )?;
+                }
             }
             Kind::Rotator(hand) => {
                 if let (Some(angle), Some(pixels)) = (hand.angle, hand.pixels.as_ref()) {

@@ -50,6 +50,7 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
                 size.height.0 as f32,
             )?
         }
+        Kind::Button(button) if button.image().is_some() => Rect::from_xywh(x, y, m.w, m.h)?,
         _ => Rect::from_xywh(x, y, w, h)?,
     };
     let content = content.transform(m.content_matrix())?;
@@ -59,4 +60,30 @@ pub(super) fn bounds(layer: &Layer, window: [f32; 2]) -> Option<IntRect> {
     };
     let viewport = Rect::from_xywh(0., 0., window[0], window[1])?;
     visual.outset(1., 1.)?.intersect(&viewport)?.round_out()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ini::Ini, skin::Skin};
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn padded_button_bounds_include_rainmeter_full_meter_draw_extent() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("frames.png");
+        RgbaImage::from_pixel(12, 4, Rgba([255, 0, 0, 255])).save(&path)?;
+        let ini = Ini::parse(
+            format!(
+                "[Button]\nMeter=Button\nButtonImage={}\nPadding=2,2,2,2",
+                path.display()
+            )
+            .as_bytes(),
+        )?;
+        let skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        let rect = bounds(&skin.layers[0], [32., 32.]).unwrap();
+        assert!(rect.x() + rect.width() as i32 >= 11);
+        assert!(rect.y() + rect.height() as i32 >= 11);
+        Ok(())
+    }
 }

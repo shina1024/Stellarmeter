@@ -175,3 +175,49 @@ fn bitmap_strips_ignore_crop_and_rotate_like_rainmeter() -> Result<()> {
     assert_eq!((w, h), (10., 12.));
     Ok(())
 }
+
+#[test]
+fn missing_or_empty_bitmap_images_keep_configured_size_and_do_not_draw() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let readings = Readings::from([("test".into(), Reading::default())]);
+    for raw in [
+        String::new(),
+        format!(
+            "BitmapImage=missing.png\nImagePath={}",
+            dir.path().display()
+        ),
+    ] {
+        let ini = crate::ini::Ini::parse(format!("[Bitmap]\nMeasureName=Test\n{raw}").as_bytes())?;
+        let opts = ini.section("bitmap")?;
+        let (mut w, mut h) = (12., 20.);
+        let mut bitmap = Bitmap::parse(opts, &readings, &mut w, &mut h)?;
+        assert_eq!((w, h), (12., 20.));
+        assert!(bitmap.strip.is_none());
+        assert!(bitmap.image.is_none());
+        assert!(!bitmap.update(&readings)?);
+        assert!(bitmap.image.is_none());
+    }
+
+    let opts = Options::from([
+        ("meter".into(), "Bitmap".into()),
+        ("measurename".into(), "Test".into()),
+    ]);
+    let meter = crate::meter::Meter::parse(&opts, None, &readings)?;
+    assert_eq!((meter.w, meter.h), (0., 0.));
+
+    let opts = Options::from([
+        ("meter".into(), "Bitmap".into()),
+        ("measurename".into(), "Test".into()),
+        ("w".into(), "12".into()),
+        ("h".into(), "20".into()),
+        ("padding".into(), "1,2,3,4".into()),
+        ("bitmapimage".into(), "missing.png".into()),
+        (
+            "imagepath".into(),
+            dir.path().to_string_lossy().into_owned(),
+        ),
+    ]);
+    let meter = crate::meter::Meter::parse(&opts, None, &readings)?;
+    assert_eq!((meter.w, meter.h), (16., 26.));
+    Ok(())
+}
