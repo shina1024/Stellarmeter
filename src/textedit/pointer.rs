@@ -98,6 +98,7 @@ impl Widget {
                 if let Some(field) = self.active_field_mut() {
                     field.state.buffer.move_caret(range.start, false);
                     field.state.buffer.move_caret(range.end, true);
+                    field.state.trailing = true;
                     field.state.moved();
                 }
                 self.field_edited(window, cx);
@@ -121,10 +122,11 @@ impl Widget {
     }
 
     fn place_field_caret(&mut self, index: usize, at: Point<Pixels>, extend: bool) {
-        if let Some(byte) = self.field_byte_at(index, at)
+        if let Some((byte, trailing)) = self.field_byte_at(index, at)
             && let Some(field) = &mut self.skin.layers[index].meter.edit
         {
             field.state.buffer.move_caret(byte, extend);
+            field.state.trailing = trailing;
             field.state.moved();
         }
     }

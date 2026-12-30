@@ -166,26 +166,36 @@ impl TextLayout {
         if end { row.end() } else { row.start() }
     }
 
-    pub fn vertical(&self, index: usize, lines: isize) -> usize {
+    pub fn adjacent(&self, field: &Field, left: bool) -> Option<usize> {
+        self.native.as_ref()?.adjacent(field, left).ok()
+    }
+
+    pub fn vertical(&self, field: &Field, down: bool) -> (usize, bool) {
+        if let Some(layout) = &self.native
+            && let Ok(hit) = layout.vertical(field, down)
+        {
+            return hit;
+        }
+        let index = field.display_index(field.state.buffer.caret);
         let current = self.row_at(index);
         let target = current
-            .saturating_add_signed(lines)
+            .saturating_add_signed(if down { 1 } else { -1 })
             .min(self.pass.rows.len() - 1);
         let row = &self.pass.rows[current];
         let next = &self.pass.rows[target];
         let x = row.x(index) + aligned(row, self.align, self.pass.width)
             - aligned(next, self.align, self.pass.width);
-        next.closest(x)
+        (field.buffer_index(next.closest(x)), false)
     }
 
-    pub fn hit(&self, point: Point<Pixels>, field: &Field) -> usize {
+    pub fn hit(&self, point: Point<Pixels>, field: &Field) -> (usize, bool) {
         let local = point - self.rect.origin;
         if let Some(layout) = &self.native
-            && let Ok(units) = layout.hit(local.x.into(), local.y.into())
+            && let Ok(hit) = layout.hit(field, local.x.into(), local.y.into())
         {
-            return field.state.buffer.bytes(units..units).start;
+            return hit;
         }
-        field.buffer_index(self.fallback_hit(point))
+        (field.buffer_index(self.fallback_hit(point)), false)
     }
 
     fn fallback_hit(&self, point: Point<Pixels>) -> usize {

@@ -1,6 +1,21 @@
 use super::State;
 
 impl super::Field {
+    pub fn horizontal_target(&self, left: bool, word: bool) -> Option<usize> {
+        let buffer = &self.state.buffer;
+        let pos = buffer.caret;
+        if self.password {
+            Some(match (word, left) {
+                (true, true) => 0,
+                (true, false) => buffer.text.len(),
+                (false, true) => buffer.text.floor_char_boundary(pos.saturating_sub(1)),
+                (false, false) => buffer.text.ceil_char_boundary(pos + 1),
+            })
+        } else {
+            word.then(|| self.state.boundary(pos, left))
+        }
+    }
+
     pub fn select_word(&mut self) {
         if self.password {
             self.state.select(0, usize::MAX);
@@ -21,13 +36,15 @@ fn class(c: char) -> u8 {
 }
 
 impl State {
-    pub fn navigate(&mut self, left: bool, extend: bool, word: bool) {
-        if word {
-            let index = self.boundary(self.buffer.caret, left);
+    pub fn navigate(&mut self, left: bool, extend: bool, target: Option<usize>) {
+        if let Some(index) = target
+            && (extend || self.buffer.selection().is_empty())
+        {
             self.buffer.move_caret(index, extend);
         } else {
             self.buffer.navigate(left, extend);
         }
+        self.trailing = !left;
         self.moved();
     }
 
@@ -63,6 +80,7 @@ impl State {
         }
         self.buffer.move_caret(start, false);
         self.buffer.move_caret(end, true);
+        self.trailing = true;
         self.moved();
     }
 

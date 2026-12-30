@@ -25,7 +25,11 @@ impl Widget {
         Some(meter.content_matrix().post_scale(zoom, zoom))
     }
 
-    pub(super) fn field_byte_at(&self, index: usize, position: Point<Pixels>) -> Option<usize> {
+    pub(super) fn field_byte_at(
+        &self,
+        index: usize,
+        position: Point<Pixels>,
+    ) -> Option<(usize, bool)> {
         let mut local = tiny_skia::Point::from_xy(position.x.into(), position.y.into());
         self.field_transform(index)?.invert()?.map_point(&mut local);
         let layer = self.skin.layers.get(index)?;
@@ -127,7 +131,7 @@ impl EntityInputHandler for Widget {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let field = self.active_field()?;
-        let byte = self.field_byte_at(self.skin.focused?, position)?;
+        let (byte, _) = self.field_byte_at(self.skin.focused?, position)?;
         Some(field.state.buffer.utf16(0..byte).end)
     }
 }

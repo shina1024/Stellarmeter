@@ -16,21 +16,41 @@ impl Widget {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
-        let shown = field.display_index(field.state.buffer.caret);
-        let navigation = self.field_layout().and_then(|layout| match key {
-            "up" | "down" | "pageup" | "pagedown" => {
-                let lines = if key.starts_with("page") {
-                    (f32::from(layout.rect.size.height) / f32::from(layout.caret.size.height))
-                        .floor()
-                        .max(1.) as isize
-                } else {
-                    1
-                };
-                Some(layout.vertical(shown, if key.ends_with("up") { -lines } else { lines }))
+        let (control, key) = match (mods.control, mods.shift, key) {
+            (true, _, "insert") => (true, "c"),
+            (false, true, "insert") => (true, "v"),
+            (_, true, "delete") => (true, "x"),
+            _ => (mods.control, key),
+        };
+        let adjacent = match key {
+            "left" | "right" | "backspace" | "delete" => {
+                let left = matches!(key, "left" | "backspace");
+                field
+                    .horizontal_target(left, control)
+                    .or_else(|| self.field_layout()?.adjacent(field, left))
             }
-            "home" | "end" if !mods.control => Some(layout.row_edge(shown, key == "end")),
             _ => None,
-        });
+        };
+        let navigation = match key {
+            "up" | "down" => self
+                .field_layout()
+                .map(|layout| layout.vertical(field, key == "down")),
+            "home" | "end" => {
+                let range = if control {
+                    Some(0..field.state.buffer.text.len())
+                } else {
+                    self.field_layout().map(|layout| layout.line_range(field))
+                };
+                range.map(|r| {
+                    if key == "end" {
+                        (r.end, true)
+                    } else {
+                        (r.start, false)
+                    }
+                })
+            }
+            _ => None,
+        };
         let command = match (mods.control, key) {
             (false, "enter")
                 if field.newline_allowed() && (!field.submit_on_enter || mods.shift) =>
@@ -47,7 +67,7 @@ impl Widget {
                 self.field_command(&name, command, window, cx);
             }
         } else {
-            let clipboard = if mods.control && key == "v" {
+            let clipboard = if control && key == "v" {
                 cx.read_from_clipboard().and_then(|item| item.text())
             } else {
                 None
@@ -55,7 +75,7 @@ impl Widget {
             let Some(field) = self.active_field_mut() else {
                 return;
             };
-            let result = match (mods.control, key) {
+            let result = match (control, key) {
                 (false, "enter") => {
                     if field.newline_allowed() {
                         field.replace(None, "\n")
@@ -63,33 +83,15 @@ impl Widget {
                         Ok(())
                     }
                 }
-                (false, "backspace" | "delete") => field.delete(key == "backspace"),
-                (true, "backspace" | "delete") => {
-                    if !field.read_only && field.state.buffer.selection().is_empty() {
-                        field.state.navigate(key == "backspace", true, true);
-                    }
-                    field.delete(key == "backspace")
-                }
+                (_, "backspace" | "delete") => field.delete(key == "backspace", adjacent),
                 (_, "left" | "right") => {
-                    field
-                        .state
-                        .navigate(key == "left", mods.shift, mods.control);
+                    field.state.navigate(key == "left", mods.shift, adjacent);
                     Ok(())
                 }
-                (true, "home" | "end") => {
-                    let i = if key == "home" {
-                        0
-                    } else {
-                        field.state.buffer.text.len()
-                    };
-                    field.state.buffer.move_caret(i, mods.shift);
-                    field.state.moved();
-                    Ok(())
-                }
-                (_, "home" | "end" | "up" | "down" | "pageup" | "pagedown") => {
-                    if let Some(index) = navigation {
-                        let byte = field.buffer_index(index);
+                (_, "home" | "end" | "up" | "down") => {
+                    if let Some((byte, trailing)) = navigation {
                         field.state.buffer.move_caret(byte, mods.shift);
+                        field.state.trailing = trailing;
                         field.state.moved();
                     }
                     Ok(())

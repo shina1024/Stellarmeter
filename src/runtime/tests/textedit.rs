@@ -25,6 +25,30 @@ fn accurate_text_formula_enables_edit_actions_in_the_skin_and_ini() -> Result<()
 }
 
 #[test]
+fn masked_arrows_step_over_scalars_and_ctrl_arrows_collapse_selections_first() -> Result<()> {
+    let mut skin = fixture("Password=1")?;
+    let field = entry(&mut skin);
+    field.set_text("A𠮷e\u{301} word", true);
+    field.state.select(1, 0);
+    assert_eq!(field.horizontal_target(false, false), Some("A𠮷".len()));
+    field.state.select(5, 0);
+    field.delete(true, field.horizontal_target(true, false))?;
+    assert_eq!(field.state.buffer.text, "A𠮷e word");
+    field.state.select(1, 2);
+    let target = field.horizontal_target(true, true);
+    assert_eq!(target, Some(0));
+    field.state.navigate(true, false, target);
+    assert_eq!(field.state.buffer.caret, 1);
+    assert!(!field.state.trailing);
+    field.replace(None, "x")?;
+    field.undo(false);
+    assert!(!field.state.trailing);
+    field.undo(true);
+    assert!(field.state.trailing);
+    Ok(())
+}
+
+#[test]
 fn password_mask_follows_font_changes_and_preserves_utf16_offsets() -> Result<()> {
     let mut skin = fixture("InitialText=A𠮷B\nPassword=1\nFontFace=Stellarmeter Missing Face")?;
     assert_eq!(skin.layers[0].text, "****");
@@ -201,7 +225,7 @@ fn read_only_accepts_bangs_but_only_displays_placeholder_when_empty() -> Result<
     )?;
     let f = entry(&mut skin);
     f.replace(None, "ignored")?;
-    f.delete(true)?;
+    f.delete(true, None)?;
     f.undo(false);
     assert_eq!(f.state.buffer.text, "two words");
     Ok(())

@@ -67,7 +67,7 @@ impl Overlay<'_> {
         let before = &buffer.text[..index];
         let mut pos = before.encode_utf16().count() as u32;
         let trailing = pos > 0
-            && (index == buffer.text.len() || index > buffer.anchor)
+            && (index == buffer.text.len() || (index == buffer.caret && self.field.state.trailing))
             && (self.field.password || !before.ends_with(['\r', '\n']));
         let mut metrics = DWRITE_HIT_TEST_METRICS::default();
         let (mut x, mut y) = (0., 0.);
@@ -234,7 +234,38 @@ impl EditLayout {
         Ok(buffer.text.len()..buffer.text.len())
     }
 
-    pub(in crate::view) fn hit(&self, x: f32, y: f32) -> Result<usize> {
+    pub(in crate::view) fn adjacent(&self, field: &Field, left: bool) -> Result<usize> {
+        let buffer = &field.state.buffer;
+        if (left && buffer.caret == 0) || (!left && buffer.caret == buffer.text.len()) {
+            return Ok(buffer.caret);
+        }
+        let pos = buffer.text[..buffer.caret].encode_utf16().count() as u32;
+        let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+        let (mut x, mut y) = (0., 0.);
+        unsafe {
+            self.layout.HitTestTextPosition(
+                pos - u32::from(left),
+                false,
+                &mut x,
+                &mut y,
+                &mut metrics,
+            )?;
+        }
+        let target = if left {
+            metrics.textPosition.min(pos - 1)
+        } else {
+            (metrics.textPosition + metrics.length).max(pos + 1)
+        } as usize;
+        Ok(buffer.bytes(target..target).start)
+    }
+
+    pub(in crate::view) fn vertical(&self, field: &Field, down: bool) -> Result<(usize, bool)> {
+        let caret = field.state.buffer.caret;
+        let [x, y, _, height] = self.bounds(field, caret..caret)?;
+        self.hit(field, x, y + height * if down { 1.5 } else { -0.5 })
+    }
+
+    pub(in crate::view) fn hit(&self, field: &Field, x: f32, y: f32) -> Result<(usize, bool)> {
         let mut trailing = Default::default();
         let mut inside = Default::default();
         let mut metrics = DWRITE_HIT_TEST_METRICS::default();
@@ -252,7 +283,11 @@ impl EditLayout {
         } else {
             0
         };
-        Ok((metrics.textPosition + end) as usize)
+        let units = (metrics.textPosition + end) as usize;
+        Ok((
+            field.state.buffer.bytes(units..units).start,
+            trailing.as_bool(),
+        ))
     }
 }
 
@@ -285,7 +320,7 @@ mod tests {
             }
             let scroll = field.state.take_scroll();
             let layout = EditLayout::new(label, &field.display(), field, 265., 72., &scroll)?;
-            let index = layout.hit(0., 12.)?;
+            let (index, _) = layout.hit(field, 0., 12.)?;
             assert_eq!(index, field.state.buffer.text.find(line).unwrap());
         }
         Ok(())
@@ -310,6 +345,37 @@ mod tests {
         assert_eq!(&text[layout.line_range(field)?], "Hello Winter 123");
         field.state.select(20, 0);
         assert_eq!(&text[layout.line_range(field)?], "Second line has many ");
+        let end = layout.line_range(field)?.end;
+        field.state.navigate(false, false, Some(end));
+        let trailing = layout.bounds(field, end..end)?;
+        let (below, _) = layout.vertical(field, true)?;
+        assert!(below > end);
+        field.state.navigate(true, false, Some(end));
+        let leading = layout.bounds(field, end..end)?;
+        assert!(leading[1] > trailing[1]);
+        assert!(leading[0] < trailing[0]);
+        assert_eq!(layout.vertical(field, false)?.0, "Hello Winter 123\n".len());
+        Ok(())
+    }
+
+    #[test]
+    fn arrows_and_deletion_follow_directwrite_clusters() -> Result<()> {
+        let ini = Ini::parse(b"[Rainmeter]\nAccurateText=1\n[Entry]\nMeter=TextEdit\nW=290\nH=52\nFontFace=Segoe UI\nFontSize=20")?;
+        let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+        let meter = &mut skin.layers[0].meter;
+        let Kind::String(label) = &meter.kind else {
+            unreachable!()
+        };
+        let field = meter.edit.as_mut().unwrap();
+        field.set_text("e\u{301}𠮷A", true);
+        let layout = EditLayout::new(label, &field.display(), field, 290., 52., &[])?;
+        field.state.select(0, 0);
+        let next = layout.adjacent(field, false)?;
+        assert_eq!(next, "e\u{301}".len());
+        field.state.navigate(false, false, Some(next));
+        assert_eq!(layout.adjacent(field, false)?, "e\u{301}𠮷".len());
+        field.delete(true, Some(layout.adjacent(field, true)?))?;
+        assert_eq!(field.state.buffer.text, "𠮷A");
         Ok(())
     }
 
@@ -329,7 +395,7 @@ mod tests {
         let text = field.display();
         let layout = EditLayout::new(label, &text, field, 110., 45., &[])?;
         assert!(layout.offset[0] > 0.);
-        assert_eq!(layout.hit(109., 10.)?, text.encode_utf16().count());
+        assert_eq!(layout.hit(field, 109., 10.)?.0, text.len());
         let [x, y, _, h] = layout.bounds(field, text.len()..text.len())?;
         assert!((x - 109.).abs() < 0.001);
         assert!(y <= 0. && h > 20.);
@@ -341,7 +407,7 @@ mod tests {
         field.state.select(0, 0);
         let start = EditLayout::new(label, &text, field, 110., 45., &[])?;
         assert_eq!(start.offset, [0., 0.]);
-        assert_eq!(start.hit(0., 10.)?, 0);
+        assert_eq!(start.hit(field, 0., 10.)?.0, 0);
         Ok(())
     }
 }

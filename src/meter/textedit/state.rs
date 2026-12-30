@@ -20,8 +20,9 @@ pub struct State {
     pub scroll_x: f32,
     pub scroll_y: f32,
     pub reveal: bool,
-    undo: VecDeque<Buffer>,
-    redo: VecDeque<Buffer>,
+    pub trailing: bool,
+    undo: VecDeque<(Buffer, bool)>,
+    redo: VecDeque<(Buffer, bool)>,
     last: Option<Edit>,
 }
 
@@ -42,10 +43,12 @@ impl State {
             if self.undo.len() >= 100 {
                 self.undo.pop_front();
             }
-            self.undo.push_back(std::mem::take(&mut self.buffer));
+            self.undo
+                .push_back((std::mem::take(&mut self.buffer), self.trailing));
         }
         self.redo.clear();
         self.buffer = next;
+        self.trailing = true;
         self.tracking = false;
         self.reveal = true;
         self.last = Some(kind);
@@ -84,6 +87,7 @@ impl State {
         let bytes = self.buffer.bytes(start..start.saturating_add(len));
         self.buffer.move_caret(bytes.start, false);
         self.buffer.move_caret(bytes.end, true);
+        self.trailing = true;
         self.moved();
     }
 }
@@ -167,9 +171,10 @@ impl Field {
         } else {
             (&mut state.undo, &mut state.redo)
         };
-        if let Some(mut prev) = from.pop_back() {
+        if let Some((mut prev, trailing)) = from.pop_back() {
             prev.marked = None;
-            to.push_back(std::mem::replace(&mut state.buffer, prev));
+            to.push_back((std::mem::replace(&mut state.buffer, prev), state.trailing));
+            state.trailing = trailing;
             state.submitted = false;
             state.tracking = false;
             state.moved();
@@ -232,7 +237,7 @@ impl Field {
         self.commit(next, kind)
     }
 
-    pub fn delete(&mut self, backward: bool) -> Result<()> {
+    pub fn delete(&mut self, backward: bool, adjacent: Option<usize>) -> Result<()> {
         if self.read_only {
             return Ok(());
         }
@@ -244,6 +249,14 @@ impl Field {
         } else {
             Edit::Delete
         };
+        if next.selection().is_empty()
+            && let Some(byte) = adjacent
+        {
+            if byte == next.caret {
+                return Ok(());
+            }
+            next.move_caret(byte, true);
+        }
         next.delete(backward);
         self.commit(next, kind)
     }
