@@ -123,6 +123,8 @@ impl Widget {
             return;
         }
         let point = self.logical_point(point);
+        let inside = index < self.skin.layers.len()
+            && self.skin.hit_test(index, point.x.into(), point.y.into());
         let Some(layer) = self.skin.layers.get_mut(index) else {
             return;
         };
@@ -132,7 +134,11 @@ impl Widget {
         };
         let x = f32::from(point.x) - meter.x - meter.padding[0];
         let y = f32::from(point.y) - meter.y - meter.padding[1];
-        let (changed, execute) = button.pointer(event, x, y);
+        let (changed, execute) = if inside {
+            button.pointer(event, x, y)
+        } else {
+            button.pointer(event, -1., -1.)
+        };
         if changed {
             cx.notify();
         }
@@ -172,6 +178,10 @@ impl Widget {
         if e.button == MouseButton::Left
             && let Some(index) = index
             && self.skin.layers[index].meter.edit.is_some()
+            && {
+                let at = self.logical_point(e.position);
+                self.skin.hit_test(index, at.x.into(), at.y.into())
+            }
         {
             self.field_click(index, e, window, cx);
         }

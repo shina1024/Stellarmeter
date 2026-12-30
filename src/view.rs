@@ -18,42 +18,12 @@ pub use zoom::Zoom;
 fn push_cursor_regions(
     skin: &Skin,
     index: usize,
-    state: &crate::layer::Layer,
     zoom: f32,
     priority: u32,
     cursor: isize,
     regions: &mut Vec<crate::desktop::CursorRegion>,
 ) {
-    if let Kind::Shape(drawing) = &state.meter.kind {
-        if state.hidden {
-            return;
-        }
-        let m = &state.meter;
-        let clip = state.container.and_then(|p| skin.visible_bounds(p));
-        if state.container.is_some() && clip.is_none() {
-            return;
-        }
-        for &[dx, dy, w, h] in drawing.hitboxes.iter().flatten() {
-            let (mut x, mut y) = (
-                (m.x + m.padding[0] + dx) * zoom,
-                (m.y + m.padding[1] + dy) * zoom,
-            );
-            let (mut right, mut bottom) = (x + w * zoom, y + h * zoom);
-            if let Some([cx, cy, cw, ch]) = clip {
-                x = x.max(cx * zoom);
-                y = y.max(cy * zoom);
-                right = right.min((cx + cw) * zoom);
-                bottom = bottom.min((cy + ch) * zoom);
-            }
-            if right > x && bottom > y {
-                regions.push(crate::desktop::CursorRegion {
-                    bounds: [x, y, right - x, bottom - y],
-                    priority,
-                    cursor,
-                });
-            }
-        }
-    } else if let Some([x, y, w, h]) = skin.visible_bounds(index) {
+    for [x, y, w, h] in skin.mouse_regions(index) {
         regions.push(crate::desktop::CursorRegion {
             bounds: [x * zoom, y * zoom, w * zoom, h * zoom],
             priority,
@@ -411,23 +381,10 @@ impl Widget {
                 if !button && !field && !input::interactive(&state.section.options) {
                     continue;
                 }
-                if !state.hidden
-                    && let Kind::Shape(drawing) = &state.meter.kind
-                {
-                    let m = &state.meter;
-                    let clip = if let Some(p) = state.container {
-                        let Some(bounds) = self.skin.visible_bounds(p) else {
-                            continue;
-                        };
-                        Some(bounds)
-                    } else {
-                        None
-                    };
+                if !button && !field && self.skin.shaped_input(index) {
                     let area = input::shape::Area {
                         index,
-                        drawing: drawing.clone(),
-                        origin: (m.x + m.padding[0], m.y + m.padding[1]),
-                        clip,
+                        regions: self.skin.mouse_regions(index),
                         scale: 1.0,
                         cursor: input::cursor(
                             &state.section.options,
@@ -512,7 +469,6 @@ impl Widget {
             push_cursor_regions(
                 &self.skin,
                 index,
-                state,
                 zoom,
                 index as u32 + 1,
                 cursor,

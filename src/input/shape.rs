@@ -1,13 +1,10 @@
 use super::*;
-use crate::vector::Drawing;
 use gpui::{Bounds, HitboxBehavior, MouseExitEvent, canvas, point, size};
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) struct Area {
     pub index: usize,
-    pub drawing: Arc<Drawing>,
-    pub origin: (f32, f32),
-    pub clip: Option<[f32; 4]>,
+    pub regions: Vec<[f32; 4]>,
     pub scale: f32,
     pub cursor: CursorStyle,
 }
@@ -43,9 +40,7 @@ impl Widget {
 pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
     let Area {
         index,
-        drawing,
-        origin,
-        clip,
+        regions,
         scale,
         cursor,
     } = area;
@@ -68,21 +63,10 @@ pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             let mut boxes = Vec::new();
-            for &[dx, dy, w, h] in drawing.hitboxes.iter().flatten() {
-                let (mut x, mut y) = ((origin.0 + dx) * scale, (origin.1 + dy) * scale);
-                let (mut right, mut bottom) = (x + w * scale, y + h * scale);
-                if let Some([cx, cy, cw, ch]) = clip {
-                    x = x.max(cx * scale);
-                    y = y.max(cy * scale);
-                    right = right.min((cx + cw) * scale);
-                    bottom = bottom.min((cy + ch) * scale);
-                }
-                if right <= x || bottom <= y {
-                    continue;
-                }
+            for &[x, y, w, h] in &regions {
                 let rect = Bounds::new(
-                    bounds.origin + point(px(x), px(y)),
-                    size(px(right - x), px(bottom - y)),
+                    bounds.origin + point(px(x * scale), px(y * scale)),
+                    size(px(w * scale), px(h * scale)),
                 );
                 boxes.push(window.insert_hitbox(rect, HitboxBehavior::BlockMouse));
             }

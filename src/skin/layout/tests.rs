@@ -457,6 +457,53 @@ fn invalid_container_references_are_reported() {
 }
 
 #[test]
+fn passive_shape_containers_clip_child_input_and_follow_shape_changes() -> Result<()> {
+    let mut skin = skin(
+        "[Mask]\nMeter=Shape\nX=10\nY=20\nW=70\nH=70\nShape=Ellipse 32,30,22 | StrokeWidth 0 | Fill Color 00000000\n[Child]\nMeter=Image\nContainer=Mask\nW=70\nH=70\nLeftMouseUpAction=[!Redraw]\n[Box]\nMeter=Shape\nContainer=Mask\nShape=Rectangle 0,0,32,70 | StrokeWidth 0\nLeftMouseUpAction=[!Redraw]",
+    )?;
+    skin.reflow(measure)?;
+    assert!(!skin.hit_test(1, 14., 50.));
+    assert!(skin.hit_test(1, 42., 50.));
+    assert!(!skin.hit_test(1, 73., 50.));
+    assert!(skin.hit_test(2, 33., 50.));
+    assert!(!skin.hit_test(2, 50., 50.));
+    for child in [1, 2] {
+        let regions = skin.mouse_regions(child);
+        for y in 18..95 {
+            for x in 8..85 {
+                let (x, y) = (x as f32, y as f32);
+                assert_eq!(
+                    skin.hit_test(child, x, y),
+                    regions.iter().any(|&[l, t, w, h]| {
+                        (l..l + w).contains(&x) && (t..t + h).contains(&y)
+                    }),
+                    "{child} at {x},{y}"
+                );
+            }
+        }
+    }
+    skin.execute(r#"[!SetOption Mask Shape "Rectangle 0,0,10,45 | StrokeWidth 0"][!UpdateMeter Mask][!Redraw]"#, "mask", clock())?;
+    skin.reflow(measure)?;
+    assert!(skin.hit_test(1, 14., 50.));
+    assert!(!skin.hit_test(1, 42., 50.));
+    skin.execute("[!HideMeter Mask][!Redraw]", "mask", clock())?;
+    assert!(skin.mouse_regions(1).is_empty());
+    assert!(!skin.hit_test(2, 14., 50.));
+    Ok(())
+}
+
+#[test]
+fn shape_input_uses_the_meter_origin_even_with_padding() -> Result<()> {
+    let skin = skin(
+        "[Pad]\nMeter=Shape\nX=100\nY=5\nPadding=20,0,0,0\nW=45\nH=65\nShape=Rectangle 5,5,30,50 | StrokeWidth 0\nLeftMouseUpAction=[!Redraw]",
+    )?;
+    assert!(skin.hit_test(0, 110., 35.));
+    assert!(skin.hit_test(0, 131., 35.));
+    assert!(!skin.hit_test(0, 145., 35.));
+    Ok(())
+}
+
+#[test]
 fn container_hit_bounds_are_clipped_without_moving_the_mouse_origin() -> Result<()> {
     let mut skin = skin(
         "[Panel]\nMeter=Image\nX=50\nY=20\nW=70\nH=36\n[Child]\nMeter=Image\nContainer=Panel\nX=-20\nY=10\nW=140\nH=90\n[Offscreen]\nMeter=Image\nContainer=Panel\nX=72\nW=20\nH=5",

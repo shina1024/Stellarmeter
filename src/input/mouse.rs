@@ -23,26 +23,13 @@ pub(super) fn action_at<'a>(
 ) -> Option<(&'a crate::layer::Layer, &'a str)> {
     let x = f32::from(position.x).floor();
     let y = f32::from(position.y).floor();
-    let contains =
-        |[left, top, w, h]: [f32; 4]| x >= left && x < left + w && y >= top && y < top + h;
     skin.layers
         .iter()
         .enumerate()
         .rev()
         .find_map(|(index, layer)| {
             let command = layer.mouse_actions.action(&layer.section.options, event)?;
-            let m = &layer.meter;
-            let hit = if let crate::meter::Kind::Shape(drawing) = &m.kind {
-                !layer.hidden
-                    && layer
-                        .container
-                        .is_none_or(|p| skin.visible_bounds(p).is_some_and(contains))
-                    && drawing.hitboxes.iter().flatten().any(|&[dx, dy, w, h]| {
-                        contains([m.x + m.padding[0] + dx, m.y + m.padding[1] + dy, w, h])
-                    })
-            } else {
-                skin.visible_bounds(index).is_some_and(contains)
-            };
+            let hit = skin.hit_test(index, x, y);
             hit.then_some((layer, command))
         })
 }

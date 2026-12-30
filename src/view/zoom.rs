@@ -240,23 +240,10 @@ impl Widget {
             if !button && !field && !crate::input::interactive(&state.section.options) {
                 continue;
             }
-            if !state.hidden
-                && let Kind::Shape(drawing) = &state.meter.kind
-            {
-                let m = &state.meter;
-                let clip = if let Some(parent) = state.container {
-                    let Some(bounds) = self.skin.visible_bounds(parent) else {
-                        continue;
-                    };
-                    Some(bounds)
-                } else {
-                    None
-                };
+            if !button && !field && self.skin.shaped_input(index) {
                 let area = crate::input::shape::Area {
                     index,
-                    drawing: drawing.clone(),
-                    origin: (m.x + m.padding[0], m.y + m.padding[1]),
-                    clip,
+                    regions: self.skin.mouse_regions(index),
                     scale: zoom,
                     cursor: crate::input::cursor(
                         &state.section.options,

@@ -1,4 +1,5 @@
 use super::Skin;
+use crate::meter::Kind;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashMap;
 
@@ -54,6 +55,12 @@ impl Skin {
             };
         }
         for i in self.placement_order() {
+            let layer = &mut self.layers[i];
+            if !layer.children.is_empty() {
+                layer
+                    .meter
+                    .ensure_container_regions(&layer.section.options)?;
+            }
             self.place_meter(i)?;
         }
         Ok(())
@@ -78,6 +85,56 @@ impl Skin {
         let w = (m.x + m.w).min(p.x + p.w) - x;
         let h = (m.y + m.h).min(p.y + p.h) - y;
         (w > 0. && h > 0.).then_some([x, y, w, h])
+    }
+
+    pub(crate) fn shaped_input(&self, index: usize) -> bool {
+        let layer = &self.layers[index];
+        matches!(layer.meter.kind, Kind::Shape(_))
+            || layer
+                .container
+                .is_some_and(|p| matches!(self.layers[p].meter.kind, Kind::Shape(_)))
+    }
+
+    fn local_regions(&self, index: usize) -> impl Iterator<Item = [f32; 4]> + '_ {
+        let layer = &self.layers[index];
+        let m = &layer.meter;
+        let (rect, boxes) = match &m.kind {
+            Kind::Shape(drawing) => (None, drawing.hitboxes.as_deref().unwrap_or_default()),
+            _ => (Some([m.x, m.y, m.w, m.h]), &[][..]),
+        };
+        rect.into_iter()
+            .chain(boxes.iter().map(|&[x, y, w, h]| [m.x + x, m.y + y, w, h]))
+            .take_while(|_| !layer.hidden)
+    }
+
+    pub(crate) fn hit_test(&self, index: usize, x: f32, y: f32) -> bool {
+        let contains = |i| {
+            self.local_regions(i)
+                .any(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)
+        };
+        contains(index) && self.layers[index].container.is_none_or(contains)
+    }
+
+    pub(crate) fn mouse_regions(&self, index: usize) -> Vec<[f32; 4]> {
+        let own = self.local_regions(index);
+        let Some(parent) = self.layers[index].container else {
+            return own.collect();
+        };
+        let mask: Vec<_> = self.local_regions(parent).collect();
+        let mut regions = Vec::new();
+        for [x, y, w, h] in own {
+            let start = mask.partition_point(|r| r[1] + r[3] <= y);
+            for &[mx, my, mw, mh] in mask[start..].iter().take_while(|r| r[1] < y + h) {
+                let left = x.max(mx);
+                let top = y.max(my);
+                let width = (x + w).min(mx + mw) - left;
+                let height = (y + h).min(my + mh) - top;
+                if width > 0. && height > 0. {
+                    regions.push([left, top, width, height]);
+                }
+            }
+        }
+        regions
     }
 
     pub(super) fn placement_order(&self) -> Vec<usize> {
@@ -149,6 +206,11 @@ impl Skin {
             (changed, resolver.take_commands())
         };
         let parent_changed = changed && parent.as_ref() != layer.section.options.get("container");
+        if changed && !layer.children.is_empty() {
+            layer
+                .meter
+                .ensure_container_regions(&layer.section.options)?;
+        }
         if !commands.is_empty() {
             self.pending_commands.push((name, commands));
         }

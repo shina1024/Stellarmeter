@@ -335,6 +335,16 @@ pub fn parse(
     h: &mut f32,
     matrix: tiny_skia::Transform,
 ) -> Result<Drawing> {
+    parse_with_regions(opts, w, h, matrix, crate::input::interactive(opts))
+}
+
+pub(super) fn parse_with_regions(
+    opts: &Options,
+    w: &mut f32,
+    h: &mut f32,
+    matrix: tiny_skia::Transform,
+    interactive: bool,
+) -> Result<Drawing> {
     let mut shapes = Vec::new();
     let mut combinations = Vec::new();
     let key = |index| {
@@ -363,7 +373,7 @@ pub fn parse(
     for (index, raw) in combinations {
         shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
     }
-    let mut drawing = Drawing::shape(crate::input::interactive(opts));
+    let mut drawing = Drawing::shape(interactive);
     drawing.anti_alias = crate::section::enabled(opts, "antialias");
     let measure = !opts.contains_key("w") || !opts.contains_key("h");
     let mut auto_size = measure.then_some((0., 0.));

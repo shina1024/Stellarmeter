@@ -110,6 +110,21 @@ impl Meter {
         self.anchor
     }
 
+    pub(crate) fn ensure_container_regions(&mut self, opts: &Options) -> Result<()> {
+        if let Kind::Shape(drawing) = &mut self.kind
+            && drawing.hitboxes.is_none()
+        {
+            *drawing = std::sync::Arc::new(shape::parse_with_regions(
+                opts,
+                &mut 0.,
+                &mut 0.,
+                self.matrix,
+                true,
+            )?);
+        }
+        Ok(())
+    }
+
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
         let mut w = integer(get("w"))? as f32;
