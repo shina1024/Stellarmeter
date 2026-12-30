@@ -760,6 +760,99 @@ end"#,
 }
 
 #[test]
+fn lua_os_date_and_setlocale_match_rainmeter() -> Result<()> {
+    let (_dir, mut skin) = files(
+        br#"
+function Update()
+  assert(os.setlocale() == nil)
+  assert(os.setlocale('') == nil)
+  assert(os.setlocale('C') == nil)
+  assert(os.setlocale('ja_JP', 'time') == nil)
+  assert(os.setlocale('C', 'bogus') == nil)
+  assert(os.setlocale(123) == nil)
+  assert(os.date('!%B', 0) == 'January')
+  assert(os.date('!%Q', 0) == '')
+  assert(os.date('!%', 0) == '')
+  assert(os.date('!abc%Qdef', 0) == '')
+  assert(os.date('!%s', 0) == '')
+  assert(os.date('!%k', 0) == '')
+  assert(os.date('!%l', 0) == '')
+  assert(os.date('!%P', 0) == '')
+  assert(os.date('!%f', 0) == '')
+  assert(os.date('!%v', 0) == '')
+  assert(os.date('!%+', 0) == '')
+  assert(os.date('!%c', 0) == 'Thu Jan  1 00:00:00 1970')
+  assert(os.date('!%x', 0) == '01/01/70')
+  assert(os.date('!%X', 0) == '00:00:00')
+  assert(os.date('!%D', 0) == '01/01/70')
+  assert(os.date('!%F', 0) == '1970-01-01')
+  assert(os.date('!%T', 0) == '00:00:00')
+  assert(os.date('!%R', 0) == '00:00')
+  assert(os.date('!%r', 0) == '12:00:00 AM')
+  assert(os.date('!%p', 0) == 'AM')
+  assert(os.date('!%I', 0) == '12')
+  assert(os.date('!%j', 0) == '001')
+  assert(os.date('!%U', 0) == '00')
+  assert(os.date('!%W', 0) == '00')
+  assert(os.date('!%w', 0) == '4')
+  assert(os.date('!%u', 0) == '4')
+  assert(os.date('!%C', 0) == '19')
+  assert(os.date('!%G', 0) == '1970')
+  assert(os.date('!%g', 0) == '70')
+  assert(os.date('!%V', 0) == '01')
+  assert(os.date('!%h', 0) == 'Jan')
+  assert(os.date('!%e', 0) == ' 1')
+  assert(os.date('!%n', 0) == '\n')
+  assert(os.date('!%t', 0) == '\t')
+  assert(os.date('!%%', 0) == '%')
+  assert(os.date('!literal', 0) == 'literal')
+  assert(os.date('!', 0) == '')
+  assert(os.date('!%#c', 0) == 'Thursday, January 01, 1970 00:00:00')
+  assert(os.date('!%#x', 0) == 'Thursday, January 01, 1970')
+  assert(os.date('!%#d', 0) == '1')
+  assert(
+    os.date('!' .. string.rep('%#c', 20), 0)
+      == string.rep('Thursday, January 01, 1970 00:00:00', 20)
+  )
+  assert(os.date('!%#z', 0) == os.date('!%z', 0))
+  assert(os.date('!%z', 0):match('^[+-]%d%d%d%d$') ~= nil)
+  assert(os.date('!%Ec', 0) == os.date('!%c', 0))
+  assert(os.date('!%Oc', 0) == os.date('!%c', 0))
+  assert(os.date('!%Y-%m-%d %H:%M:%S', -1) == '1969-12-31 23:59:59')
+  assert(os.date('!%Y-%m-%d %H:%M:%S', -86400) == nil)
+  assert(os.date('!%Y-%m-%d %H:%M:%S', 32535216000) == '3001-01-01 00:00:00')
+  assert(os.date('!%Y', 1e20) == nil)
+  assert(os.date(123, 0) == '123')
+  assert(os.date('!%Y', '0') == '1970')
+  assert(not pcall(os.date, '!%Y', 'abc'))
+  local table = os.date('!*t', -1)
+  assert(
+    table.year == 1969 and table.month == 12 and table.day == 31
+      and table.hour == 23 and table.min == 59 and table.sec == 59
+  )
+  assert(os.date('!*t', -86400) == nil)
+  assert(os.date('!*t', 1e20) == nil)
+  table = os.date('!*t', 0)
+  assert(
+    table.year == 1970 and table.month == 1 and table.day == 1
+      and table.hour == 0 and table.min == 0 and table.sec == 0
+      and table.wday == 5 and table.yday == 1 and table.isdst == false
+  )
+  assert(os.time({year=999999, month=1, day=1}) == nil)
+  assert(os.difftime(60) == 60)
+  SKIN:SetVariable('DateChecked', 'yes')
+  return 0
+end
+"#,
+        "",
+    )?;
+    skin.measures.allow_scripts(true);
+    skin.tick(morning())?;
+    assert_eq!(skin.ini.variable("datechecked"), Some("yes"));
+    Ok(())
+}
+
+#[test]
 fn lua_protected_calls_keep_values_and_original_error_objects() -> Result<()> {
     let (_dir, mut skin) = files(
         br#"

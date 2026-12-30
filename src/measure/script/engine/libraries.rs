@@ -1,11 +1,63 @@
 use super::{ChunkMode, Encodings, Function, Lua, Table, current, decode, encode};
-use chrono::{
-    DateTime, Local, Locale, Utc,
-    format::{Item, StrftimeItems},
-};
+use chrono::Utc;
 use mlua::{LuaString, MultiValue, Value};
-use std::cell::Cell;
+use std::ffi::c_char;
 use std::rc::Rc;
+
+const EINVAL: i32 = 22;
+
+#[repr(C)]
+struct Tm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+}
+
+type InvalidParameterHandler =
+    Option<unsafe extern "C" fn(*const u16, *const u16, *const u16, u32, usize)>;
+
+unsafe extern "C" {
+    fn _gmtime64_s(tm: *mut Tm, time: *const i64) -> i32;
+    fn _localtime64_s(tm: *mut Tm, time: *const i64) -> i32;
+    fn strftime(s: *mut c_char, max: usize, format: *const c_char, tm: *const Tm) -> usize;
+    fn _set_thread_local_invalid_parameter_handler(
+        handler: InvalidParameterHandler,
+    ) -> InvalidParameterHandler;
+    fn _errno() -> *mut i32;
+}
+
+struct InvalidParameterGuard(InvalidParameterHandler);
+
+impl InvalidParameterGuard {
+    fn silence() -> Self {
+        let previous =
+            unsafe { _set_thread_local_invalid_parameter_handler(Some(ignore_invalid_parameter)) };
+        Self(previous)
+    }
+}
+
+impl Drop for InvalidParameterGuard {
+    fn drop(&mut self) {
+        unsafe {
+            _set_thread_local_invalid_parameter_handler(self.0);
+        }
+    }
+}
+
+unsafe extern "C" fn ignore_invalid_parameter(
+    _: *const u16,
+    _: *const u16,
+    _: *const u16,
+    _: u32,
+    _: usize,
+) {
+}
 
 fn protected_call(native: &Function, args: MultiValue) -> mlua::Result<MultiValue> {
     let result = native.call::<MultiValue>(args)?;
@@ -60,65 +112,51 @@ pub(super) fn install(lua: &Lua, encodings: Encodings) -> mlua::Result<()> {
                 .transpose()
         })?,
     )?;
-    let locale = Rc::new(Cell::new(Locale::POSIX));
-    let selected = Rc::clone(&locale);
     os.raw_set(
         "setlocale",
-        lua.create_function(
-            move |_, (name, category): (Option<String>, Option<String>)| {
-                if !matches!(category.as_deref(), None | Some("time" | "all")) {
-                    return Ok(None);
-                }
-                let next = match name.as_deref() {
-                    None => selected.get(),
-                    Some("") => crate::system_locale(),
-                    Some("C" | "POSIX") => Locale::POSIX,
-                    Some(raw) => {
-                        let Ok(parsed) = Locale::try_from(raw.replace('-', "_").as_str()) else {
-                            return Ok(None);
-                        };
-                        parsed
-                    }
-                };
-                selected.set(next);
-                Ok(Some(if next == Locale::POSIX {
-                    "C".to_owned()
-                } else {
-                    next.to_string()
-                }))
-            },
-        )?,
+        lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?,
     )?;
     let date: Function = native.raw_get("date")?;
     os.raw_set(
         "date",
         lua.create_function(
-            move |lua, (format, stamp): (Option<LuaString>, Option<i64>)| {
-                let encoding = current(&encodings);
+            move |lua, (format, stamp): (Option<LuaString>, Option<Value>)| {
                 let format = format
-                    .map(|s| decode(&s.as_bytes(), encoding))
-                    .transpose()?
-                    .unwrap_or_else(|| "%c".to_owned());
-                let stamp = stamp.unwrap_or_else(|| Utc::now().timestamp());
-                if !(0..=32_535_215_999).contains(&stamp) {
-                    return Ok(Value::Nil);
-                }
-                if matches!(format.as_str(), "*t" | "!*t") {
+                    .map(|s| {
+                        let bytes = s.as_bytes();
+                        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                        bytes[..end].to_vec()
+                    })
+                    .unwrap_or_else(|| b"%c".to_vec());
+                let stamp = match stamp {
+                    None | Some(Value::Nil) => Utc::now().timestamp(),
+                    Some(value) => {
+                        let kind = value.type_name();
+                        let Some(number) = lua.coerce_number(value)? else {
+                            return Err(mlua::Error::runtime(format!(
+                                "bad argument #2 to 'date' (number expected, got {kind})"
+                            )));
+                        };
+                        number as i64
+                    }
+                };
+                let (utc, mask) = if format.first() == Some(&b'!') {
+                    (true, &format[1..])
+                } else {
+                    (false, format.as_slice())
+                };
+                if mask == b"*t" {
+                    let format = lua.create_string(if utc {
+                        b"!*t".as_slice()
+                    } else {
+                        b"*t".as_slice()
+                    })?;
                     return date.call::<Value>((format, stamp));
                 }
-                let Some(utc) = DateTime::from_timestamp(stamp, 0) else {
-                    return Ok(Value::Nil);
-                };
-                let (time, mask) = match format.strip_prefix('!') {
-                    Some(mask) => (utc.fixed_offset(), mask),
-                    None => (utc.with_timezone(&Local).fixed_offset(), format.as_str()),
-                };
-                let mask = crate::measure::time::translate(mask);
-                if StrftimeItems::new(&mask).any(|item| matches!(item, Item::Error)) {
-                    return Err(mlua::Error::runtime("invalid os.date format"));
+                if mask.is_empty() {
+                    return Ok(Value::String(lua.create_string(b"")?));
                 }
-                let text = time.format_localized(&mask, locale.get()).to_string();
-                Ok(Value::String(encode(lua, &text, encoding)?))
+                format_date(lua, mask, stamp, utc)
             },
         )?,
     )?;
@@ -142,4 +180,62 @@ pub(super) fn install(lua: &Lua, encodings: Encodings) -> mlua::Result<()> {
         })?,
     )?;
     Ok(())
+}
+
+fn format_date(lua: &Lua, format: &[u8], stamp: i64, utc: bool) -> mlua::Result<Value> {
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+    };
+    let result = unsafe {
+        if utc {
+            _gmtime64_s(&mut tm, &stamp)
+        } else {
+            _localtime64_s(&mut tm, &stamp)
+        }
+    };
+    if result != 0 {
+        return Ok(Value::Nil);
+    }
+    let mut format_c = Vec::with_capacity(format.len() + 1);
+    format_c.extend_from_slice(format);
+    format_c.push(0);
+    let mut capacity = format
+        .iter()
+        .map(|&byte| if byte == b'%' { 30usize } else { 1 })
+        .sum::<usize>()
+        .saturating_add(64)
+        .min(16 * 1024 * 1024);
+    let _guard = InvalidParameterGuard::silence();
+    for _ in 0..4 {
+        let mut buffer = vec![0u8; capacity];
+        unsafe {
+            *_errno() = 0;
+        }
+        let length = unsafe {
+            strftime(
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                format_c.as_ptr().cast(),
+                &tm,
+            )
+        };
+        let error = unsafe { *_errno() };
+        if error == EINVAL {
+            return Ok(Value::String(lua.create_string(b"")?));
+        }
+        if length > 0 {
+            buffer.truncate(length);
+            return Ok(Value::String(lua.create_string(&buffer)?));
+        }
+        capacity = capacity.saturating_mul(2).min(16 * 1024 * 1024);
+    }
+    Ok(Value::String(lua.create_string(b"")?))
 }
