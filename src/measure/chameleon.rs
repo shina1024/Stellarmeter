@@ -128,7 +128,7 @@ impl Chameleon {
                 integer("contexth", 0),
             ],
             context_aware: boolean(opts, "contextawarecolors", true),
-            icon: boolean(opts, "forceicon", false),
+            icon: kind == Kind::File && boolean(opts, "forceicon", false),
             fallback: [
                 bg,
                 fg,
@@ -202,6 +202,24 @@ fn monitor_for_skin(ini: &Ini, skin: Option<Area>) -> Option<&crate::displays::M
     skin.and_then(|area| ini.displays.current_number(area))
         .and_then(|number| ini.displays.get(Some(number)))
         .or_else(|| ini.displays.get(None))
+}
+
+fn decode_file(path: &Path) -> Option<image::RgbaImage> {
+    let format = image::ImageReader::open(path)
+        .ok()
+        .and_then(|reader| reader.with_guessed_format().ok())
+        .and_then(|reader| reader.format());
+    if matches!(
+        format,
+        Some(image::ImageFormat::Ico | image::ImageFormat::Tiff | image::ImageFormat::WebP)
+    ) {
+        return None;
+    }
+    crate::raster::decode(path, false).ok()
+}
+
+fn shell_icon(path: &Path) -> Option<image::RgbaImage> {
+    crate::raster::system_image::load_file_icon(path).ok()
 }
 
 fn windows_11_24h2_or_greater() -> bool {
@@ -326,11 +344,17 @@ impl Image {
             return Arc::clone(palette);
         }
         let palette = if modified.is_some() {
-            let Ok(image) = crate::raster::decode(&path, false) else {
-                self.cached = None;
-                return Arc::new(Palette::fallback(self.fallback));
+            let (image, icon) = match decode_file(&path) {
+                Some(image) => (image, self.icon),
+                None => match shell_icon(&path) {
+                    Some(image) => (image, true),
+                    None => {
+                        self.cached = None;
+                        return Arc::new(Palette::fallback(self.fallback));
+                    }
+                },
             };
-            self.palette(&image, monitor, skin)
+            self.palette(&image, monitor, skin, icon)
                 .unwrap_or_else(|| Palette::fallback(self.fallback))
         } else {
             Palette::fallback(self.fallback)
@@ -345,6 +369,7 @@ impl Image {
         image: &image::RgbaImage,
         monitor: Option<Area>,
         skin: Option<Area>,
+        icon: bool,
     ) -> Option<Palette> {
         let width = i64::from(image.width());
         let height = i64::from(image.height());
@@ -359,7 +384,7 @@ impl Image {
             let monitor = monitor?;
             crop = scale_to_monitor(crop, width, height, monitor);
         }
-        let mut palette = Palette::sample_rect(image, crop, self.icon)?;
+        let mut palette = Palette::sample_rect(image, crop, icon)?;
         if self.kind == Kind::Desktop && self.context_aware {
             let average = if windows_11_24h2_or_greater() {
                 [0.; 3]
@@ -411,7 +436,8 @@ fn scale_to_monitor(mut rect: [i64; 4], width: i64, height: i64, monitor: Area) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Rgba, RgbaImage};
+    use anyhow::Context;
+    use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage, codecs::ico::IcoEncoder};
 
     #[test]
     fn cropping_limits_sampling_and_icon_mode_discards_transparent_pixels() {
@@ -422,7 +448,11 @@ mod tests {
         let icon = Palette::sample(&image, [0, 0, 5, 3], true).unwrap();
         assert_eq!(icon.colors[4], [10, 20, 30]);
         assert!(Palette::sample(&image, [0, 0, 1, 1], true).is_none());
-        assert!(Palette::sample(&image, [9, 2, 1, 1], false).is_none());
+        let full = Palette::sample_rect(&image, [0, 0, 5, 3], false).unwrap();
+        let out_of_bounds = Palette::sample_rect(&image, [9, 2, 10, 3], false).unwrap();
+        assert_eq!(out_of_bounds.colors, full.colors);
+        assert_eq!(out_of_bounds.luminance, full.luminance);
+        assert!(Palette::sample_rect(&image, [5, 0, 6, 1], false).is_none());
     }
 
     #[test]
@@ -497,5 +527,35 @@ mod tests {
         assert!(parent.custom_context());
         parent.context = [0, 0, 0, 0];
         assert!(!parent.custom_context());
+    }
+
+    #[test]
+    fn desktop_ignores_force_icon() {
+        let Chameleon::Parent(parent) = Chameleon::parse(&Options::from([
+            ("type".into(), "Desktop".into()),
+            ("forceicon".into(), "1".into()),
+        ]))
+        .unwrap() else {
+            unreachable!()
+        };
+        assert!(!parent.icon);
+    }
+
+    #[test]
+    fn ico_uses_shell_icon_fallback_instead_of_image_decoder() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.ico");
+        let mut bytes = Vec::new();
+        IcoEncoder::new(&mut bytes).write_image(
+            &[255, 0, 0, 255],
+            1,
+            1,
+            ExtendedColorType::Rgba8,
+        )?;
+        std::fs::write(&path, bytes)?;
+        assert!(decode_file(&path).is_none());
+        let image = shell_icon(&path).context("missing shell icon")?;
+        assert!(image.pixels().any(|pixel| pixel[3] > 0));
+        Ok(())
     }
 }

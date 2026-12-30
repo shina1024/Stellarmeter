@@ -15,12 +15,12 @@ struct Bin {
 }
 
 impl Bin {
-    fn add(&mut self, rgb: [u8; 3], edge: bool) {
+    fn add(&mut self, rgb: [u8; 3], edges: u32) {
         for (total, channel) in self.rgb.iter_mut().zip(rgb) {
             *total += u64::from(channel);
         }
         self.pixels += 1;
-        self.edges += u32::from(edge);
+        self.edges += edges;
     }
 
     fn color(&self) -> Color {
@@ -142,6 +142,11 @@ impl Palette {
     pub fn sample_rect(image: &RgbaImage, rect: [i64; 4], icon: bool) -> Option<Self> {
         let image_w = i64::from(image.width());
         let image_h = i64::from(image.height());
+        let rect = if rect[0] > image_w || rect[1] > image_h {
+            [0, 0, image_w, image_h]
+        } else {
+            rect
+        };
         let left = rect[0].clamp(0, image_w);
         let top = rect[1].clamp(0, image_h);
         let right = rect[2].clamp(left, image_w);
@@ -226,24 +231,51 @@ impl Palette {
     ) -> Option<Self> {
         let mut bins = [Bin::default(); 64];
         let mut total = Bin::default();
+        let mut pixel_count = 1.;
+        let mut edge_count = 1.;
+        let mut luminance_sum = [0f32; 3];
+        let mut luminance_count = 0u32;
         for row in 0..height {
+            let edge_line = row == 0 || row + 1 == height;
             for col in 0..width {
                 let [r, g, b, a] = pixel(col, row);
                 if icon && a < 192 {
                     continue;
                 }
-                let edge = row == 0 || row + 1 == height || col == 0 || col + 1 == width;
+                for (sum, channel) in luminance_sum.iter_mut().zip([r, g, b]) {
+                    *sum += f32::from(channel) / 255.;
+                }
+                luminance_count += 1;
                 let index = (r >> 6) << 4 | (g >> 6) << 2 | (b >> 6);
-                bins[index as usize].add([r, g, b], edge);
-                total.add([r, g, b], edge);
+                bins[index as usize].add([r, g, b], u32::from(edge_line));
+                total.add([r, g, b], 0);
             }
+            if edge_line {
+                edge_count += f64::from(width);
+            } else {
+                // libChameleon counts the leftmost and rightmost pixels separately,
+                // including both increments when a one-pixel-wide image overlaps.
+                for col in [0, width - 1] {
+                    let [r, g, b, a] = pixel(col, row);
+                    if icon && a < 192 {
+                        continue;
+                    }
+                    let index = (r >> 6) << 4 | (g >> 6) << 2 | (b >> 6);
+                    bins[index as usize].edges += 1;
+                }
+                edge_count += 2.;
+            }
+            pixel_count += f64::from(width);
         }
         if total.pixels == 0 {
             return None;
         }
         let mean = total.color();
-        let pixel_count = f64::from(total.pixels) + 1.;
-        let edge_count = f64::from(total.edges) + 1.;
+        let luminance = {
+            let count = luminance_count as f32;
+            let [r, g, b] = luminance_sum.map(|sum| sum / count);
+            0.299f32 * r + 0.587f32 * g + 0.114f32 * b
+        };
         let mut chosen = [mean; 4];
         let mut used = [false; 64];
         let weights = if icon { ICON } else { IMAGE };
@@ -292,7 +324,7 @@ impl Palette {
         colors[5..].sort_by(|a, b| yuv(*b)[0].total_cmp(&yuv(*a)[0]));
         Some(Self {
             colors: colors.map(|rgb| rgb.map(|c| (c * 255.) as u8)),
-            luminance: yuv(mean)[0],
+            luminance: f64::from(luminance),
         })
     }
 }
@@ -583,5 +615,31 @@ mod tests {
         assert_eq!(palette.colors[5], [0x60, 0xDA, 0x9E]);
         assert_eq!(palette.colors[8], [0x26, 0x24, 0x24]);
         assert!((palette.luminance - 0.50179).abs() < 0.00002);
+    }
+
+    #[test]
+    fn transparent_icon_sampling_matches_chameleon_1_6_5() {
+        let image = RgbaImage::from_fn(8, 8, |x, y| {
+            let color = match (x, y) {
+                (1..=2, 1..=2) => [255, 0, 0, 255],
+                (3..=4, 3..=4) => [0, 0, 255, 255],
+                (5..=6, 5..=6) => [0, 255, 0, 255],
+                (7, 0) => [255, 255, 0, 192],
+                (0, 7) => [128, 128, 128, 128],
+                _ => [0, 0, 0, 0],
+            };
+            image::Rgba(color)
+        });
+        let palette = Palette::sample_rect(&image, [0, 0, 8, 8], true).unwrap();
+        assert_eq!(palette.colors[0], [0, 0, 255]);
+        assert_eq!(palette.colors[1], [0, 0, 255]);
+        assert_eq!(palette.colors[2], [255, 255, 0]);
+        assert_eq!(palette.colors[3], [255, 0, 0]);
+        assert_eq!(palette.colors[4], [0x62, 0x62, 0x4E]);
+        assert_eq!(palette.colors[5], [255, 255, 0]);
+        assert_eq!(palette.colors[6], [255, 0, 0]);
+        assert_eq!(palette.colors[7], [0, 0, 255]);
+        assert_eq!(palette.colors[8], [0, 0, 255]);
+        assert!((palette.luminance - 0.37585).abs() < 0.00001);
     }
 }
