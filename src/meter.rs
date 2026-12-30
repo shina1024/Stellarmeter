@@ -40,6 +40,40 @@ pub use label::{Align, Label, TextEffect, Vertical};
 
 pub type TextMeasure<'a> = dyn Fn(&Label, &str, Option<f32>, bool) -> Result<(f32, f32)> + 'a;
 
+pub(super) fn proper_case(text: &str) -> String {
+    use windows::{
+        Win32::Globalization::{LCMAP_TITLECASE, LCMapStringW, LOCALE_USER_DEFAULT},
+        core::PWSTR,
+    };
+
+    let source: Vec<u16> = text.encode_utf16().collect();
+    if source.is_empty() {
+        return String::new();
+    }
+    // SAFETY: source is a valid UTF-16 slice and a zero destination length queries the required size.
+    let len = unsafe { LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_TITLECASE, &source, None, 0) };
+    if len <= 0 {
+        return text.to_owned();
+    }
+    let mut dest = vec![0u16; len as usize];
+    // SAFETY: dest has the capacity returned by the size query and is not retained by the API.
+    let written = unsafe {
+        LCMapStringW(
+            LOCALE_USER_DEFAULT,
+            LCMAP_TITLECASE,
+            &source,
+            Some(PWSTR(dest.as_mut_ptr())),
+            len,
+        )
+    };
+    if written <= 0 {
+        return text.to_owned();
+    }
+    let mapped = &dest[..written as usize];
+    let mapped = mapped.strip_suffix(&[0]).unwrap_or(mapped);
+    String::from_utf16_lossy(mapped)
+}
+
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {
     let mut names = Vec::new();
     let mut key = "measurename".to_string();
@@ -165,7 +199,11 @@ impl Meter {
                 } else {
                     opts
                 };
-                let mut label = Label::parse(opts, values)?;
+                let old_label = old.and_then(|meter| match &meter.kind {
+                    Kind::String(label) => Some(label),
+                    _ => None,
+                });
+                let mut label = Label::parse_inherit(opts, values, old_label)?;
                 if variant == "textedit" {
                     edit = Some(Box::new(textedit::Field::parse(opts, values, &mut label)?));
                 }

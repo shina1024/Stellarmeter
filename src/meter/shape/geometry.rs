@@ -1,4 +1,4 @@
-use super::{named, numbers, segments::Flags, split, value};
+use super::{flag, integer, named, numbers, segments::Flags, split, value};
 use crate::{
     ini::Options,
     meter::fill::components,
@@ -52,7 +52,6 @@ fn rectangle(fields: &[f32], primitive: &mut Option<Primitive>) -> Result<(Path,
     let &[x, y, width, height, ref rest @ ..] = fields else {
         bail!("expected rectangle X,Y,W,H")
     };
-    ensure!(rest.len() <= 2, "invalid rectangle size");
     let (x, y) = (x + width.min(0.), y + height.min(0.));
     let (width, height) = (width.abs(), height.abs());
     let radius = rest.first().copied().unwrap_or(0.);
@@ -99,10 +98,7 @@ fn ellipse(fields: &[f32], primitive: &mut Option<Primitive>) -> Result<(Path, b
         bail!("expected ellipse X,Y,RadiusX")
     };
     let ry = rest.first().copied().unwrap_or(rx);
-    ensure!(
-        rest.len() <= 1 && rx >= 0. && ry >= 0.,
-        "invalid ellipse radii"
-    );
+    ensure!(rx >= 0. && ry >= 0., "invalid ellipse radii");
     *primitive = Some(Primitive::Ellipse {
         center: point(x, y),
         radii: vector(rx, ry),
@@ -138,7 +134,7 @@ fn path(
     for part in parts {
         let (name, args) = split(part)?;
         if name == "closepath" {
-            closed = value(args)? != 0.;
+            closed = flag(args);
             continue;
         }
         if matches!(name.as_str(), "setnostroke" | "setroundjoin") {
@@ -146,7 +142,7 @@ fn path(
             runs.push((builder.build(), flags));
             builder = Path::builder().with_svg();
             builder.move_to(at);
-            let enabled = value(args)? != 0.;
+            let enabled = flag(args);
             if name == "setnostroke" {
                 flags.hidden = enabled;
             } else {
@@ -202,19 +198,23 @@ fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<(Pat
             Some(field) => value(field),
         }
     };
+    let optional_integer = |index: usize, default: i32| match f.get(index) {
+        None | Some(&"*") => default,
+        Some(field) => integer(field),
+    };
     match kind {
-        "line" if f.len() == 2 => {
+        "line" => {
             b.line_to(to);
             Ok((PathCommand::Line(to), false))
         }
-        "arc" if f.len() <= 7 + usize::from(ending) => {
+        "arc" => {
             let rx = optional(2, (to - b.current_position()).length() / 2.)?;
             let ry = optional(3, rx)?;
             let radii = vector(rx.max(0.), ry.max(0.));
             let rotation = optional(4, 0.)?;
             let flags = ArcFlags {
-                sweep: optional(5, 0.)? == 0.,
-                large_arc: optional(6, 0.)? != 0.,
+                sweep: optional_integer(5, 0) == 0,
+                large_arc: optional_integer(6, 0) != 0,
             };
             b.arc_to(radii, Angle::degrees(rotation), flags, to);
             Ok((
@@ -225,24 +225,28 @@ fn segment(b: &mut Builder, kind: &str, f: &[&str], ending: bool) -> Result<(Pat
                     clockwise: flags.sweep,
                     large: flags.large_arc,
                 },
-                ending && optional(7, 0.)? != 0.,
+                ending && optional_integer(7, 0) != 0,
             ))
         }
-        "curve" if (4..=7).contains(&f.len()) => {
+        "curve" => {
+            let len = f.len().min(if ending { 7 } else { 6 });
+            ensure!(len >= 4, "missing curve control point");
             let ctrl = point(value(f[2])?, value(f[3])?);
-            let command = if f.len() >= 6 {
+            let (command, closed) = if len >= 6 {
                 let ctrl2 = point(value(f[4])?, value(f[5])?);
                 b.cubic_bezier_to(ctrl, ctrl2, to);
-                PathCommand::Cubic(ctrl, ctrl2, to)
+                (
+                    PathCommand::Cubic(ctrl, ctrl2, to),
+                    ending && len == 7 && flag(f[6]),
+                )
             } else {
                 b.quadratic_bezier_to(ctrl, to);
-                PathCommand::Quadratic(ctrl, to)
+                (
+                    PathCommand::Quadratic(ctrl, to),
+                    ending && len == 5 && flag(f[4]),
+                )
             };
-            if f.len() % 2 == 1 {
-                ensure!(ending, "use ClosePath to close a path");
-                return Ok((command, optional(f.len() - 1, 0.)? != 0.));
-            }
-            Ok((command, false))
+            Ok((command, closed))
         }
         _ => bail!("invalid path segment or arguments: {kind}"),
     }

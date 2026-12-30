@@ -57,6 +57,7 @@ pub struct Label {
     pub color: u32,
     pub effect: TextEffect,
     pub inline: super::inline::Inline,
+    clip_wrap: bool,
 }
 
 impl Label {
@@ -118,17 +119,7 @@ impl Label {
         Ok(match self.case.as_str() {
             "upper" => text.to_uppercase(),
             "lower" => text.to_lowercase(),
-            "proper" => text
-                .split_inclusive(char::is_whitespace)
-                .map(|word| {
-                    let mut chars = word.chars();
-                    let first = chars
-                        .next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_default();
-                    first + &chars.as_str().to_lowercase()
-                })
-                .collect(),
+            "proper" => super::proper_case(&text),
             _ => text,
         })
     }
@@ -160,6 +151,14 @@ impl Label {
     }
 
     pub(super) fn parse(opts: &Options, values: &Readings) -> Result<Self> {
+        Self::parse_inherit(opts, values, None)
+    }
+
+    pub(super) fn parse_inherit(
+        opts: &Options,
+        values: &Readings,
+        old: Option<&Self>,
+    ) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
         let bindings = super::bindings(opts, values)?;
         let mut size = opts.get("fontsize").map_or(10., |v| read_float(v, 10.)) as f32;
@@ -167,10 +166,18 @@ impl Label {
             size = 10.;
         }
         ensure!((0. ..=12288.).contains(&size), "invalid font size");
-        let (align, vertical) = alignment(get("stringalign"));
+        let raw_align = opts.get("stringalign").map_or("LEFT", String::as_str);
+        let (current_align, vertical, justify, align_matched) = parse_alignment(raw_align);
+        let (align, justify) = if align_matched {
+            (current_align, justify)
+        } else if let Some(old) = old {
+            (old.align, old.justify)
+        } else {
+            (Align::Left, false)
+        };
         let clip = opts.get("clipstring").map_or(0, |raw| read_int(raw, 0));
         let limit = |name: &str, fixed: &str| -> Option<f32> {
-            if clip != 2 || opts.contains_key(fixed) {
+            if opts.get(fixed).is_some_and(|value| !value.is_empty()) {
                 return None;
             }
             opts.get(name)
@@ -178,11 +185,24 @@ impl Label {
                 .filter(|&value| value != -1)
                 .map(|value| value.max(0) as f32)
         };
+        let (clip_wrap, auto_clip, max_width, max_height) = match clip {
+            0 => (false, false, None, None),
+            1 => (true, false, None, None),
+            2 => (
+                true,
+                true,
+                limit("clipstringw", "w"),
+                limit("clipstringh", "h"),
+            ),
+            _ => old.map_or((false, false, None, None), |old| {
+                (old.clip_wrap, old.auto_clip, old.max_width, old.max_height)
+            }),
+        };
         let style = get("stringstyle").to_ascii_lowercase();
         let bold = matches!(style.as_str(), "bold" | "bolditalic");
         let italic = matches!(style.as_str(), "italic" | "bolditalic");
         let default_weight = if bold { 700 } else { 400 };
-        let (weight, explicit_weight) = match opts.get("fontweight") {
+        let (mut weight, mut explicit_weight) = match opts.get("fontweight") {
             Some(raw) => {
                 let n = read_int(raw, -1);
                 if (1..1000).contains(&n) {
@@ -193,6 +213,13 @@ impl Label {
             }
             None => (default_weight, false),
         };
+        if !explicit_weight
+            && let Some(old) = old
+            && old.explicit_weight
+        {
+            weight = old.weight;
+            explicit_weight = true;
+        }
         let effect_color = || color(opts, "fonteffectcolor", 0xff);
         let effect = match get("stringeffect").to_ascii_lowercase().as_str() {
             "shadow" => TextEffect::Shadow(effect_color()?),
@@ -213,20 +240,19 @@ impl Label {
             case: get("stringcase").to_ascii_lowercase(),
             italic,
             editable: get("meter").eq_ignore_ascii_case("textedit"),
-            wrap: matches!(clip, 1 | 2),
-            auto_clip: clip == 2,
+            wrap: clip_wrap,
+            auto_clip,
             align,
             angle: opts.get("angle").map_or(0., |v| read_float(v, 0.)) as f32,
-            justify: get("stringalign")
-                .to_ascii_lowercase()
-                .starts_with("justify"),
+            justify,
             vertical,
             auto_width: !opts.get("w").is_some_and(|value| !value.is_empty()),
             auto_height: !opts.get("h").is_some_and(|value| !value.is_empty()),
-            max_width: limit("clipstringw", "w"),
-            max_height: limit("clipstringh", "h"),
+            max_width,
+            max_height,
             face: opts
                 .get("fontface")
+                .filter(|value| !value.is_empty())
                 .cloned()
                 .unwrap_or_else(|| "Arial".into()),
             size: size * (4. / 3.),
@@ -236,30 +262,38 @@ impl Label {
             color: color(opts, "fontcolor", 0xff)?,
             effect,
             inline: super::inline::Inline::parse(opts, values)?,
+            clip_wrap,
         })
     }
 }
 
-pub(crate) fn alignment(value: &str) -> (Align, Vertical) {
+fn parse_alignment(value: &str) -> (Align, Vertical, bool, bool) {
     let value = value.to_ascii_lowercase();
-    let (align, rest) = if let Some(rest) = value.strip_prefix("center") {
-        (Align::Center, rest)
+    let (align, justify, rest, matched) = if let Some(rest) = value.strip_prefix("center") {
+        (Align::Center, false, rest, true)
     } else if let Some(rest) = value.strip_prefix("right") {
-        (Align::Right, rest)
+        (Align::Right, false, rest, true)
+    } else if let Some(rest) = value.strip_prefix("left") {
+        (Align::Left, false, rest, true)
+    } else if let Some(rest) = value.strip_prefix("justify") {
+        (Align::Left, true, rest, true)
     } else {
-        (
-            Align::Left,
-            value
-                .strip_prefix("left")
-                .or_else(|| value.strip_prefix("justify"))
-                .unwrap_or_default(),
-        )
+        (Align::Left, false, "", false)
     };
-    let vertical = match rest.trim() {
-        "center" => Vertical::Center,
-        "bottom" => Vertical::Bottom,
-        _ => Vertical::Top,
+    let vertical = if matched {
+        match rest.trim() {
+            "center" => Vertical::Center,
+            "bottom" => Vertical::Bottom,
+            _ => Vertical::Top,
+        }
+    } else {
+        Vertical::Top
     };
+    (align, vertical, justify, matched)
+}
+
+pub(crate) fn alignment(value: &str) -> (Align, Vertical) {
+    let (align, vertical, _, _) = parse_alignment(value);
     (align, vertical)
 }
 
@@ -288,6 +322,17 @@ mod tests {
             Label::parse(&opts, &values)?.text(&values)?,
             "%1 STATUS: READY!\nOK"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn proper_case_uses_windows_title_case_mapping() -> Result<()> {
+        let values = Readings::new();
+        let opts = Options::from([
+            ("text".into(), "hELLO wORLD".into()),
+            ("stringcase".into(), "Proper".into()),
+        ]);
+        assert_eq!(Label::parse(&opts, &values)?.text(&values)?, "Hello World");
         Ok(())
     }
 
@@ -376,6 +421,70 @@ mod tests {
         assert!(label.wrap);
         assert!(!label.auto_clip);
         assert_eq!(label.max_width, None);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_font_face_and_clip_string_limits_follow_defined_dimensions() -> Result<()> {
+        let values = Readings::new();
+        let parse = |pairs: &[(&str, &str)]| -> Result<Label> {
+            let opts = pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+            Label::parse(&opts, &values)
+        };
+        assert_eq!(parse(&[("fontface", "")])?.face, "Arial");
+        assert_eq!(parse(&[("fontface", "Segoe UI")])?.face, "Segoe UI");
+        let label = parse(&[("clipstring", "2"), ("w", ""), ("clipstringw", "12")])?;
+        assert_eq!(label.max_width, Some(12.));
+        let label = parse(&[("clipstring", "2"), ("w", "40"), ("clipstringw", "12")])?;
+        assert_eq!(label.max_width, None);
+        Ok(())
+    }
+
+    #[test]
+    fn dynamic_string_options_keep_previous_valid_state() -> Result<()> {
+        let values = Readings::new();
+        let old = Label::parse(
+            &Options::from([
+                ("fontweight".into(), "350".into()),
+                ("stringalign".into(), "RightCenter".into()),
+                ("clipstring".into(), "2".into()),
+                ("clipstringw".into(), "120".into()),
+                ("clipstringh".into(), "40".into()),
+            ]),
+            &values,
+        )?;
+        let next = Label::parse_inherit(
+            &Options::from([
+                ("fontweight".into(), "invalid".into()),
+                ("stringalign".into(), "Bogus".into()),
+                ("clipstring".into(), "3".into()),
+            ]),
+            &values,
+            Some(&old),
+        )?;
+        assert_eq!(next.weight, 350);
+        assert!(next.explicit_weight);
+        assert_eq!(next.align, Align::Right);
+        assert!(matches!(next.vertical, Vertical::Top));
+        assert!(!next.justify);
+        assert!(next.wrap);
+        assert!(next.auto_clip);
+        assert_eq!(next.max_width, Some(120.));
+        assert_eq!(next.max_height, Some(40.));
+
+        let next = Label::parse_inherit(
+            &Options::from([("stringalign".into(), "CenterBottom".into())]),
+            &values,
+            Some(&old),
+        )?;
+        assert_eq!(next.weight, 350);
+        assert_eq!(next.align, Align::Center);
+        assert!(matches!(next.vertical, Vertical::Bottom));
+        assert!(!next.wrap);
+        assert!(!next.auto_clip);
         Ok(())
     }
 }

@@ -7,7 +7,11 @@ mod segments;
 mod transform;
 
 use super::fill::{Fill, color_value, components};
-use crate::{ini::Options, measure::string::parse_float, vector::Drawing};
+use crate::{
+    ini::Options,
+    measure::string::{parse_float, read_int},
+    vector::Drawing,
+};
 use anyhow::{Context, Result, ensure};
 use lyon::path::Path;
 use lyon::tessellation::{FillRule, LineJoin, StrokeOptions};
@@ -28,12 +32,28 @@ fn split(raw: &str) -> Result<(String, &str)> {
 }
 
 fn value(raw: &str) -> Result<f32> {
+    value_or(raw, 0.)
+}
+
+fn value_or(raw: &str, default: f32) -> Result<f32> {
     if super::pending_geometry(raw) {
         return Ok(0.);
     }
-    let n = parse_float(raw, 0.) as f32;
+    let n = parse_float(raw, f64::from(default)) as f32;
     ensure!(n.abs() <= 1_000_000., "shape argument out of range");
     Ok(n)
+}
+
+fn integer(raw: &str) -> i32 {
+    if super::pending_geometry(raw) {
+        0
+    } else {
+        read_int(raw, 0)
+    }
+}
+
+fn flag(raw: &str) -> bool {
+    integer(raw) != 0
 }
 
 fn numbers(raw: &str) -> Result<Vec<f32>> {
@@ -129,7 +149,7 @@ fn stroke(attrs: &Modifiers) -> Result<StrokeSettings> {
             }
         };
         if let Some(limit) = parts.next() {
-            let limit = value(limit)?;
+            let limit = value_or(limit, 10.)?;
             if limit >= 0. {
                 settings.options.miter_limit = limit.max(1.);
             } else {
@@ -370,7 +390,7 @@ pub(super) fn parse_with_regions(
         shapes[index] = Some(combine::build(opts, raw, &mut shapes).with_context(|| key(index))?);
     }
     let mut drawing = Drawing::shape(interactive);
-    drawing.anti_alias = crate::section::enabled(opts, "antialias");
+    drawing.anti_alias = true;
     let defined = |key: &str| opts.get(key).is_some_and(|value| !value.is_empty());
     let measure = !defined("w") || !defined("h");
     let mut auto_size = measure.then_some((0., 0.));

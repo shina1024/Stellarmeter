@@ -131,6 +131,9 @@ impl Field {
     }
 
     pub fn inherit(&mut self, old: &mut Self) {
+        if self.border_color & 255 == 0 {
+            self.border = old.border;
+        }
         if self.pattern == old.pattern {
             self.mask = std::mem::take(&mut old.mask);
         }

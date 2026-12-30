@@ -11,7 +11,7 @@ use crate::{
     },
     pattern::InputMask,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::cell::OnceCell;
 
 fn system_selection_color() -> u32 {
@@ -73,17 +73,7 @@ impl Case {
         match self {
             Self::Upper => text.to_uppercase(),
             Self::Lower => text.to_lowercase(),
-            Self::Proper => text
-                .split_inclusive(char::is_whitespace)
-                .map(|word| {
-                    let mut chars = word.chars();
-                    let first = chars
-                        .next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_default();
-                    first + &chars.as_str().to_lowercase()
-                })
-                .collect(),
+            Self::Proper => super::proper_case(&text),
             Self::Literal => text,
         }
     }
@@ -126,7 +116,10 @@ impl Field {
             }
             let mut placeholder = Label::parse(&style, values)?;
             placeholder.wrap = label.wrap;
-            if !opts.contains_key("placeholderfontcolor") {
+            if opts
+                .get("placeholderfontcolor")
+                .is_none_or(String::is_empty)
+            {
                 placeholder.color = (label.color & !255) | ((label.color & 255) * 2 / 5);
             }
             Some((get("placeholdertext").to_owned(), placeholder))
@@ -152,7 +145,6 @@ impl Field {
                 .map_or(1., |s| read_float(s, 1.))
                 .max(0.) as f32
         };
-        ensure!(border <= 16384., "invalid FocusBorderWidth");
         let mut field = Self {
             state: State::default(),
             focused_caret: None,
@@ -297,6 +289,49 @@ mod tests {
         assert_eq!(field.border, 0.);
         assert_eq!(field.max_length, 0);
         assert_eq!(field.placeholder.as_ref().unwrap().1.size, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_placeholder_color_uses_the_dimmed_font_color() -> Result<()> {
+        let values = Readings::new();
+        let opts = Options::from([
+            ("fontcolor".into(), "112233CC".into()),
+            ("placeholdertext".into(), "hint".into()),
+            ("placeholderfontcolor".into(), String::new()),
+        ]);
+        let mut label = Label::parse(&opts, &values)?;
+        let field = Field::parse(&opts, &values, &mut label)?;
+        assert_eq!(field.placeholder.as_ref().unwrap().1.color, 0x11223351);
+        Ok(())
+    }
+
+    #[test]
+    fn focus_border_width_keeps_large_values_and_previous_state_for_transparent_colors()
+    -> Result<()> {
+        let values = Readings::new();
+        let old_opts = Options::from([
+            ("focusbordercolor".into(), "000000FF".into()),
+            ("focusborderwidth".into(), "7".into()),
+        ]);
+        let mut old_label = Label::parse(&old_opts, &values)?;
+        let mut old = Field::parse(&old_opts, &values, &mut old_label)?;
+        assert_eq!(old.border, 7.);
+
+        let large_opts = Options::from([
+            ("focusbordercolor".into(), "000000FF".into()),
+            ("focusborderwidth".into(), "20000".into()),
+        ]);
+        let mut large_label = Label::parse(&large_opts, &values)?;
+        let large = Field::parse(&large_opts, &values, &mut large_label)?;
+        assert_eq!(large.border, 20000.);
+
+        let new_opts = Options::from([("focusbordercolor".into(), "00000000".into())]);
+        let mut new_label = Label::parse(&new_opts, &values)?;
+        let mut new = Field::parse(&new_opts, &values, &mut new_label)?;
+        assert_eq!(new.border, 1.);
+        new.inherit(&mut old);
+        assert_eq!(new.border, 7.);
         Ok(())
     }
 }

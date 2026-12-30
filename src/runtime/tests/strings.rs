@@ -92,7 +92,8 @@ Text=%1 / %2"#,
 }
 
 #[test]
-fn meter_flags_and_decimal_places_follow_numeric_formulas_after_updates() -> Result<()> {
+fn decimal_places_follow_numeric_formulas_and_shapes_stay_antialiased_after_updates() -> Result<()>
+{
     let mut skin = init(
         "[Rainmeter]\n[Variables]\nMode=2\n[Amount]\nMeasure=Calc\nFormula=3\nMaxValue=8\n[Label]\nMeter=String\nMeasureName=Amount\nPercentual=(#Mode# - 0)\nNumOfDecimals=(#Mode# + 1)\nDynamicVariables=-1\n[Dot]\nMeter=Shape\nShape=Ellipse 5,5,4\nAntiAlias=(#Mode# > 0)\nDynamicVariables=(1)",
     )?;
@@ -101,7 +102,7 @@ fn meter_flags_and_decimal_places_follow_numeric_formulas_after_updates() -> Res
     assert!(smooth(&skin));
     skin.execute("[!SetVariable Mode 0][!UpdateMeter *]", "label", morning())?;
     assert_eq!(layer(&skin, "label").text, "3.0");
-    assert!(!smooth(&skin));
+    assert!(smooth(&skin));
     Ok(())
 }
 

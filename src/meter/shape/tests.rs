@@ -64,23 +64,17 @@ fn paint_order_shared_modifiers_and_override() -> Result<()> {
 }
 
 #[test]
-fn antialias_defaults_to_off_and_can_be_enabled() -> Result<()> {
+fn shape_drawings_are_always_antialiased() -> Result<()> {
     let plain = draw("Shape=Rectangle 0,0,10,10 | Fill Color FFFFFF")?;
-    assert!(!plain.anti_alias);
-    assert!(plain.texture.is_some());
-    let smooth = draw("AntiAlias=1\nShape=Rectangle 0,0,10,10 | Fill Color FFFFFF")?;
-    assert!(smooth.anti_alias);
-    assert!(smooth.texture.is_none());
+    assert!(plain.anti_alias);
+    assert!(plain.texture.is_none());
+    let configured = draw("AntiAlias=0\nShape=Rectangle 0,0,10,10 | Fill Color FFFFFF")?;
+    assert!(configured.anti_alias);
+    assert!(configured.texture.is_none());
     let shape = "Shape=Ellipse 20.5,20.5,10.2 | Fill Color FFFFFF";
     let plain = draw(shape)?.rasterize()?.0;
     assert!(
-        !plain
-            .pixels()
-            .any(|pixel| pixel.0[3] > 0 && pixel.0[3] < 255)
-    );
-    let smooth = draw(&format!("AntiAlias=1\n{shape}"))?.rasterize()?.0;
-    assert!(
-        smooth
+        plain
             .pixels()
             .any(|pixel| pixel.0[3] > 0 && pixel.0[3] < 255)
     );
@@ -88,7 +82,7 @@ fn antialias_defaults_to_off_and_can_be_enabled() -> Result<()> {
 }
 
 #[test]
-fn skin_antialias_option_reaches_shape_drawings() -> Result<()> {
+fn skin_antialias_option_does_not_disable_shape_antialiasing() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Skin.ini");
     std::fs::write(
@@ -105,7 +99,7 @@ fn skin_antialias_option_reaches_shape_drawings() -> Result<()> {
             _ => panic!("expected shape meter"),
         })
         .collect();
-    assert_eq!(flags, [(false, true), (true, false)]);
+    assert_eq!(flags, [(true, false), (true, false)]);
     Ok(())
 }
 
@@ -503,11 +497,11 @@ fn triangle_dash_cap_turns_a_zero_length_dash_into_a_diamond() -> Result<()> {
     .rasterize()?;
     let alpha = |x: f32, y: f32| image.get_pixel((x - origin_x) as u32, (y - origin_y) as u32)[3];
     assert_eq!(alpha(10., 10.), 255);
-    assert_eq!(alpha(10., 6.), 255);
-    assert_eq!(alpha(10., 14.), 255);
+    assert!(alpha(10., 6.) > 0);
+    assert!(alpha(10., 14.) > 0);
     assert_eq!(alpha(10., 4.), 0);
-    assert_eq!(alpha(6., 10.), 255);
-    assert_eq!(alpha(14., 10.), 255);
+    assert!(alpha(6., 10.) > 0);
+    assert!(alpha(14., 10.) > 0);
     assert_eq!(alpha(4., 10.), 0);
     assert_eq!(alpha(16., 10.), 0);
     Ok(())
@@ -561,6 +555,76 @@ fn sharp_joins_match_direct2d_widened_bounds_and_hit_tests() -> Result<()> {
             assert_eq!(hits(&drawing, 77., 30.), hit, "{join} {limit}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn invalid_miter_limit_falls_back_to_ten() -> Result<()> {
+    let edge = |limit: &str| -> Result<f32> {
+        let drawing = draw(&format!(
+            "Shape=Path P | StrokeWidth 10 | StrokeLineJoin Miter,{limit}\nP=10,20 | LineTo 70,30 | LineTo 10,40"
+        ))?;
+        Ok(drawing
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.geometry.vertices)
+            .map(|point| point.x)
+            .fold(0., f32::max))
+    };
+    assert!((edge("invalid")? - edge("10")?).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
+fn extra_shape_arguments_are_ignored() -> Result<()> {
+    for shape in [
+        "Rectangle 0,0,10,10,2,2,99",
+        "Ellipse 5,5,4,3,99",
+        "Line 0,0,10,0,99",
+        "Arc 0,0,10,0,5,5,0,0,0,0,99",
+        "Curve 0,0,10,0,5,5,6,6,1,99",
+    ] {
+        assert!(draw(&format!("Shape={shape}")).is_ok(), "{shape}");
+    }
+    Ok(())
+}
+
+#[test]
+fn shape_flags_use_integer_parsing() -> Result<()> {
+    let path = draw(
+        "Shape=Path P | Fill Color FFFFFF | StrokeWidth 0\nP=0,0 | SetNoStroke 0.5 | LineTo 10,0 | LineTo 0,10 | ClosePath 0.5",
+    )?;
+    let crate::vector::Primitive::Path {
+        closed, commands, ..
+    } = &path.meshes[0].shape.as_ref().unwrap().primitive
+    else {
+        panic!("expected path primitive");
+    };
+    assert!(!closed);
+    assert!(commands.iter().any(|command| matches!(
+        command,
+        crate::vector::PathCommand::Flags {
+            hidden: false,
+            round: false
+        }
+    )));
+
+    let arc = draw("Shape=Arc 0,0,10,0,5,5,0,0.5,0.5,0.5 | Fill Color FFFFFF | StrokeWidth 0")?;
+    let crate::vector::Primitive::Path {
+        closed, commands, ..
+    } = &arc.meshes[0].shape.as_ref().unwrap().primitive
+    else {
+        panic!("expected arc primitive");
+    };
+    assert!(!closed);
+    assert!(matches!(
+        commands[0],
+        crate::vector::PathCommand::Arc {
+            clockwise: true,
+            large: false,
+            ..
+        }
+    ));
     Ok(())
 }
 

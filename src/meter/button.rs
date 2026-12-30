@@ -1,4 +1,4 @@
-use super::strip::Strip;
+use super::{color, strip::Strip};
 use crate::{ini::Options, raster};
 use anyhow::Result;
 use gpui::RenderImage;
@@ -27,6 +27,7 @@ pub struct Button {
     frames: [OnceLock<Arc<RenderImage>>; 3],
     captured: bool,
     state: State,
+    opaque: bool,
 }
 
 impl Button {
@@ -37,10 +38,13 @@ impl Button {
             *w = strip.w as f32;
             *h = strip.h as f32;
         }
-        Ok(Self::new(strip, padding, (*w, *h)))
+        let solid = color(opts, "solidcolor", 0)?;
+        let solid2 = color(opts, "solidcolor2", solid)?;
+        let opaque = solid & 255 != 0 || solid2 & 255 != 0;
+        Ok(Self::new(strip, padding, (*w, *h), opaque))
     }
 
-    fn new(strip: Option<Strip>, padding: [f32; 4], bounds: (f32, f32)) -> Self {
+    fn new(strip: Option<Strip>, padding: [f32; 4], bounds: (f32, f32), opaque: bool) -> Self {
         Self {
             frames: Default::default(),
             strip,
@@ -48,6 +52,7 @@ impl Button {
             bounds,
             captured: false,
             state: State::Normal,
+            opaque,
         }
     }
 
@@ -76,6 +81,9 @@ impl Button {
         let full_h = h + self.padding[1] + self.padding[3];
         if !(0.0..full_w).contains(&full_x) || !(0.0..full_h).contains(&full_y) {
             return false;
+        }
+        if self.opaque {
+            return true;
         }
         let Some(strip) = &self.strip else {
             return true;
@@ -123,7 +131,7 @@ mod tests {
             });
             let strip = Strip::new(sheet, 3)?;
             let bounds = (strip.w as f32, strip.h as f32);
-            let mut button = Button::new(Some(strip), [0.; 4], bounds);
+            let mut button = Button::new(Some(strip), [0.; 4], bounds, false);
             let index = |b: &Button| b.image().unwrap().as_bytes(0).unwrap()[4];
             assert_eq!(index(&button), 0);
             assert_eq!(button.pointer(ButtonEvent::Down, 0., 1.), (false, false));
@@ -183,13 +191,35 @@ mod tests {
             });
             let strip = Strip::new(sheet, 3)?;
             let bounds = (strip.w as f32, strip.h as f32);
-            let mut button = Button::new(Some(strip), [0.; 4], bounds);
+            let mut button = Button::new(Some(strip), [0.; 4], bounds, false);
             assert!(button.hit(0., 0.));
             assert_eq!(button.pointer(ButtonEvent::Move, 0., 0.), (true, false));
             assert!(!button.hit(4., 0.));
             assert_eq!(button.pointer(ButtonEvent::Down, 0., 0.), (true, false));
             assert!(!button.hit(0., 0.));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn solid_colors_make_transparent_button_pixels_clickable() -> Result<()> {
+        for (raw, opaque) in [
+            ("SolidColor=FF0000", true),
+            ("SolidColor=00000000\nSolidColor2=00000080", true),
+            ("SolidColor=00000000\nSolidColor2=00000000", false),
+        ] {
+            let ini = crate::ini::Ini::parse(
+                format!("[Button]\nMeter=Button\nW=10\nH=6\n{raw}").as_bytes(),
+            )?;
+            let (mut w, mut h) = (10., 6.);
+            let button = Button::parse(ini.section("button")?, &mut w, &mut h)?;
+            assert_eq!(button.opaque, opaque, "{raw}");
+        }
+
+        let strip = Strip::new(RgbaImage::from_pixel(15, 4, Rgba([0, 0, 0, 0])), 3)?;
+        let bounds = (strip.w as f32, strip.h as f32);
+        let button = Button::new(Some(strip), [0.; 4], bounds, true);
+        assert!(button.hit(0., 0.));
         Ok(())
     }
 }
