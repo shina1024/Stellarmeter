@@ -340,7 +340,7 @@ impl Measure {
                     .map_or("", String::as_str)
                     .to_lowercase(),
             ),
-            "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
+            "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts, section_name)?),
             "registry" => Source::Registry(registry::Registry::parse(opts, section_name)?),
             "resmon" => Source::ResMon(resmon::ResMon::parse(opts, section_name)?),
             "runcommand" => Source::RunCommand(run::RunCommand::parse(opts, section_name)?),

@@ -3,7 +3,7 @@ mod session;
 mod system_network;
 
 use crate::{displays::Displays, ini::Options};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use std::env;
 
 pub enum SysInfo {
@@ -16,14 +16,13 @@ pub enum SysInfo {
     Adapter(super::network::Adapter),
     Connectivity(i32),
     NetworkName(String),
+    Unknown,
 }
 
 impl SysInfo {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let kind = opts
-            .get("sysinfotype")
-            .context("missing SysInfoType")?
-            .to_ascii_lowercase();
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let raw = opts.get("sysinfotype").map_or("", |value| value.trim());
+        let kind = raw.to_ascii_lowercase();
         let environment = |key| Self::Text(env::var(key).unwrap_or_default());
         Ok(match kind.as_str() {
             "user_name" => environment("USERNAME"),
@@ -37,7 +36,7 @@ impl SysInfo {
             },
             "computer_name" => environment("COMPUTERNAME"),
             "host_name" | "domain_name" | "dns_server" => Self::NetworkName(kind),
-            "domain_workgroup" => Self::Text(system_network::workgroup()),
+            "domain_workgroup" | "domainworkgroup" => Self::Text(system_network::workgroup()),
             _ if let Some(mask) = system_network::mask(&kind) => Self::Connectivity(mask),
             "os_version" | "os_product_name" => {
                 Self::Text(native::version(kind == "os_product_name")?)
@@ -76,7 +75,18 @@ impl SysInfo {
             | "timezone_standard_name"
             | "timezone_daylight_bias"
             | "timezone_daylight_name" => Self::Zone(kind),
-            _ => Self::Adapter(super::network::Adapter::parse(&kind, opts)?),
+            _ if is_adapter_type(&kind) => {
+                log_adapter_data(opts, source, raw);
+                Self::Adapter(super::network::Adapter::parse(&kind, opts)?)
+            }
+            _ => {
+                crate::debug::push_log(
+                    "Error",
+                    source.to_owned(),
+                    format!("SysInfo: SysInfoType={raw} is not valid."),
+                );
+                Self::Unknown
+            }
         })
     }
 
@@ -103,6 +113,7 @@ impl SysInfo {
             }
             Self::Idle => native::idle()?,
             Self::PowerEvent { logon, wake } => session::power_time(*logon, *wake),
+            Self::Unknown => 0.,
             Self::Display(key, number) => {
                 if key == "num_monitors" {
                     return Ok(displays.count() as f64);
@@ -152,6 +163,46 @@ impl SysInfo {
                 }
             }
         })
+    }
+}
+
+fn is_adapter_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "adapter_alias"
+            | "adapter_description"
+            | "adapter_guid"
+            | "adapter_type"
+            | "adapter_state"
+            | "adapter_status"
+            | "adapter_receive_speed"
+            | "adapter_transmit_speed"
+            | "mac_address"
+            | "ip_address"
+            | "net_mask"
+            | "gateway_address"
+            | "gateway_address_v4"
+            | "gateway_address_v6"
+    )
+}
+
+fn log_adapter_data(opts: &Options, source: &str, kind: &str) {
+    let Some(raw) = opts.get("sysinfodata") else {
+        return;
+    };
+    let raw = raw.trim();
+    if !raw.is_empty() && !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return;
+    }
+    let data = crate::measure::string::read_int(raw, 0);
+    if data <= 0 {
+        crate::debug::push_log(
+            "Notice",
+            source.to_owned(),
+            format!(
+                "SysInfo: SysInfoData={data} is not valid for SysInfoType={kind}, using \"Best\" interface."
+            ),
+        );
     }
 }
 

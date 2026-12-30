@@ -24,6 +24,7 @@ fn documented_types_initialize_and_share_network_samples_across_plugin_and_nativ
         "HOST_NAME",
         "DOMAIN_NAME",
         "DOMAIN_WORKGROUP",
+        "DOMAINWORKGROUP",
         "DNS_SERVER",
         "ADAPTER_DESCRIPTION",
         "ADAPTER_TYPE",
@@ -107,5 +108,67 @@ fn documented_types_initialize_and_share_network_samples_across_plugin_and_nativ
             .value
             .max(values["internet_connectivity_v6"].value)
     );
+    Ok(())
+}
+
+#[test]
+fn invalid_type_and_adapter_data_log_and_fall_back() -> Result<()> {
+    let mut ini = Ini::parse(
+        br#"
+[missingtype]
+Measure=SysInfo
+[bogustype]
+Measure=SysInfo
+SysInfoType=Bogus
+[adapterzero]
+Measure=SysInfo
+SysInfoType=ADAPTER_ALIAS
+SysInfoData=0
+[adapterempty]
+Measure=SysInfo
+SysInfoType=ADAPTER_ALIAS
+SysInfoData=
+[adapterbest]
+Measure=SysInfo
+SysInfoType=ADAPTER_ALIAS
+SysInfoData=BEST
+[adaptername]
+Measure=SysInfo
+SysInfoType=ADAPTER_ALIAS
+SysInfoData=NoSuchAdapter
+"#,
+    )?;
+    ini.displays = crate::displays::Displays::load()?;
+    let mut measures = Measures::parse(&ini)?;
+    measures.update(
+        &ini,
+        Clock {
+            now: Local::now(),
+            locale: Locale::en_US,
+        },
+        None,
+    )?;
+
+    let entries = crate::debug::test_log_entries();
+    assert!(entries.iter().any(|(source, message)| {
+        source == "missingtype" && message == "SysInfo: SysInfoType= is not valid."
+    }));
+    assert!(entries.iter().any(|(source, message)| {
+        source == "bogustype" && message == "SysInfo: SysInfoType=Bogus is not valid."
+    }));
+    for source in ["adapterzero", "adapterempty"] {
+        assert!(entries.iter().any(|(entry_source, message)| {
+            entry_source == source
+                && message
+                    == "SysInfo: SysInfoData=0 is not valid for SysInfoType=ADAPTER_ALIAS, using \"Best\" interface."
+        }));
+    }
+    assert!(
+        !entries
+            .iter()
+            .any(|(source, _)| source == "adapterbest" || source == "adaptername")
+    );
+    assert_eq!(measures.values["missingtype"].value, 0.);
+    assert_eq!(measures.values["bogustype"].value, 0.);
     Ok(())
 }
