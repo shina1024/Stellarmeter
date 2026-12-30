@@ -1,5 +1,11 @@
 use super::{color, numeric::NumericFormat};
-use crate::{formula::number, ini::Options, measure::Readings};
+use crate::{
+    ini::Options,
+    measure::{
+        Readings,
+        string::{read_float, read_int},
+    },
+};
 use anyhow::{Result, ensure};
 
 #[derive(Clone, Copy)]
@@ -156,31 +162,36 @@ impl Label {
     pub(super) fn parse(opts: &Options, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or_default();
         let bindings = super::bindings(opts, values)?;
-        let size = opts.get("fontsize").map_or(Ok(10.), |v| number(v))? as f32;
-        ensure!(size > 0. && size <= 12288., "invalid font size");
+        let mut size = opts.get("fontsize").map_or(10., |v| read_float(v, 10.)) as f32;
+        if size < 0. {
+            size = 10.;
+        }
+        ensure!((0. ..=12288.).contains(&size), "invalid font size");
         let (align, vertical) = alignment(get("stringalign"));
-        let limit = |name: &str, fixed: &str| -> Result<Option<f32>> {
-            if get("clipstring") != "2" || opts.contains_key(fixed) {
-                return Ok(None);
+        let clip = opts.get("clipstring").map_or(0, |raw| read_int(raw, 0));
+        let limit = |name: &str, fixed: &str| -> Option<f32> {
+            if clip != 2 || opts.contains_key(fixed) {
+                return None;
             }
             opts.get(name)
-                .map(|raw| {
-                    let size = number(raw)? as f32;
-                    ensure!(size.is_finite() && size > 0., "invalid {name}");
-                    Ok(size)
-                })
-                .transpose()
+                .map(|raw| read_int(raw, -1))
+                .filter(|&value| value != -1)
+                .map(|value| value.max(0) as f32)
         };
         let style = get("stringstyle").to_ascii_lowercase();
-        let bold = style.contains("bold");
-        let weight = match opts.get("fontweight") {
+        let bold = matches!(style.as_str(), "bold" | "bolditalic");
+        let italic = matches!(style.as_str(), "italic" | "bolditalic");
+        let default_weight = if bold { 700 } else { 400 };
+        let (weight, explicit_weight) = match opts.get("fontweight") {
             Some(raw) => {
-                let n = number(raw)?;
-                ensure!((1.0..=999.0).contains(&n), "invalid FontWeight");
-                n as u16
+                let n = read_int(raw, -1);
+                if (1..1000).contains(&n) {
+                    (n as u16, true)
+                } else {
+                    (default_weight, false)
+                }
             }
-            None if bold => 700,
-            None => 400,
+            None => (default_weight, false),
         };
         let effect_color = || color(opts, "fonteffectcolor", 0xff);
         let effect = match get("stringeffect").to_ascii_lowercase().as_str() {
@@ -200,23 +211,20 @@ impl Label {
             bindings,
             numeric: NumericFormat::parse(opts)?,
             case: get("stringcase").to_ascii_lowercase(),
-            italic: style.contains("italic"),
+            italic,
             editable: get("meter").eq_ignore_ascii_case("textedit"),
-            wrap: matches!(get("clipstring"), "1" | "2"),
-            auto_clip: get("clipstring") == "2",
+            wrap: matches!(clip, 1 | 2),
+            auto_clip: clip == 2,
             align,
-            angle: opts
-                .get("angle")
-                .map_or(Ok(0.), |v| number(v))?
-                .rem_euclid(std::f64::consts::TAU) as f32,
+            angle: opts.get("angle").map_or(0., |v| read_float(v, 0.)) as f32,
             justify: get("stringalign")
                 .to_ascii_lowercase()
                 .starts_with("justify"),
             vertical,
             auto_width: !opts.contains_key("w"),
             auto_height: !opts.contains_key("h"),
-            max_width: limit("clipstringw", "w")?,
-            max_height: limit("clipstringh", "h")?,
+            max_width: limit("clipstringw", "w"),
+            max_height: limit("clipstringh", "h"),
             face: opts
                 .get("fontface")
                 .cloned()
@@ -224,7 +232,7 @@ impl Label {
             size: size * (4. / 3.),
             weight,
             bold,
-            explicit_weight: opts.contains_key("fontweight"),
+            explicit_weight,
             color: color(opts, "fontcolor", 0xff)?,
             effect,
             inline: super::inline::Inline::parse(opts)?,
@@ -308,6 +316,64 @@ mod tests {
             label.layout_text(Some("a\u{a0}b\u{205f}"), &values)?,
             "a\u{a0}\u{200b}b\u{205f}\u{200b}\u{200b}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn rainmeter_string_options_use_defaults_and_prefix_reads() -> Result<()> {
+        let values = Readings::new();
+        let parse = |pairs: &[(&str, &str)]| -> Result<Label> {
+            let opts = pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+            Label::parse(&opts, &values)
+        };
+
+        assert_eq!(parse(&[("fontsize", "abc")])?.size, 0.);
+        assert_eq!(parse(&[("fontsize", "-1")])?.size, 10. * (4. / 3.));
+        assert_eq!(parse(&[("fontsize", "0")])?.size, 0.);
+
+        assert_eq!(parse(&[("angle", "2abc")])?.angle, 2.);
+        assert_eq!(parse(&[("angle", "-1")])?.angle, -1.);
+
+        let label = parse(&[("stringstyle", "BOLDX")])?;
+        assert!(!label.bold);
+        assert!(!label.italic);
+        assert_eq!(label.weight, 400);
+        assert!(!label.explicit_weight);
+
+        let label = parse(&[("stringstyle", "BoldItalic")])?;
+        assert!(label.bold);
+        assert!(label.italic);
+        assert_eq!(label.weight, 700);
+
+        for weight in ["abc", "0", "1000"] {
+            let label = parse(&[("stringstyle", "Bold"), ("fontweight", weight)])?;
+            assert_eq!(label.weight, 700, "{weight}");
+            assert!(!label.explicit_weight, "{weight}");
+        }
+        let label = parse(&[("fontweight", "(300+50)")])?;
+        assert_eq!(label.weight, 350);
+        assert!(label.explicit_weight);
+
+        let label = parse(&[
+            ("clipstring", "2abc"),
+            ("clipstringw", "abc"),
+            ("clipstringh", "-1"),
+        ])?;
+        assert!(label.wrap);
+        assert!(label.auto_clip);
+        assert_eq!(label.max_width, Some(0.));
+        assert_eq!(label.max_height, None);
+
+        let label = parse(&[("clipstring", "2"), ("clipstringw", "-2")])?;
+        assert_eq!(label.max_width, Some(0.));
+
+        let label = parse(&[("clipstring", "1"), ("clipstringw", "12")])?;
+        assert!(label.wrap);
+        assert!(!label.auto_clip);
+        assert_eq!(label.max_width, None);
         Ok(())
     }
 }

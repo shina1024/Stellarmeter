@@ -5,7 +5,7 @@ use crate::{
         string::{read_float, read_int, read_int_prefix},
     },
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 pub struct NumericFormat {
     scale: f64,
@@ -43,9 +43,9 @@ impl NumericFormat {
             .map_or(-1, |raw| read_int(raw, -1))
         {
             -1 => usize::from(raw.contains('.') || (!percent && base.is_some())),
-            value => usize::try_from(value)?,
+            value if value < -1 => 6,
+            value => (value as usize).min(767),
         };
-        ensure!(decimals <= 32, "NumOfDecimals is too large");
         Ok(Self {
             scale,
             base,
@@ -95,7 +95,7 @@ impl NumericFormat {
                 "nan".to_owned()
             }
         } else {
-            format!("{:.*}", self.decimals, value)
+            format!("{:.*}", self.decimals.min(767), value)
         };
         let text = format!("{number}{unit}");
         let text: String = text.chars().take(127).collect();
@@ -189,6 +189,30 @@ mod tests {
         let text = NumericFormat::parse(&long)?.format(&reading(1.))?;
         assert_eq!(text.len(), 127);
         assert!(text.bytes().all(|byte| byte.is_ascii_digit()), "{text:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn num_of_decimals_uses_rainmeter_fmt_negative_and_upper_bounds() -> Result<()> {
+        let reading = |value| Reading {
+            value,
+            ..Default::default()
+        };
+        for raw in ["-2", "-100"] {
+            let opts = Options::from([("numofdecimals".into(), raw.into())]);
+            assert_eq!(
+                NumericFormat::parse(&opts)?.format(&reading(3.))?,
+                "3.000000",
+                "{raw}"
+            );
+        }
+        let opts = Options::from([("numofdecimals".into(), "40".into())]);
+        let text = NumericFormat::parse(&opts)?.format(&reading(3.))?;
+        assert_eq!(text, format!("3.{}", "0".repeat(40)));
+        let opts = Options::from([("numofdecimals".into(), "1000".into())]);
+        let text = NumericFormat::parse(&opts)?.format(&reading(3.))?;
+        assert_eq!(text.len(), 127);
+        assert!(text.starts_with("3.000000"));
         Ok(())
     }
 }

@@ -3,8 +3,15 @@ mod state;
 pub use state::State;
 
 use super::{Label, color};
-use crate::{formula::number, ini::Options, measure::Readings, pattern::InputMask};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    ini::Options,
+    measure::{
+        Readings,
+        string::{read_float, read_int},
+    },
+    pattern::InputMask,
+};
+use anyhow::{Result, ensure};
 use std::cell::OnceCell;
 
 fn system_selection_color() -> u32 {
@@ -98,7 +105,12 @@ impl Field {
                     .get(&format!("placeholder{key}"))
                     .filter(|s| !s.is_empty())
                 {
-                    if key == "fontsize" && number(value)? < 0. {
+                    if key == "fontsize" {
+                        let size = read_float(value, f64::from(label.size) * 0.75);
+                        if size < 0. {
+                            continue;
+                        }
+                        style.insert(key.into(), size.to_string());
                         continue;
                     }
                     if key == "stringstyle"
@@ -137,7 +149,7 @@ impl Field {
             1.
         } else {
             opts.get("focusborderwidth")
-                .map_or(Ok(1.), |s| number(s))?
+                .map_or(1., |s| read_float(s, 1.))
                 .max(0.) as f32
         };
         ensure!(border <= 16384., "invalid FocusBorderWidth");
@@ -157,10 +169,7 @@ impl Field {
             border,
             pattern: pattern.to_owned(),
             mask: OnceCell::new(),
-            max_length: opts
-                .get("maxlength")
-                .map_or(Ok(0.), |s| number(s))
-                .context("invalid MaxLength")? as usize,
+            max_length: opts.get("maxlength").map_or(0, |s| read_int(s, 0)).max(0) as usize,
             case: Case::parse(get("stringcase")),
             input_case: match Case::parse(get("inputcase")) {
                 Case::Proper => Case::Literal,
@@ -270,6 +279,24 @@ mod tests {
         assert_eq!(field.caret_color, 0x112233ff);
         assert_eq!(field.selection_color, system_selection_color());
         assert_eq!(field.selection_color & 255, 128);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_numeric_options_use_rainmeter_defaults() -> Result<()> {
+        let values = Readings::new();
+        let opts = Options::from([
+            ("focusbordercolor".into(), "0,0,0,255".into()),
+            ("focusborderwidth".into(), "invalid".into()),
+            ("maxlength".into(), "invalid".into()),
+            ("placeholdertext".into(), "hint".into()),
+            ("placeholderfontsize".into(), "invalid".into()),
+        ]);
+        let mut label = Label::parse(&opts, &values)?;
+        let field = Field::parse(&opts, &values, &mut label)?;
+        assert_eq!(field.border, 0.);
+        assert_eq!(field.max_length, 0);
+        assert_eq!(field.placeholder.as_ref().unwrap().1.size, 0.);
         Ok(())
     }
 }
