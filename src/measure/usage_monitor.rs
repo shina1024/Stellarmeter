@@ -331,11 +331,26 @@ pub struct UsageMonitor {
 }
 
 impl UsageMonitor {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let alias = opts
-            .get("alias")
-            .map(|value| value.to_ascii_uppercase())
-            .unwrap_or_default();
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let alias_raw = opts.get("alias").map(String::as_str).unwrap_or("");
+        let alias = alias_raw.to_ascii_uppercase();
+        if !matches!(
+            alias.as_str(),
+            "" | "CPU"
+                | "RAM"
+                | "RAMSHARED"
+                | "IO"
+                | "IOREAD"
+                | "IOWRITE"
+                | "GPU"
+                | "VRAM"
+                | "VRAMSHARED"
+                | "NETDOWN"
+                | "NETUP"
+                | "CUSTOM"
+        ) {
+            crate::measure::invalid_enum(source, "Alias", alias_raw);
+        }
         let mut category = String::new();
         let mut counter = String::new();
         let mut percent = false;
@@ -673,28 +688,37 @@ mod tests {
 
     #[test]
     fn usage_monitor_parses_aliases_overrides_and_index_forms() {
-        let cpu = UsageMonitor::parse(&Options::from([("alias".into(), "CPU".into())]))
-            .unwrap()
-            .config;
+        let cpu = UsageMonitor::parse(
+            &Options::from([("alias".into(), "CPU".into())]),
+            "UsageMonitor",
+        )
+        .unwrap()
+        .config;
         assert_eq!(cpu.category, "Process");
         assert_eq!(cpu.counter, "% Processor Time");
         assert!(cpu.percent);
         assert_eq!(cpu.max_value, 100.0);
 
-        let gpu = UsageMonitor::parse(&Options::from([("alias".into(), "gpu".into())]))
-            .unwrap()
-            .config;
+        let gpu = UsageMonitor::parse(
+            &Options::from([("alias".into(), "gpu".into())]),
+            "UsageMonitor",
+        )
+        .unwrap()
+        .config;
         assert_eq!(gpu.category, "GPU Engine");
         assert!(gpu.pid_to_name);
         assert_eq!(gpu.max_value, 100.0);
 
-        let custom = UsageMonitor::parse(&Options::from([
-            ("alias".into(), "CPU".into()),
-            ("category".into(), "System".into()),
-            ("counter".into(), "Processes".into()),
-            ("index".into(), "Average".into()),
-            ("whitelist".into(), "foo | bar".into()),
-        ]))
+        let custom = UsageMonitor::parse(
+            &Options::from([
+                ("alias".into(), "CPU".into()),
+                ("category".into(), "System".into()),
+                ("counter".into(), "Processes".into()),
+                ("index".into(), "Average".into()),
+                ("whitelist".into(), "foo | bar".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap()
         .config;
         assert_eq!(custom.category, "System");
@@ -704,10 +728,13 @@ mod tests {
         assert_eq!(custom.block_type, BlockType::Whitelist);
         assert_eq!(custom.block_list, ["foo", "bar"]);
 
-        let count = UsageMonitor::parse(&Options::from([
-            ("alias".into(), "CPU".into()),
-            ("index".into(), "Count".into()),
-        ]))
+        let count = UsageMonitor::parse(
+            &Options::from([
+                ("alias".into(), "CPU".into()),
+                ("index".into(), "Count".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap()
         .config;
         assert_eq!(count.index_type, IndexType::Count);
@@ -716,12 +743,37 @@ mod tests {
     }
 
     #[test]
+    fn invalid_alias_falls_back_to_custom_and_logs() {
+        let monitor = UsageMonitor::parse(
+            &Options::from([
+                ("alias".into(), "Bogus".into()),
+                ("category".into(), "System".into()),
+                ("counter".into(), "Processes".into()),
+            ]),
+            "usage-monitor-fallback-test",
+        )
+        .unwrap();
+        assert_eq!(monitor.config.category, "System");
+        assert_eq!(monitor.config.counter, "Processes");
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "usage-monitor-fallback-test" && message == "Alias=Bogus is not valid"
+                })
+        );
+    }
+
+    #[test]
     fn usage_monitor_rolls_up_processes_and_applies_filters() {
-        let config = UsageMonitor::parse(&Options::from([
-            ("category".into(), "Process".into()),
-            ("counter".into(), "% Processor Time".into()),
-            ("index".into(), "1".into()),
-        ]))
+        let config = UsageMonitor::parse(
+            &Options::from([
+                ("category".into(), "Process".into()),
+                ("counter".into(), "% Processor Time".into()),
+                ("index".into(), "1".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap()
         .config;
         let data = build_data(&snapshot(), &config);
@@ -739,12 +791,15 @@ mod tests {
         assert_eq!(data.by_usage[0].name, "chrome#1");
         assert_eq!(data.by_usage[0].value, 20.0);
 
-        let whitelist = UsageMonitor::parse(&Options::from([
-            ("category".into(), "Process".into()),
-            ("counter".into(), "% Processor Time".into()),
-            ("rollup".into(), "0".into()),
-            ("whitelist".into(), "chrome#1".into()),
-        ]))
+        let whitelist = UsageMonitor::parse(
+            &Options::from([
+                ("category".into(), "Process".into()),
+                ("counter".into(), "% Processor Time".into()),
+                ("rollup".into(), "0".into()),
+                ("whitelist".into(), "chrome#1".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap()
         .config;
         let data = build_data(&snapshot(), &whitelist);
@@ -770,12 +825,15 @@ mod tests {
             values: vec![100.0, 25.0],
             has_values: true,
         };
-        let mut percent = UsageMonitor::parse(&Options::from([
-            ("category".into(), "Process".into()),
-            ("counter".into(), "% Processor Time".into()),
-            ("name".into(), "foo".into()),
-            ("percent".into(), "1".into()),
-        ]))
+        let mut percent = UsageMonitor::parse(
+            &Options::from([
+                ("category".into(), "Process".into()),
+                ("counter".into(), "% Processor Time".into()),
+                ("name".into(), "foo".into()),
+                ("percent".into(), "1".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap();
         percent.config.category = "Process".into();
         let data = build_data(&snapshot, &percent.config);
@@ -805,21 +863,27 @@ mod tests {
 
     #[test]
     fn usage_monitor_reads_system_and_process_counters() {
-        let mut processes = UsageMonitor::parse(&Options::from([
-            ("category".into(), "System".into()),
-            ("counter".into(), "Processes".into()),
-            ("index".into(), "0".into()),
-        ]))
+        let mut processes = UsageMonitor::parse(
+            &Options::from([
+                ("category".into(), "System".into()),
+                ("counter".into(), "Processes".into()),
+                ("index".into(), "0".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap();
         let (value, _, text) = processes.read();
         assert!(value > 0., "process count was {value}");
         assert_eq!(text.as_deref(), Some("Total"));
 
-        let mut idle = UsageMonitor::parse(&Options::from([
-            ("alias".into(), "CPU".into()),
-            ("name".into(), "Idle".into()),
-            ("percent".into(), "0".into()),
-        ]))
+        let mut idle = UsageMonitor::parse(
+            &Options::from([
+                ("alias".into(), "CPU".into()),
+                ("name".into(), "Idle".into()),
+                ("percent".into(), "0".into()),
+            ]),
+            "UsageMonitor",
+        )
         .unwrap();
         idle.read();
         std::thread::sleep(Duration::from_millis(1100));

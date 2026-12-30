@@ -88,11 +88,11 @@ fn reference(path: &str) -> Option<String> {
 }
 
 impl FileMeasure {
-    pub fn parse(kind: &str, opts: &Options) -> Result<Self> {
+    pub fn parse(kind: &str, opts: &Options, source: &str) -> Result<Self> {
         let (key, field) = match kind {
             "quote" => ("pathname", Field::Quote),
-            "folderinfo" => ("folder", Field::Folder(folder::Info::parse(opts)?)),
-            "fileview" => ("path", Field::View(view::Selection::parse(opts)?)),
+            "folderinfo" => ("folder", Field::Folder(folder::Info::parse(opts, source))),
+            "fileview" => ("path", Field::View(view::Selection::parse(opts, source)?)),
             _ => anyhow::bail!("invalid file measure {kind}"),
         };
         let path = opts.get(key).cloned().unwrap_or_default();
@@ -107,7 +107,7 @@ impl FileMeasure {
             Some(Arc::new(match field {
                 Field::Quote => Operation::Quote(quote::Quote::parse(opts)),
                 Field::Folder(_) => Operation::Folder(folder::Folder::parse(opts)?),
-                Field::View(_) => Operation::View(view::Config::parse(opts)?),
+                Field::View(_) => Operation::View(view::Config::parse(opts, source)?),
             }))
         };
         Ok(Self {

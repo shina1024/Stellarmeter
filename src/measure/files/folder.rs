@@ -1,6 +1,6 @@
 use super::walk;
 use crate::{ini::Options, pattern::Pattern};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::path::Path;
 
 #[derive(Clone)]
@@ -24,14 +24,17 @@ pub(crate) struct Totals {
 }
 
 impl Info {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let name = opts.get("infotype").map_or("FileCount", String::as_str);
-        Ok(match name.to_ascii_lowercase().as_str() {
-            "filecount" | "filecountstr" => Self::Files,
+    pub fn parse(opts: &Options, source: &str) -> Self {
+        let raw = opts.get("infotype").map(String::as_str).unwrap_or("");
+        match raw.to_ascii_lowercase().as_str() {
+            "" | "filecount" | "filecountstr" => Self::Files,
             "foldercount" | "foldercountstr" => Self::Folders,
             "foldersize" | "foldersizestr" => Self::Size,
-            _ => bail!("invalid FolderInfo InfoType={name}"),
-        })
+            _ => {
+                crate::measure::invalid_enum(source, "InfoType", raw);
+                Self::Files
+            }
+        }
     }
 
     pub fn read(self, totals: &Totals) -> f64 {
@@ -77,5 +80,26 @@ impl Folder {
             Ok(true)
         })?;
         Ok(totals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_info_type_falls_back_and_logs() {
+        let info = Info::parse(
+            &Options::from([("infotype".into(), "Bogus".into())]),
+            "folderinfo-fallback-test",
+        );
+        assert!(matches!(info, Info::Files));
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "folderinfo-fallback-test" && message == "InfoType=Bogus is not valid"
+                })
+        );
     }
 }

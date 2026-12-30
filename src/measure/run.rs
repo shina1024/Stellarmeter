@@ -448,7 +448,7 @@ pub(super) struct RunCommand {
 }
 
 impl RunCommand {
-    pub(super) fn parse(opts: &Options) -> Result<Self> {
+    pub(super) fn parse(opts: &Options, source: &str) -> Result<Self> {
         let program = match opts.get("program") {
             Some(value) if value.is_empty() => "cmd.exe /U /C".to_owned(),
             Some(value) => value.clone(),
@@ -461,26 +461,26 @@ impl RunCommand {
         let timeout = opts
             .get("timeout")
             .map_or(-1, |value| crate::measure::string::read_int(value, -1));
-        let state = match opts
-            .get("state")
-            .map(|value| value.to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("hide") => WindowState::Hide,
-            Some("show") => WindowState::Show,
-            Some("minimize") => WindowState::Minimize,
-            Some("maximize") => WindowState::Maximize,
-            Some(_) => WindowState::Hide,
+        let state_raw = opts.get("state").map(String::as_str).unwrap_or("");
+        let state = match state_raw.to_ascii_lowercase().as_str() {
+            "" | "hide" => WindowState::Hide,
+            "show" => WindowState::Show,
+            "minimize" => WindowState::Minimize,
+            "maximize" => WindowState::Maximize,
+            _ => {
+                crate::measure::invalid_enum(source, "State", state_raw);
+                WindowState::Hide
+            }
         };
-        let output_type = match opts
-            .get("outputtype")
-            .map(|value| value.to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("utf16") | Some("utf-16") => OutputType::Utf16,
-            Some("utf8") | Some("utf-8") => OutputType::Utf8,
-            Some("ansi") => OutputType::Ansi,
-            Some(_) => OutputType::Utf16,
+        let output_raw = opts.get("outputtype").map(String::as_str).unwrap_or("");
+        let output_type = match output_raw.to_ascii_lowercase().as_str() {
+            "" | "utf16" | "utf-16" => OutputType::Utf16,
+            "utf8" | "utf-8" => OutputType::Utf8,
+            "ansi" => OutputType::Ansi,
+            _ => {
+                crate::measure::invalid_enum(source, "OutputType", output_raw);
+                OutputType::Utf16
+            }
         };
         Ok(Self {
             program,
@@ -756,33 +756,51 @@ mod tests {
 
     #[test]
     fn parses_defaults_aliases_and_rainmeter_fallbacks() -> Result<()> {
-        let run = RunCommand::parse(&Options::from([("measure".into(), "RunCommand".into())]))?;
+        let run = RunCommand::parse(
+            &Options::from([("measure".into(), "RunCommand".into())]),
+            "RunCommand",
+        )?;
         assert!(run.program.contains("cmd") || run.program.contains("COMSPEC"));
         assert_eq!(run.timeout, -1);
         assert_eq!(run.state, WindowState::Hide);
         assert_eq!(run.output_type, OutputType::Utf16);
 
-        let run = RunCommand::parse(&Options::from([
-            ("program".into(), String::new()),
-            ("timeout".into(), "500".into()),
-            ("state".into(), "MINIMIZE".into()),
-            ("outputtype".into(), "UTF-8".into()),
-        ]))?;
+        let run = RunCommand::parse(
+            &Options::from([
+                ("program".into(), String::new()),
+                ("timeout".into(), "500".into()),
+                ("state".into(), "MINIMIZE".into()),
+                ("outputtype".into(), "UTF-8".into()),
+            ]),
+            "RunCommand",
+        )?;
         assert_eq!(run.program, "cmd.exe /U /C");
         assert_eq!(run.timeout, 500);
         assert_eq!(run.state, WindowState::Minimize);
         assert_eq!(run.output_type, OutputType::Utf8);
 
-        let fallback = RunCommand::parse(&Options::from([
-            ("state".into(), "invalid".into()),
-            ("outputtype".into(), "invalid".into()),
-            ("timeout".into(), "soon".into()),
-        ]))?;
+        let fallback = RunCommand::parse(
+            &Options::from([
+                ("state".into(), "invalid".into()),
+                ("outputtype".into(), "invalid".into()),
+                ("timeout".into(), "soon".into()),
+            ]),
+            "runcommand-fallback-test",
+        )?;
         assert_eq!(fallback.state, WindowState::Hide);
         assert_eq!(fallback.output_type, OutputType::Utf16);
         assert_eq!(fallback.timeout, 0);
-        let overflow =
-            RunCommand::parse(&Options::from([("timeout".into(), "2147483648".into())]))?;
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "runcommand-fallback-test" && message == "State=invalid is not valid"
+        }));
+        assert!(entries.iter().any(|(source, message)| {
+            source == "runcommand-fallback-test" && message == "OutputType=invalid is not valid"
+        }));
+        let overflow = RunCommand::parse(
+            &Options::from([("timeout".into(), "2147483648".into())]),
+            "RunCommand",
+        )?;
         assert_eq!(overflow.timeout, -1);
         Ok(())
     }

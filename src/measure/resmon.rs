@@ -39,16 +39,17 @@ impl Drop for ProcessHandle {
 }
 
 impl ResMon {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let kind = match opts
-            .get("rescounttype")
-            .map(|value| value.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("user") => Kind::User,
-            Some("handle") => Kind::Handle,
-            Some("window") => Kind::Window,
-            _ => Kind::Gdi,
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let raw = opts.get("rescounttype").map(String::as_str).unwrap_or("");
+        let kind = match raw.to_ascii_lowercase().as_str() {
+            "" | "gdi" => Kind::Gdi,
+            "user" => Kind::User,
+            "handle" => Kind::Handle,
+            "window" => Kind::Window,
+            _ => {
+                super::invalid_enum(source, "ResCountType", raw);
+                Kind::Gdi
+            }
         };
         Ok(Self {
             kind,
@@ -189,7 +190,10 @@ mod tests {
 
     #[test]
     fn resmon_parses_types_and_defaults_to_gdi() {
-        assert_eq!(ResMon::parse(&Options::new()).unwrap().kind, Kind::Gdi);
+        assert_eq!(
+            ResMon::parse(&Options::new(), "ResMon").unwrap().kind,
+            Kind::Gdi
+        );
         for (value, expected) in [
             ("USER", Kind::User),
             ("handle", Kind::Handle),
@@ -197,14 +201,34 @@ mod tests {
             ("unknown", Kind::Gdi),
         ] {
             let opts = Options::from([("rescounttype".into(), value.into())]);
-            assert_eq!(ResMon::parse(&opts).unwrap().kind, expected);
+            assert_eq!(ResMon::parse(&opts, "ResMon").unwrap().kind, expected);
         }
     }
 
     #[test]
+    fn invalid_res_count_type_falls_back_and_logs() {
+        let res = ResMon::parse(
+            &Options::from([("rescounttype".into(), "Bogus".into())]),
+            "resmon-fallback-test",
+        )
+        .unwrap();
+        assert_eq!(res.kind, Kind::Gdi);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "resmon-fallback-test" && message == "ResCountType=Bogus is not valid"
+                })
+        );
+    }
+
+    #[test]
     fn resmon_counts_windows_and_current_process_handles() {
-        let windows =
-            ResMon::parse(&Options::from([("rescounttype".into(), "WINDOW".into())])).unwrap();
+        let windows = ResMon::parse(
+            &Options::from([("rescounttype".into(), "WINDOW".into())]),
+            "ResMon",
+        )
+        .unwrap();
         assert!(windows.read() > 0.);
 
         let name = std::env::current_exe()
@@ -213,10 +237,13 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let handles = ResMon::parse(&Options::from([
-            ("rescounttype".into(), "HANDLE".into()),
-            ("processname".into(), name),
-        ]))
+        let handles = ResMon::parse(
+            &Options::from([
+                ("rescounttype".into(), "HANDLE".into()),
+                ("processname".into(), name),
+            ]),
+            "ResMon",
+        )
         .unwrap();
         assert!(handles.read() > 0.);
     }

@@ -95,11 +95,15 @@ fn directory(path: &Path) -> String {
     format!("{}\\", path.to_string_lossy().trim_end_matches(['/', '\\']))
 }
 
-fn date_type(s: &str) -> usize {
-    match s.to_ascii_lowercase().as_str() {
+fn date_type(value: &str, source: &str, option: &str) -> usize {
+    match value.to_ascii_lowercase().as_str() {
+        "" | "modified" => 0,
         "created" => 1,
         "accessed" => 2,
-        _ => 0,
+        _ => {
+            crate::measure::invalid_enum(source, option, value);
+            0
+        }
     }
 }
 
@@ -115,7 +119,7 @@ pub(crate) struct Listing {
 }
 
 impl Config {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         let raw = |key: &str| opts.get(key).map_or("", String::as_str);
         let option = |key, default| crate::section::enabled_or(opts, key, default);
         let recursive = match crate::measure::string::read_int(raw("recursive"), 0) {
@@ -123,12 +127,16 @@ impl Config {
             2 => Recursion::Files,
             _ => Recursion::None,
         };
-        let order = match raw("sorttype").to_ascii_lowercase().as_str() {
+        let sort_type = raw("sorttype");
+        let order = match sort_type.to_ascii_lowercase().as_str() {
             "" | "name" => Sort::Name,
             "size" => Sort::Size,
             "type" => Sort::Extension,
-            "date" => Sort::Date(date_type(raw("sortdatetype"))),
-            _ => Sort::Name,
+            "date" => Sort::Date(date_type(raw("sortdatetype"), source, "SortDateType")),
+            _ => {
+                crate::measure::invalid_enum(source, "SortType", sort_type);
+                Sort::Name
+            }
         };
         let exclude = !opts.contains_key("extensions");
         let extensions = raw(if exclude {
@@ -408,4 +416,38 @@ pub(super) fn unknown_command(name: &str, command: &str) {
         name.to_owned(),
         format!("!CommandMeasure: Unknown command: {command}"),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_sort_options_fall_back_and_log() {
+        let config = Config::parse(
+            &Options::from([("sorttype".into(), "Bogus".into())]),
+            "fileview-sorttype-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(config.order, Sort::Name));
+
+        let config = Config::parse(
+            &Options::from([
+                ("sorttype".into(), "date".into()),
+                ("sortdatetype".into(), "Bogus".into()),
+            ]),
+            "fileview-sortdatetype-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(config.order, Sort::Date(0)));
+
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "fileview-sorttype-fallback-test" && message == "SortType=Bogus is not valid"
+        }));
+        assert!(entries.iter().any(|(source, message)| {
+            source == "fileview-sortdatetype-fallback-test"
+                && message == "SortDateType=Bogus is not valid"
+        }));
+    }
 }

@@ -25,9 +25,10 @@ pub(in crate::measure::files) struct Selection {
 }
 
 impl Selection {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         let raw = |key: &str| opts.get(key).map_or("", String::as_str);
-        let kind = match raw("type").to_ascii_lowercase().as_str() {
+        let kind_raw = raw("type");
+        let kind = match kind_raw.to_ascii_lowercase().as_str() {
             "" | "folderpath" => Type::FolderPath,
             "foldersize" => Type::FolderSize,
             "filecount" => Type::FileCount,
@@ -35,11 +36,26 @@ impl Selection {
             "filename" => Type::Name,
             "filetype" => Type::Extension,
             "filesize" => Type::Size,
-            "filedate" => Type::Date(date_type(raw("datetype"))),
-            "icon" => Type::Icon(system_image::size(raw("iconsize"))),
+            "filedate" => Type::Date(date_type(raw("datetype"), source, "DateType")),
+            "icon" => {
+                let icon_size = raw("iconsize");
+                let size = match icon_size.to_ascii_lowercase().as_str() {
+                    "" | "small" | "medium" | "large" | "extralarge" => {
+                        system_image::size(icon_size)
+                    }
+                    _ => {
+                        crate::measure::invalid_enum(source, "IconSize", icon_size);
+                        system_image::size("medium")
+                    }
+                };
+                Type::Icon(size)
+            }
             "filepath" => Type::FilePath,
             "pathtofile" => Type::PathToFile,
-            _ => Type::FolderPath,
+            _ => {
+                crate::measure::invalid_enum(source, "Type", kind_raw);
+                Type::FolderPath
+            }
         };
         let index = crate::measure::string::read_int(raw("index"), 1);
         Ok(Self {
@@ -107,5 +123,51 @@ impl Selection {
             Type::PathToFile => text(directory(&entry.directory)),
             _ => text(String::new()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_selection_enums_fall_back_and_log() {
+        let selection = Selection::parse(
+            &Options::from([("type".into(), "Bogus".into())]),
+            "fileview-type-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(selection.kind, Type::FolderPath));
+
+        let selection = Selection::parse(
+            &Options::from([
+                ("type".into(), "FileDate".into()),
+                ("datetype".into(), "Bogus".into()),
+            ]),
+            "fileview-datetype-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(selection.kind, Type::Date(0)));
+
+        let selection = Selection::parse(
+            &Options::from([
+                ("type".into(), "Icon".into()),
+                ("iconsize".into(), "Bogus".into()),
+            ]),
+            "fileview-iconsize-fallback-test",
+        )
+        .unwrap();
+        assert!(matches!(selection.kind, Type::Icon(size) if size == system_image::size("medium")));
+
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "fileview-type-fallback-test" && message == "Type=Bogus is not valid"
+        }));
+        assert!(entries.iter().any(|(source, message)| {
+            source == "fileview-datetype-fallback-test" && message == "DateType=Bogus is not valid"
+        }));
+        assert!(entries.iter().any(|(source, message)| {
+            source == "fileview-iconsize-fallback-test" && message == "IconSize=Bogus is not valid"
+        }));
     }
 }

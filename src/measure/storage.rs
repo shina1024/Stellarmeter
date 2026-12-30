@@ -1,5 +1,5 @@
 use crate::ini::Options;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use windows::{
     Win32::{
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW},
@@ -49,15 +49,15 @@ impl Storage {
         }))
     }
 
-    pub fn recycle(options: &Options) -> Result<Self> {
-        match options
-            .get("recycletype")
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("count") => Ok(Self::Count),
-            Some("size") => Ok(Self::Size),
-            Some(other) => bail!("unknown RecycleType {other}"),
+    pub fn recycle(options: &Options, source: &str) -> Self {
+        let raw = options.get("recycletype").map(String::as_str).unwrap_or("");
+        match raw.to_ascii_lowercase().as_str() {
+            "" | "count" => Self::Count,
+            "size" => Self::Size,
+            _ => {
+                super::invalid_enum(source, "RecycleType", raw);
+                Self::Count
+            }
         }
     }
 
@@ -148,5 +148,26 @@ impl Disk {
             };
             Ok((value as f64, total as f64))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_recycle_type_falls_back_and_logs() {
+        let storage = Storage::recycle(
+            &Options::from([("recycletype".into(), "Bogus".into())]),
+            "recycle-fallback-test",
+        );
+        assert!(matches!(storage, Storage::Count));
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "recycle-fallback-test" && message == "RecycleType=Bogus is not valid"
+                })
+        );
     }
 }

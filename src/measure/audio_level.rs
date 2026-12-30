@@ -49,10 +49,15 @@ pub(super) enum Port {
 }
 
 impl Port {
-    fn parse(raw: Option<&str>) -> Self {
-        match raw.map_or("", str::trim) {
-            value if value.eq_ignore_ascii_case("input") => Self::Input,
-            _ => Self::Output,
+    fn parse(raw: Option<&str>, source: &str) -> Self {
+        let raw = raw.map_or("", str::trim);
+        match raw.to_ascii_lowercase().as_str() {
+            "" | "output" => Self::Output,
+            "input" => Self::Input,
+            _ => {
+                crate::measure::invalid_enum(source, "Port", raw);
+                Self::Output
+            }
         }
     }
 
@@ -252,13 +257,13 @@ pub struct AudioLevel {
 }
 
 impl AudioLevel {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
         let parent = opts
             .get("parent")
             .map(|value| value.trim())
             .filter(|value| !value.is_empty())
             .map(str::to_ascii_lowercase);
-        let port = Port::parse(opts.get("port").map(String::as_str));
+        let port = Port::parse(opts.get("port").map(String::as_str), source);
         let channel = Channel::parse(opts.get("channel").map_or("", String::as_str));
         let kind = Kind::parse(opts.get("type").map_or("", String::as_str));
         let fft_idx = parse_index(opts, "fftidx", 0);
@@ -1545,7 +1550,7 @@ mod tests {
 
     #[test]
     fn parses_defaults_options_aliases_and_invalid_ranges() -> Result<()> {
-        let defaults = AudioLevel::parse(&Options::new())?;
+        let defaults = AudioLevel::parse(&Options::new(), "AudioLevel")?;
         assert!(defaults.parent.is_none());
         assert_eq!(defaults.config.port, Port::Output);
         assert_eq!(defaults.channel, Channel::Sum);
@@ -1562,29 +1567,32 @@ mod tests {
         assert_eq!(defaults.config.gain_peak, 1.0);
         assert_eq!(defaults.config.sensitivity, 35.0);
 
-        let custom = AudioLevel::parse(&Options::from([
-            ("parent".into(), "Raw".into()),
-            ("port".into(), "Input".into()),
-            ("id".into(), "device-id".into()),
-            ("fftsize".into(), "10".into()),
-            ("fftoverlap".into(), "4".into()),
-            ("bands".into(), "3".into()),
-            ("freqmin".into(), "-5".into()),
-            ("freqmax".into(), "16000".into()),
-            ("rmsattack".into(), "-1".into()),
-            ("rmsdecay".into(), "12".into()),
-            ("peakattack".into(), "0".into()),
-            ("peakdecay".into(), "0".into()),
-            ("fftattack".into(), "1".into()),
-            ("fftdecay".into(), "2".into()),
-            ("rmsgain".into(), "-1".into()),
-            ("peakgain".into(), "2.5".into()),
-            ("sensitivity".into(), "0".into()),
-            ("channel".into(), "FR".into()),
-            ("type".into(), "FFT".into()),
-            ("fftidx".into(), "-2".into()),
-            ("bandidx".into(), "7".into()),
-        ]))?;
+        let custom = AudioLevel::parse(
+            &Options::from([
+                ("parent".into(), "Raw".into()),
+                ("port".into(), "Input".into()),
+                ("id".into(), "device-id".into()),
+                ("fftsize".into(), "10".into()),
+                ("fftoverlap".into(), "4".into()),
+                ("bands".into(), "3".into()),
+                ("freqmin".into(), "-5".into()),
+                ("freqmax".into(), "16000".into()),
+                ("rmsattack".into(), "-1".into()),
+                ("rmsdecay".into(), "12".into()),
+                ("peakattack".into(), "0".into()),
+                ("peakdecay".into(), "0".into()),
+                ("fftattack".into(), "1".into()),
+                ("fftdecay".into(), "2".into()),
+                ("rmsgain".into(), "-1".into()),
+                ("peakgain".into(), "2.5".into()),
+                ("sensitivity".into(), "0".into()),
+                ("channel".into(), "FR".into()),
+                ("type".into(), "FFT".into()),
+                ("fftidx".into(), "-2".into()),
+                ("bandidx".into(), "7".into()),
+            ]),
+            "AudioLevel",
+        )?;
         assert_eq!(custom.parent.as_deref(), Some("raw"));
         assert_eq!(custom.config.port, Port::Input);
         assert_eq!(custom.config.requested_id, "device-id");
@@ -1604,36 +1612,45 @@ mod tests {
         assert_eq!(custom.fft_idx, 0);
         assert_eq!(custom.band_idx, 7);
 
-        let odd = AudioLevel::parse(&Options::from([
-            ("fftsize".into(), "9".into()),
-            ("fftoverlap".into(), "4".into()),
-            ("bands".into(), "-2".into()),
-        ]))?;
+        let odd = AudioLevel::parse(
+            &Options::from([
+                ("fftsize".into(), "9".into()),
+                ("fftoverlap".into(), "4".into()),
+                ("bands".into(), "-2".into()),
+            ]),
+            "AudioLevel",
+        )?;
         assert_eq!(odd.config.fft_size, 0);
         assert_eq!(odd.config.fft_overlap, 0);
         assert_eq!(odd.config.bands, 0);
 
-        let overlap = AudioLevel::parse(&Options::from([
-            ("fftsize".into(), "16".into()),
-            ("fftoverlap".into(), "16".into()),
-        ]))?;
+        let overlap = AudioLevel::parse(
+            &Options::from([
+                ("fftsize".into(), "16".into()),
+                ("fftoverlap".into(), "16".into()),
+            ]),
+            "AudioLevel",
+        )?;
         assert_eq!(overlap.config.fft_size, 16);
         assert_eq!(overlap.config.fft_overlap, 0);
 
-        let invalid = AudioLevel::parse(&Options::from([
-            ("fftsize".into(), "abc".into()),
-            ("fftoverlap".into(), "abc".into()),
-            ("bands".into(), "abc".into()),
-            ("freqmin".into(), "abc".into()),
-            ("freqmax".into(), "1e400".into()),
-            ("rmsattack".into(), "abc".into()),
-            ("rmsdecay".into(), "2147483648".into()),
-            ("rmsgain".into(), "abc".into()),
-            ("peakgain".into(), "1e400".into()),
-            ("sensitivity".into(), "abc".into()),
-            ("fftidx".into(), "abc".into()),
-            ("bandidx".into(), "2147483648".into()),
-        ]))?;
+        let invalid = AudioLevel::parse(
+            &Options::from([
+                ("fftsize".into(), "abc".into()),
+                ("fftoverlap".into(), "abc".into()),
+                ("bands".into(), "abc".into()),
+                ("freqmin".into(), "abc".into()),
+                ("freqmax".into(), "1e400".into()),
+                ("rmsattack".into(), "abc".into()),
+                ("rmsdecay".into(), "2147483648".into()),
+                ("rmsgain".into(), "abc".into()),
+                ("peakgain".into(), "1e400".into()),
+                ("sensitivity".into(), "abc".into()),
+                ("fftidx".into(), "abc".into()),
+                ("bandidx".into(), "2147483648".into()),
+            ]),
+            "AudioLevel",
+        )?;
         assert_eq!(invalid.config.fft_size, 0);
         assert_eq!(invalid.config.fft_overlap, 0);
         assert_eq!(invalid.config.bands, 0);
@@ -1672,7 +1689,10 @@ mod tests {
             ("Avg", Channel::Sum),
             ("unknown", Channel::Sum),
         ] {
-            let measure = AudioLevel::parse(&Options::from([("channel".into(), name.into())]))?;
+            let measure = AudioLevel::parse(
+                &Options::from([("channel".into(), name.into())]),
+                "AudioLevel",
+            )?;
             assert_eq!(measure.channel, expected, "{name}");
         }
 
@@ -1689,9 +1709,27 @@ mod tests {
             ("DeviceID", Kind::DeviceId),
             ("DeviceList", Kind::DeviceList),
         ] {
-            let measure = AudioLevel::parse(&Options::from([("type".into(), kind.into())]))?;
+            let measure =
+                AudioLevel::parse(&Options::from([("type".into(), kind.into())]), "AudioLevel")?;
             assert_eq!(measure.kind, expected, "{kind}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_port_falls_back_and_logs() -> Result<()> {
+        let measure = AudioLevel::parse(
+            &Options::from([("port".into(), "Bogus".into())]),
+            "audio-level-fallback-test",
+        )?;
+        assert_eq!(measure.config.port, Port::Output);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "audio-level-fallback-test" && message == "Port=Bogus is not valid"
+                })
+        );
         Ok(())
     }
 

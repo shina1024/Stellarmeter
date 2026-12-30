@@ -1,6 +1,6 @@
 use super::string::NumberFormat;
 use crate::ini::Options;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::fmt::Write;
 use windows::{
     Win32::{
@@ -10,7 +10,7 @@ use windows::{
     core::PCWSTR,
 };
 use windows_registry::{
-    CLASSES_ROOT, CURRENT_CONFIG, CURRENT_USER, Key, LOCAL_MACHINE, Type, USERS, Value,
+    CLASSES_ROOT, CURRENT_CONFIG, CURRENT_USER, Key, LOCAL_MACHINE, Type, Value,
 };
 
 const MAX_PERFORMANCE_DATA_SIZE: u32 = 64 * 1024 * 1024;
@@ -36,26 +36,29 @@ enum Output {
 }
 
 impl Registry {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let root = opts
-            .get("reghkey")
-            .map_or("HKEY_CURRENT_USER", String::as_str);
-        let root = match root.to_ascii_uppercase().as_str() {
-            "HKEY_CURRENT_USER" | "HKCU" => RegistryRoot::Standard(CURRENT_USER),
-            "HKEY_LOCAL_MACHINE" | "HKLM" => RegistryRoot::Standard(LOCAL_MACHINE),
-            "HKEY_CLASSES_ROOT" | "HKCR" => RegistryRoot::Standard(CLASSES_ROOT),
-            "HKEY_CURRENT_CONFIG" | "HKCC" => RegistryRoot::Standard(CURRENT_CONFIG),
-            "HKEY_USERS" | "HKU" => RegistryRoot::Standard(USERS),
-            "HKEY_PERFORMANCE_DATA" | "HKPD" => RegistryRoot::PerformanceData,
-            "HKEY_DYN_DATA" | "HKDD" => RegistryRoot::DynData,
-            _ => bail!("unsupported RegHKey {root}"),
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let root_raw = opts.get("reghkey").map(String::as_str).unwrap_or("");
+        let root = match root_raw.to_ascii_uppercase().as_str() {
+            "" | "HKEY_CURRENT_USER" => RegistryRoot::Standard(CURRENT_USER),
+            "HKEY_LOCAL_MACHINE" => RegistryRoot::Standard(LOCAL_MACHINE),
+            "HKEY_CLASSES_ROOT" => RegistryRoot::Standard(CLASSES_ROOT),
+            "HKEY_CURRENT_CONFIG" => RegistryRoot::Standard(CURRENT_CONFIG),
+            "HKEY_PERFORMANCE_DATA" => RegistryRoot::PerformanceData,
+            "HKEY_DYN_DATA" => RegistryRoot::DynData,
+            _ => {
+                super::invalid_enum(source, "RegHKey", root_raw);
+                RegistryRoot::Standard(CURRENT_USER)
+            }
         };
-        let output = opts.get("outputtype").map_or("Value", String::as_str);
-        let output = match output.to_ascii_lowercase().as_str() {
-            "value" => Output::Value(opts.get("regvalue").cloned().unwrap_or_default()),
+        let output_raw = opts.get("outputtype").map(String::as_str).unwrap_or("");
+        let output = match output_raw.to_ascii_lowercase().as_str() {
+            "" | "value" => Output::Value(opts.get("regvalue").cloned().unwrap_or_default()),
             "subkeylist" => Output::SubKeys,
             "valuelist" => Output::Values,
-            _ => bail!("invalid OutputType {output}"),
+            _ => {
+                super::invalid_enum(source, "OutputType", output_raw);
+                Output::Value(opts.get("regvalue").cloned().unwrap_or_default())
+            }
         };
         Ok(Self {
             root,
@@ -164,7 +167,7 @@ mod tests {
 
     #[test]
     fn registry_binary_numeric_and_unexpanded_strings() -> Result<()> {
-        let reg = Registry::parse(&Options::new())?;
+        let reg = Registry::parse(&Options::new(), "Registry")?;
         assert!(matches!(&reg.output, Output::Value(name) if name.is_empty()));
         assert_eq!(reg.decode(u32::MAX.into())?, (4294967295., String::new()));
         assert_eq!(
@@ -185,7 +188,7 @@ mod tests {
 
     #[test]
     fn registry_multi_string_converts_only_the_first_item() -> Result<()> {
-        let mut reg = Registry::parse(&Options::new())?;
+        let mut reg = Registry::parse(&Options::new(), "Registry")?;
         let data: Vec<_> = "1,25\0日本語\x003\0\0"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
@@ -210,37 +213,61 @@ mod tests {
             ("outputtype".into(), "SubKeyList".into()),
             ("outputdelimiter".into(), "|".into()),
         ]);
-        let (_, keys) = Registry::parse(&opts)?.query()?;
+        let (_, keys) = Registry::parse(&opts, "Registry")?.query()?;
         assert!(keys.split('|').any(|s| s == "CurrentVersion"));
         opts.insert(
             "regkey".into(),
             r"SOFTWARE\Microsoft\Windows NT\CurrentVersion".into(),
         );
         opts.insert("outputtype".into(), "ValueList".into());
-        let (_, names) = Registry::parse(&opts)?.query()?;
+        let (_, names) = Registry::parse(&opts, "Registry")?.query()?;
         assert!(names.split('|').any(|s| s == "ProductName"));
         opts.remove("outputtype");
         opts.insert("regvalue".into(), "CurrentBuildNumber".into());
-        let (number, text) = Registry::parse(&opts)?.query()?;
+        let (number, text) = Registry::parse(&opts, "Registry")?.query()?;
         assert!(number > 0.);
         assert_eq!(number, text.parse::<f64>()?);
         opts.insert("regvalue".into(), "StellarmeterMissingValue".into());
-        assert_eq!(Registry::parse(&opts)?.read(), (0., None));
+        assert_eq!(Registry::parse(&opts, "Registry")?.read(), (0., None));
         opts.insert("regkey".into(), r"SOFTWARE\StellarmeterMissingKey".into());
-        assert_eq!(Registry::parse(&opts)?.read(), (0., None));
+        assert_eq!(Registry::parse(&opts, "Registry")?.read(), (0., None));
         Ok(())
     }
 
     #[test]
     fn registry_performance_and_dynamic_roots_are_supported() -> Result<()> {
-        for root in ["HKEY_PERFORMANCE_DATA", "HKPD"] {
-            let reg = Registry::parse(&Options::from([("reghkey".into(), root.into())]))?;
-            assert!(matches!(reg.root, RegistryRoot::PerformanceData));
-        }
-        for root in ["HKEY_DYN_DATA", "HKDD"] {
-            let reg = Registry::parse(&Options::from([("reghkey".into(), root.into())]))?;
-            assert!(matches!(reg.root, RegistryRoot::DynData));
-        }
+        let performance = Registry::parse(
+            &Options::from([("reghkey".into(), "HKEY_PERFORMANCE_DATA".into())]),
+            "Registry",
+        )?;
+        assert!(matches!(performance.root, RegistryRoot::PerformanceData));
+        let dynamic = Registry::parse(
+            &Options::from([("reghkey".into(), "HKEY_DYN_DATA".into())]),
+            "Registry",
+        )?;
+        assert!(matches!(dynamic.root, RegistryRoot::DynData));
+        Ok(())
+    }
+
+    #[test]
+    fn registry_invalid_enum_values_fall_back_and_log() -> Result<()> {
+        let reg = Registry::parse(
+            &Options::from([
+                ("reghkey".into(), "HKLM".into()),
+                ("outputtype".into(), "Bogus".into()),
+                ("regvalue".into(), "CurrentBuildNumber".into()),
+            ]),
+            "registry-fallback-test",
+        )?;
+        assert!(matches!(reg.root, RegistryRoot::Standard(_)));
+        assert!(matches!(reg.output, Output::Value(ref name) if name == "CurrentBuildNumber"));
+        let entries = crate::debug::test_log_entries();
+        assert!(entries.iter().any(|(source, message)| {
+            source == "registry-fallback-test" && message == "RegHKey=HKLM is not valid"
+        }));
+        assert!(entries.iter().any(|(source, message)| {
+            source == "registry-fallback-test" && message == "OutputType=Bogus is not valid"
+        }));
         Ok(())
     }
 
@@ -250,7 +277,7 @@ mod tests {
             ("reghkey".into(), "HKEY_PERFORMANCE_DATA".into()),
             ("regvalue".into(), "Global".into()),
         ]);
-        let (number, text) = Registry::parse(&opts)?.query()?;
+        let (number, text) = Registry::parse(&opts, "Registry")?.query()?;
         assert_eq!(number, 0.);
         assert!(
             text.starts_with("5000450052004600"),
@@ -266,7 +293,7 @@ mod tests {
             ("reghkey".into(), "HKEY_DYN_DATA".into()),
             ("regvalue".into(), "PerfData".into()),
         ]);
-        let reg = Registry::parse(&opts)?;
+        let reg = Registry::parse(&opts, "Registry")?;
         assert_eq!(reg.query()?, (0., String::new()));
         assert_eq!(reg.read(), (0., None));
         Ok(())

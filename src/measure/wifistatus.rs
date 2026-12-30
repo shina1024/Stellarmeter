@@ -51,21 +51,22 @@ struct Config {
 }
 
 impl Config {
-    fn parse(opts: &Options) -> Self {
-        let info_type = match opts
-            .get("wifiinfotype")
-            .map(|value| value.to_ascii_uppercase())
-            .as_deref()
-        {
-            Some("SSID") => InfoType::Ssid,
-            Some("ENCRYPTION") => InfoType::Encryption,
-            Some("AUTH") => InfoType::Auth,
-            Some("LIST") => InfoType::List,
-            Some("PHY") => InfoType::Phy,
-            Some("QUALITY") => InfoType::Quality,
-            Some("TXRATE") => InfoType::TxRate,
-            Some("RXRATE") => InfoType::RxRate,
-            _ => InfoType::Unknown,
+    fn parse(opts: &Options, source: &str) -> Self {
+        let info_raw = opts.get("wifiinfotype").map(String::as_str).unwrap_or("");
+        let info_type = match info_raw.to_ascii_uppercase().as_str() {
+            "SSID" => InfoType::Ssid,
+            "ENCRYPTION" => InfoType::Encryption,
+            "AUTH" => InfoType::Auth,
+            "LIST" => InfoType::List,
+            "PHY" => InfoType::Phy,
+            "QUALITY" => InfoType::Quality,
+            "TXRATE" => InfoType::TxRate,
+            "RXRATE" => InfoType::RxRate,
+            "" => InfoType::Unknown,
+            _ => {
+                crate::measure::invalid_enum(source, "WifiInfoType", info_raw);
+                InfoType::Unknown
+            }
         };
         let intf_id = opts
             .get("wifiintfid")
@@ -135,8 +136,8 @@ pub struct WifiStatus {
 }
 
 impl WifiStatus {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let config = Config::parse(opts);
+    pub fn parse(opts: &Options, source: &str) -> Result<Self> {
+        let config = Config::parse(opts, source);
         let (client, interfaces) = open_interfaces();
         Ok(Self {
             config,
@@ -543,7 +544,7 @@ mod tests {
 
     #[test]
     fn config_parses_types_and_applies_rainmeter_fallbacks() {
-        let defaults = Config::parse(&Options::new());
+        let defaults = Config::parse(&Options::new(), "WifiStatus");
         assert_eq!(defaults.info_type, InfoType::Unknown);
         assert_eq!(defaults.intf_id, 0);
         assert_eq!(defaults.list_style, 0);
@@ -560,49 +561,94 @@ mod tests {
             ("rxrate", InfoType::RxRate),
             ("unknown", InfoType::Unknown),
         ] {
-            let config = Config::parse(&Options::from([("wifiinfotype".into(), value.into())]));
+            let config = Config::parse(
+                &Options::from([("wifiinfotype".into(), value.into())]),
+                "WifiStatus",
+            );
             assert_eq!(config.info_type, expected);
         }
 
-        let invalid = Config::parse(&Options::from([
-            ("wifiintfid".into(), "-2".into()),
-            ("wifiliststyle".into(), "9".into()),
-            ("wifilistlimit".into(), "0".into()),
-        ]));
+        let invalid = Config::parse(
+            &Options::from([
+                ("wifiintfid".into(), "-2".into()),
+                ("wifiliststyle".into(), "9".into()),
+                ("wifilistlimit".into(), "0".into()),
+            ]),
+            "WifiStatus",
+        );
         assert_eq!(invalid.intf_id, -2);
         assert_eq!(invalid.list_style, 0);
         assert_eq!(invalid.list_limit, 5);
 
-        let valid = Config::parse(&Options::from([
-            ("wifiintfid".into(), "2".into()),
-            ("wifiliststyle".into(), "7".into()),
-            ("wifilistlimit".into(), "3".into()),
-        ]));
+        let valid = Config::parse(
+            &Options::from([
+                ("wifiintfid".into(), "2".into()),
+                ("wifiliststyle".into(), "7".into()),
+                ("wifilistlimit".into(), "3".into()),
+            ]),
+            "WifiStatus",
+        );
         assert_eq!(valid.intf_id, 2);
         assert_eq!(valid.list_style, 7);
         assert_eq!(valid.list_limit, 3);
     }
 
     #[test]
+    fn invalid_wifi_info_type_falls_back_and_logs() {
+        let config = Config::parse(
+            &Options::from([("wifiinfotype".into(), "Bogus".into())]),
+            "wifi-fallback-test",
+        );
+        assert_eq!(config.info_type, InfoType::Unknown);
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "wifi-fallback-test" && message == "WifiInfoType=Bogus is not valid"
+                })
+        );
+    }
+
+    #[test]
     fn config_reports_rainmeter_max_values() {
         assert_eq!(
-            Config::parse(&Options::from([("wifiinfotype".into(), "SSID".into())])).max_value(),
+            Config::parse(
+                &Options::from([("wifiinfotype".into(), "SSID".into())]),
+                "WifiStatus"
+            )
+            .max_value(),
             0.0
         );
         assert_eq!(
-            Config::parse(&Options::from([("wifiinfotype".into(), "AUTH".into())])).max_value(),
+            Config::parse(
+                &Options::from([("wifiinfotype".into(), "AUTH".into())]),
+                "WifiStatus"
+            )
+            .max_value(),
             0.0
         );
         assert_eq!(
-            Config::parse(&Options::from([("wifiinfotype".into(), "QUALITY".into())])).max_value(),
+            Config::parse(
+                &Options::from([("wifiinfotype".into(), "QUALITY".into())]),
+                "WifiStatus"
+            )
+            .max_value(),
             100.0
         );
         assert_eq!(
-            Config::parse(&Options::from([("wifiinfotype".into(), "TXRATE".into())])).max_value(),
+            Config::parse(
+                &Options::from([("wifiinfotype".into(), "TXRATE".into())]),
+                "WifiStatus"
+            )
+            .max_value(),
             1.0
         );
         assert_eq!(
-            Config::parse(&Options::from([("wifiinfotype".into(), "PHY".into())])).max_value(),
+            Config::parse(
+                &Options::from([("wifiinfotype".into(), "PHY".into())]),
+                "WifiStatus"
+            )
+            .max_value(),
             1.0
         );
     }
@@ -801,7 +847,10 @@ mod tests {
     #[test]
     fn missing_wlan_interface_returns_zero_without_text() -> Result<()> {
         let mut wifi = WifiStatus {
-            config: Config::parse(&Options::from([("wifiinfotype".into(), "SSID".into())])),
+            config: Config::parse(
+                &Options::from([("wifiinfotype".into(), "SSID".into())]),
+                "WifiStatus",
+            ),
             client: None,
             interfaces: Vec::new(),
             connection: None,

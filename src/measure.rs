@@ -149,6 +149,14 @@ pub struct Reading {
 
 pub type Readings = HashMap<String, Reading>;
 
+pub(crate) fn invalid_enum(source: &str, option: &str, value: &str) {
+    crate::debug::push_log(
+        "Error",
+        source.to_owned(),
+        format!("{option}={value} is not valid"),
+    );
+}
+
 pub struct MouseEvent {
     pub name: String,
     pub action: String,
@@ -284,7 +292,7 @@ impl Measure {
         let source = match measure_type(opts)?.as_str() {
             "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
-            "audiolevel" => Source::AudioLevel(audio_level::AudioLevel::parse(opts)?),
+            "audiolevel" => Source::AudioLevel(audio_level::AudioLevel::parse(opts, section_name)?),
             "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts)?),
             "cpu" => {
                 let n = opts
@@ -296,9 +304,9 @@ impl Measure {
             }
             "string" => Source::Text(string::Text::parse(opts)?),
             "configactive" => Source::ConfigActive(config_active::ConfigActive::parse(opts)),
-            kind @ ("quote" | "folderinfo" | "fileview") => {
-                Source::File(Box::new(files::FileMeasure::parse(kind, opts)?))
-            }
+            kind @ ("quote" | "folderinfo" | "fileview") => Source::File(Box::new(
+                files::FileMeasure::parse(kind, opts, section_name)?,
+            )),
             "uptime" => Source::Uptime(uptime::Uptime::parse(opts)?),
             "inputtext" => Source::Input(String::new()),
             "pluginclipboard" => Source::Clipboard(String::new()),
@@ -326,14 +334,16 @@ impl Measure {
                     .to_lowercase(),
             ),
             "sysinfo" => Source::SysInfo(sysinfo::SysInfo::parse(opts)?),
-            "registry" => Source::Registry(registry::Registry::parse(opts)?),
-            "resmon" => Source::ResMon(resmon::ResMon::parse(opts)?),
-            "runcommand" => Source::RunCommand(run::RunCommand::parse(opts)?),
-            "usagemonitor" => Source::UsageMonitor(usage_monitor::UsageMonitor::parse(opts)?),
-            "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts)?),
+            "registry" => Source::Registry(registry::Registry::parse(opts, section_name)?),
+            "resmon" => Source::ResMon(resmon::ResMon::parse(opts, section_name)?),
+            "runcommand" => Source::RunCommand(run::RunCommand::parse(opts, section_name)?),
+            "usagemonitor" => {
+                Source::UsageMonitor(usage_monitor::UsageMonitor::parse(opts, section_name)?)
+            }
+            "wifistatus" => Source::WifiStatus(wifistatus::WifiStatus::parse(opts, section_name)?),
             "script" => Source::Script(Box::new(script::Script::parse(opts)?)),
             "speedfan" => Source::SpeedFan(speedfan::SpeedFan::parse(opts)?),
-            "power" | "powerplugin" => Source::Power(power::Power::parse(opts)?),
+            "power" | "powerplugin" => Source::Power(power::Power::parse(opts)),
             "physicalmemory" => Source::Ram {
                 total: crate::section::enabled(opts, "total"),
             },
@@ -349,7 +359,7 @@ impl Measure {
             "nettotal" => Source::Network(Network::parse(opts, Direction::Total)?),
             "webparser" => Source::Web(Box::new(Web::parse(opts)?)),
             "freediskspace" => Source::Storage(Storage::disk(opts)?),
-            "recyclemanager" => Source::Storage(Storage::recycle(opts)?),
+            "recyclemanager" => Source::Storage(Storage::recycle(opts, section_name)),
             "calc" => Source::Calc(calc::Calc::parse(opts)?),
             "time" => Source::Time(time::Time::parse(opts)?),
             kind => bail!("unsupported measure {kind}"),

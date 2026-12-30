@@ -1,5 +1,5 @@
 use crate::{ini::Options, metrics::Sample};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::Result;
 use chrono::{
     DateTime,
     format::{Item, StrftimeItems},
@@ -86,6 +86,7 @@ impl BatteryInfo {
 }
 
 pub enum Power {
+    Unknown,
     ACLine,
     Status,
     Flags,
@@ -95,9 +96,9 @@ pub enum Power {
 }
 
 impl Power {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let state = opts.get("powerstate").context("missing PowerState")?;
-        Ok(match state.to_ascii_lowercase().as_str() {
+    pub fn parse(opts: &Options) -> Self {
+        let state = opts.get("powerstate").map(String::as_str).unwrap_or("");
+        match state.to_ascii_lowercase().as_str() {
             "acline" => Self::ACLine,
             "status" => Self::Status,
             "status2" => Self::Flags,
@@ -107,17 +108,16 @@ impl Power {
             "lifetime" => {
                 let mask =
                     super::time::translate(opts.get("format").map_or("%H:%M", String::as_str));
-                ensure!(
-                    !StrftimeItems::new(&mask).any(|item| matches!(item, Item::Error)),
-                    "invalid battery time format"
-                );
                 Self::Lifetime(mask)
             }
-            _ => bail!("unsupported PowerState {state}"),
-        })
+            _ => Self::Unknown,
+        }
     }
 
     pub fn read(&self, sample: &mut Sample, text: &mut Option<String>) -> Result<(f64, f64)> {
+        if matches!(self, Self::Unknown) {
+            return Ok((0., 1.));
+        }
         if let Self::Frequency(factor) = self {
             return Ok((f64::from(sample.power.mhz()?) * factor, 1.));
         }
@@ -131,6 +131,7 @@ impl Power {
     ) -> Result<(f64, f64)> {
         let flags = status.BatteryFlag;
         Ok(match self {
+            Self::Unknown => (0., 1.),
             Self::ACLine => (f64::from(status.ACLineStatus == 1), 1.),
             Self::Status => (
                 match flags {
@@ -153,16 +154,19 @@ impl Power {
             ),
             Self::Lifetime(mask) => {
                 let seconds = status.BatteryLifeTime;
-                *text = Some(if seconds == u32::MAX {
-                    "Unknown".into()
+                let value = if seconds == u32::MAX {
+                    "Unknown".to_owned()
+                } else if StrftimeItems::new(mask).any(|item| matches!(item, Item::Error)) {
+                    String::new()
                 } else {
-                    let at = DateTime::from_timestamp(i64::from(seconds), 0)
-                        .context("invalid battery lifetime")?;
-                    at.format(mask).to_string()
-                });
+                    DateTime::from_timestamp(i64::from(seconds), 0)
+                        .map(|at| at.format(mask).to_string())
+                        .unwrap_or_default()
+                };
+                *text = Some(value);
                 (f64::from(seconds), f64::from(status.BatteryFullLifeTime))
             }
-            Self::Frequency(_) => bail!("processor frequency is not a battery state"),
+            Self::Frequency(_) => (0., 1.),
         })
     }
 }
@@ -259,6 +263,38 @@ mod tests {
         timer.battery(record, &mut text)?;
         assert_eq!(text.as_deref(), Some("Unknown"));
         assert_eq!(Power::Percent.battery(record, &mut None)?, (100., 100.));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_power_state_falls_back_to_unknown() -> Result<()> {
+        for opts in [
+            Options::new(),
+            Options::from([("powerstate".into(), "Bogus".into())]),
+        ] {
+            let power = Power::parse(&opts);
+            assert!(matches!(&power, Power::Unknown));
+            let mut sample = Sample::default();
+            let mut text = None;
+            assert_eq!(power.read(&mut sample, &mut text)?, (0., 1.));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_lifetime_format_reads_as_empty_text() -> Result<()> {
+        let power = Power::parse(&Options::from([
+            ("powerstate".into(), "Lifetime".into()),
+            ("format".into(), "%Q".into()),
+        ]));
+        let record = SYSTEM_POWER_STATUS {
+            BatteryLifeTime: 3723,
+            BatteryFullLifeTime: 7200,
+            ..Default::default()
+        };
+        let mut text = None;
+        assert_eq!(power.battery(record, &mut text)?, (3723., 7200.));
+        assert_eq!(text.as_deref(), Some(""));
         Ok(())
     }
 }
