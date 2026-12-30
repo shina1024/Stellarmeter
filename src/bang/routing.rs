@@ -129,11 +129,31 @@ fn local_arity(name: &str) -> Option<usize> {
     })
 }
 
+fn window_group_verb(verb: &str) -> bool {
+    matches!(
+        verb,
+        "show"
+            | "hide"
+            | "toggle"
+            | "showfade"
+            | "hidefade"
+            | "togglefade"
+            | "zpos"
+            | "clickthrough"
+            | "draggable"
+            | "snapedges"
+            | "fadeduration"
+            | "keeponscreen"
+            | "autoselectscreen"
+            | "settransparency"
+    )
+}
+
 pub(super) fn parse(command: &str, original: &str, args: &[&str], current: &str) -> Result<Bang> {
     if let Some(verb) = command.strip_suffix("skingroup")
         && let Some(mode) = crate::mouse_actions::MouseActionMode::from_verb(verb)
     {
-        if args.len() != 2 {
+        if args.len() < 2 {
             return Err(super::incorrect_arguments(command));
         }
         return Ok(deliver(
@@ -142,15 +162,15 @@ pub(super) fn parse(command: &str, original: &str, args: &[&str], current: &str)
         ));
     }
     if let Some(verb) = command.strip_suffix("group")
-        && super::window::arity(verb).is_some()
-        && let Some((group, local)) = args.split_last()
+        && window_group_verb(verb)
     {
-        if group.is_empty() {
+        let arity = super::window::arity(verb).unwrap_or(0);
+        if args.len() <= arity {
             return Err(super::incorrect_arguments(command));
         }
         return Ok(deliver(
-            Target::Group((*group).into()),
-            Bang::local(verb, original, local, current)?,
+            Target::Group(args[arity].into()),
+            Bang::local(verb, original, &args[..arity], current)?,
         ));
     }
     match (command, args) {
@@ -248,20 +268,31 @@ pub(super) fn parse(command: &str, original: &str, args: &[&str], current: &str)
         ("skin:unload", [target, ..]) => return Ok(deliver(config(target), Bang::Close)),
         ("quit", []) => return Ok(Bang::Host(HostAction::Quit)),
         ("refreshapp", []) => return Ok(Bang::Host(HostAction::RefreshApp)),
-        (
-            "setvariablegroup"
-            | "refreshgroup"
-            | "updategroup"
-            | "redrawgroup"
-            | "deactivateconfiggroup",
-            [local @ .., group],
-        ) => {
+        ("deactivateconfiggroup", []) => {
+            return Err(anyhow::anyhow!(
+                "!DeactivateConfigGroup: Invalid parameters"
+            ));
+        }
+        ("deactivateconfiggroup", [group, ..]) => {
+            return Ok(deliver(Target::Group((*group).into()), Bang::Close));
+        }
+        ("refreshgroup" | "updategroup" | "redrawgroup", []) => {
+            return Err(super::incorrect_arguments(command));
+        }
+        ("refreshgroup" | "updategroup" | "redrawgroup", [group, ..]) => {
             let name = command.trim_end_matches("group");
             return Ok(deliver(
                 Target::Group((*group).into()),
-                Bang::local(name, original, local, current)?,
+                Bang::local(name, original, &[], current)?,
             ));
         }
+        ("setvariablegroup", [key, value, group, ..]) => {
+            return Ok(deliver(
+                Target::Group((*group).into()),
+                Bang::Variable((*key).to_ascii_lowercase(), (*value).into()),
+            ));
+        }
+        ("setvariablegroup", _) => return Err(super::incorrect_arguments(command)),
         _ => {}
     }
 

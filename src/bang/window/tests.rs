@@ -40,9 +40,44 @@ fn target_first_and_target_last_match_the_same_skin() -> Result<()> {
 fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
     for (command, expected) in [
         (
+            "!ShowGroup Desk",
+            WindowAction::Visibility {
+                show: Switch::On,
+                fade: false,
+            },
+        ),
+        (
+            "!HideGroup Desk",
+            WindowAction::Visibility {
+                show: Switch::Off,
+                fade: false,
+            },
+        ),
+        (
+            "!ToggleGroup Desk",
+            WindowAction::Visibility {
+                show: Switch::Toggle,
+                fade: false,
+            },
+        ),
+        (
             "!ShowFadeGroup Desk",
             WindowAction::Visibility {
                 show: Switch::On,
+                fade: true,
+            },
+        ),
+        (
+            "!HideFadeGroup Desk",
+            WindowAction::Visibility {
+                show: Switch::Off,
+                fade: true,
+            },
+        ),
+        (
+            "!ToggleFadeGroup Desk",
+            WindowAction::Visibility {
+                show: Switch::Toggle,
                 fade: true,
             },
         ),
@@ -67,25 +102,13 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
             WindowAction::Transparency(127),
         ),
         ("!ZPosGroup -2 Desk", WindowAction::ZPos(-2)),
-        ("!ChangeZPosGroup 1 Desk", WindowAction::ZPos(1)),
         (
             "!FadeDurationGroup 0 Desk",
             WindowAction::FadeDuration(Duration::ZERO),
         ),
-        ("!ShowBlurGroup Desk", WindowAction::Blur(Switch::On)),
-        ("!HideBlurGroup Desk", WindowAction::Blur(Switch::Off)),
-        ("!ToggleBlurGroup Desk", WindowAction::Blur(Switch::Toggle)),
         (
-            r#"!AddBlurGroup "1,0,0,200,80" Desk"#,
-            WindowAction::AddBlur,
-        ),
-        (
-            r#"!RemoveBlurGroup "3,10,70,80,110" Desk"#,
-            WindowAction::RemoveBlur,
-        ),
-        (
-            "!SetZoomFactorGroup 1.25 Desk",
-            WindowAction::Zoom(Some(125)),
+            "!KeepOnScreenGroup 1 Desk",
+            WindowAction::KeepOnScreen(Switch::On),
         ),
     ] {
         let Bang::Host(HostAction::Send(Target::Group(group), action)) = parse(command)? else {
@@ -93,6 +116,25 @@ fn group_switches_do_not_affect_meter_visibility_commands() -> Result<()> {
         };
         assert_eq!(group, "Desk");
         assert!(matches!(*action, Bang::Window(action) if action == expected));
+    }
+    for command in [
+        "!ChangeZPosGroup 1 Desk",
+        "!ShowBlurGroup Desk",
+        "!HideBlurGroup Desk",
+        "!ToggleBlurGroup Desk",
+        r#"!AddBlurGroup "1,0,0,200,80" Desk"#,
+        r#"!RemoveBlurGroup "3,10,70,80,110" Desk"#,
+        "!SetZoomFactorGroup 1.25 Desk",
+        "!MoveGroup 10 20 Desk",
+        "!SetAnchorGroup 10 20 Desk",
+        "!SetWindowPositionGroup 10 20 Desk",
+        "!MoveMeterGroup 10 20 Desk",
+        "!SendKeyGroup MediaPlayPause Desk",
+        "!ResetStatsGroup Desk",
+        "!DelayGroup 100 Desk",
+        "!Loop:ResetGroup Desk",
+    ] {
+        assert!(parse(command).is_err(), "{command}");
     }
     assert!(matches!(
         parse("!HideMeterGroup Desk")?,

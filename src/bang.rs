@@ -137,7 +137,6 @@ fn canonical_group_bang_name(command: &str) -> Option<&'static str> {
         "hidefadegroup" => "HideFadeGroup",
         "togglefadegroup" => "ToggleFadeGroup",
         "zposgroup" => "ZPosGroup",
-        "changezposgroup" => "ChangeZPosGroup",
         "clickthroughgroup" => "ClickThroughGroup",
         "draggablegroup" => "DraggableGroup",
         "snapedgesgroup" => "SnapEdgesGroup",
@@ -145,15 +144,6 @@ fn canonical_group_bang_name(command: &str) -> Option<&'static str> {
         "keeponscreengroup" => "KeepOnScreenGroup",
         "autoselectscreengroup" => "AutoSelectScreenGroup",
         "settransparencygroup" => "SetTransparencyGroup",
-        "showblurgroup" => "ShowBlurGroup",
-        "hideblurgroup" => "HideBlurGroup",
-        "toggleblurgroup" => "ToggleBlurGroup",
-        "addblurgroup" => "AddBlurGroup",
-        "removeblurgroup" => "RemoveBlurGroup",
-        "setzoomfactorgroup" => "SetZoomFactorGroup",
-        "movegroup" => "MoveGroup",
-        "setwindowpositiongroup" => "SetWindowPositionGroup",
-        "setanchorgroup" => "SetAnchorGroup",
         "disablemouseactionskingroup" => "DisableMouseActionSkinGroup",
         "clearmouseactionskingroup" => "ClearMouseActionSkinGroup",
         "enablemouseactionskingroup" => "EnableMouseActionSkinGroup",
@@ -162,7 +152,6 @@ fn canonical_group_bang_name(command: &str) -> Option<&'static str> {
         "showmetergroup" => "ShowMeterGroup",
         "togglemetergroup" => "ToggleMeterGroup",
         "updatemetergroup" => "UpdateMeterGroup",
-        "movemetergroup" => "MoveMeterGroup",
         "disablemouseactiongroup" => "DisableMouseActionGroup",
         "clearmouseactiongroup" => "ClearMouseActionGroup",
         "enablemouseactiongroup" => "EnableMouseActionGroup",
@@ -176,19 +165,6 @@ fn canonical_group_bang_name(command: &str) -> Option<&'static str> {
         "updatemeasuregroup" => "UpdateMeasureGroup",
         "commandmeasuregroup" => "CommandMeasureGroup",
         "setoptiongroup" => "SetOptionGroup",
-        "sendkeygroup" => "SendKeyGroup",
-        "resetstatsgroup" => "ResetStatsGroup",
-        "delaygroup" => "DelayGroup",
-        "editskingroup" => "EditSkinGroup",
-        "skinmenugroup" => "SkinMenuGroup",
-        "skincustommenugroup" => "SkinCustomMenuGroup",
-        "loop:resetgroup" => "Loop:ResetGroup",
-        "webparser:refetchgroup" => "WebParser:RefetchGroup",
-        "webparser:clearresultsgroup" => "WebParser:ClearResultsGroup",
-        "windowmessage:sendgroup" => "WindowMessage:SendGroup",
-        "runcommand:rungroup" => "RunCommand:RunGroup",
-        "runcommand:closegroup" => "RunCommand:CloseGroup",
-        "runcommand:killgroup" => "RunCommand:KillGroup",
         _ => return None,
     })
 }
@@ -711,6 +687,30 @@ impl Bang {
         }
         let group = command.ends_with("group");
         let name = command.strip_suffix("group").unwrap_or(command);
+        if group
+            && !matches!(
+                name,
+                "hidemeter"
+                    | "showmeter"
+                    | "togglemeter"
+                    | "updatemeter"
+                    | "disablemouseaction"
+                    | "clearmouseaction"
+                    | "enablemouseaction"
+                    | "togglemouseaction"
+                    | "disablemeasure"
+                    | "enablemeasure"
+                    | "togglemeasure"
+                    | "pausemeasure"
+                    | "unpausemeasure"
+                    | "togglepausemeasure"
+                    | "updatemeasure"
+                    | "commandmeasure"
+                    | "setoption"
+            )
+        {
+            return Err(invalid_bang(original));
+        }
         if let Some(mode) = MouseActionMode::from_verb(name) {
             let (target, options) = if group {
                 let [options, group] = args else {
@@ -1352,9 +1352,17 @@ mod tests {
         assert!(parse("!DisableMouseAction Target").is_err());
         assert!(parse(r#"!DisableMouseActionGroup "LeftMouseUpAction""#).is_err());
         assert!(parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction""#).is_err());
-        assert!(
-            parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction" Widgets extra"#).is_err()
-        );
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse(r#"!DisableMouseActionSkinGroup "LeftMouseUpAction" Widgets extra"#)?
+        else {
+            bail!("expected skin group mouse action");
+        };
+        assert_eq!(group, "Widgets");
+        assert!(matches!(
+            *inner,
+            Bang::MouseAction(Target::Name(ref meter), ref options, MouseActionMode::Disable)
+                if meter == "rainmeter" && options == "LeftMouseUpAction"
+        ));
         Ok(())
     }
 
@@ -2030,5 +2038,94 @@ mod tests {
             "!Quit: Bang does not apply to a skin"
         );
         assert_eq!(error("!Skin:Bogus Suite\\Clock"), "Invalid bang: !Bogus");
+        assert_eq!(
+            error("!ShowGroup"),
+            "!ShowGroup: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!ZPosGroup -2"),
+            "!ZPosGroup: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!RefreshGroup"),
+            "!RefreshGroup: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!SetVariableGroup Key Value"),
+            "!SetVariableGroup: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!DeactivateConfigGroup"),
+            "!DeactivateConfigGroup: Invalid parameters"
+        );
+        assert_eq!(
+            error("!DisableMouseActionSkinGroup LeftMouseUpAction"),
+            "!DisableMouseActionSkinGroup: Incorrect number of arguments"
+        );
+        assert_eq!(
+            error("!ChangeZPosGroup 1 Desk"),
+            "Invalid bang: !ChangeZPosGroup"
+        );
+        assert_eq!(error("!ShowBlurGroup Desk"), "Invalid bang: !ShowBlurGroup");
+        assert_eq!(
+            error("!MoveMeterGroup 10 20 Desk"),
+            "Invalid bang: !MoveMeterGroup"
+        );
+    }
+
+    #[test]
+    fn group_bangs_use_upstream_argument_positions() -> Result<()> {
+        let values = Readings::new();
+        let ini = Ini::default();
+        let parse = |command: &str| Bang::parse(command, "current", &values, &ini);
+
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse("!ShowGroup Desk extra")?
+        else {
+            bail!("expected grouped Show");
+        };
+        assert_eq!(group, "Desk");
+        assert!(matches!(
+            *inner,
+            Bang::Window(WindowAction::Visibility {
+                show: Switch::On,
+                fade: false
+            })
+        ));
+
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse("!ZPosGroup -2 Desk extra")?
+        else {
+            bail!("expected grouped ZPos");
+        };
+        assert_eq!(group, "Desk");
+        assert!(matches!(*inner, Bang::Window(WindowAction::ZPos(-2))));
+
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse("!RefreshGroup Desk extra")?
+        else {
+            bail!("expected grouped Refresh");
+        };
+        assert_eq!(group, "Desk");
+        assert!(matches!(*inner, Bang::Refresh));
+
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse("!SetVariableGroup Key Value Time extra")?
+        else {
+            bail!("expected grouped SetVariable");
+        };
+        assert_eq!(group, "Time");
+        assert!(
+            matches!(*inner, Bang::Variable(ref key, ref value) if key == "key" && value == "Value")
+        );
+
+        let Bang::Host(HostAction::Send(Target::Group(group), inner)) =
+            parse("!DeactivateConfigGroup Desk extra")?
+        else {
+            bail!("expected grouped DeactivateConfig");
+        };
+        assert_eq!(group, "Desk");
+        assert!(matches!(*inner, Bang::Close));
+        Ok(())
     }
 }
