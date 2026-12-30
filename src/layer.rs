@@ -97,8 +97,9 @@ impl Layer {
             self.string_text = None;
         }
         let mut changed = false;
+        let old_meter = &self.meter;
         if let Some(mut new) = self.section.update(ini, values, custom, |opts| {
-            Meter::parse(opts, prev.map(|p| &p.meter), values)
+            Meter::parse_refresh(opts, prev.map(|p| &p.meter), old_meter, values)
         })? {
             if let (Kind::Graph(next), Kind::Graph(old)) = (&mut new.kind, &mut self.meter.kind) {
                 next.inherit(old);

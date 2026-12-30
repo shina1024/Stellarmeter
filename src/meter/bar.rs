@@ -17,7 +17,13 @@ pub struct Bar {
 }
 
 impl Bar {
-    pub fn parse(opts: &Options, values: &Readings, w: &mut f32, h: &mut f32) -> Result<Self> {
+    pub fn parse(
+        opts: &Options,
+        values: &Readings,
+        prev: Option<&Self>,
+        w: &mut f32,
+        h: &mut f32,
+    ) -> Result<Self> {
         let key = opts
             .get("measurename")
             .context("missing Bar measure")?
@@ -43,6 +49,12 @@ impl Bar {
         } else {
             None
         };
+        if image.is_none()
+            && let Some(old) = prev.and_then(|previous| previous.image.as_ref())
+        {
+            *w = old.width() as f32;
+            *h = old.height() as f32;
+        }
         Ok(Self {
             key,
             color,
@@ -143,13 +155,17 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::measure::Reading;
+    use crate::{
+        ini::Ini,
+        measure::Reading,
+        meter::{Kind, Meter},
+    };
     use image::{Rgba, RgbaImage};
 
     fn parse(raw: &str, w: &mut f32, h: &mut f32) -> Result<Bar> {
         let ini = crate::ini::Ini::parse(format!("[Bar]\nMeasureName=Load\n{raw}").as_bytes())?;
         let values = Readings::from([("load".into(), Reading::default())]);
-        Bar::parse(ini.section("bar")?, &values, w, h)
+        Bar::parse(ini.section("bar")?, &values, None, w, h)
     }
 
     #[test]
@@ -235,6 +251,51 @@ mod tests {
         assert_eq!(image.pixel(2, 5).unwrap().blue(), 1);
         assert_eq!(image.pixel(2, 6).unwrap().blue(), 6);
         assert_eq!(image.pixel(4, 6).unwrap().alpha(), 0);
+        Ok(())
+    }
+
+    fn meter(raw: &str, values: &Readings, prev: Option<&Meter>) -> Result<Meter> {
+        let ini = Ini::parse(format!("[Bar]\nMeter=Bar\nMeasureName=Load\n{raw}").as_bytes())?;
+        match prev {
+            Some(prev) => Meter::parse_refresh(ini.section("bar")?, None, prev, values),
+            None => Meter::parse(ini.section("bar")?, None, values),
+        }
+    }
+
+    #[test]
+    fn dynamic_image_removal_keeps_rainmeter_size_only_when_the_old_image_loaded() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        RgbaImage::new(10, 3).save(dir.path().join("bar.png"))?;
+        let values = Readings::from([("load".into(), Reading::default())]);
+        let base = dir.path().display();
+
+        let loaded = meter(
+            &format!("ImagePath={base}\nBarImage=bar.png\nW=5\nH=7"),
+            &values,
+            None,
+        )?;
+        assert_eq!((loaded.w, loaded.h), (10., 3.));
+
+        for raw in [
+            "W=5\nH=7".to_owned(),
+            format!("ImagePath={base}\nBarImage=missing.png\nW=5\nH=7"),
+        ] {
+            let next = meter(&raw, &values, Some(&loaded))?;
+            assert_eq!((next.w, next.h), (10., 3.));
+            let Kind::Bar(bar) = &next.kind else {
+                unreachable!()
+            };
+            assert!(!bar.has_image());
+        }
+
+        let missing = meter(
+            &format!("ImagePath={base}\nBarImage=missing.png\nW=5\nH=7"),
+            &values,
+            None,
+        )?;
+        assert_eq!((missing.w, missing.h), (5., 7.));
+        let removed = meter("W=8\nH=9", &values, Some(&missing))?;
+        assert_eq!((removed.w, removed.h), (8., 9.));
         Ok(())
     }
 }

@@ -132,6 +132,24 @@ impl Meter {
     }
 
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
+        Self::parse_inner(opts, prev, None, values)
+    }
+
+    pub(crate) fn parse_refresh(
+        opts: &Options,
+        prev: Option<&Self>,
+        old: &Self,
+        values: &Readings,
+    ) -> Result<Self> {
+        Self::parse_inner(opts, prev, Some(old), values)
+    }
+
+    fn parse_inner(
+        opts: &Options,
+        prev: Option<&Self>,
+        old: Option<&Self>,
+        values: &Readings,
+    ) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
         let mut w = read_int(get("w"), 0) as f32;
         let mut h = read_int(get("h"), 0) as f32;
@@ -160,9 +178,22 @@ impl Meter {
                 Kind::String(label)
             }
             kind @ ("line" | "histogram") => {
-                let graph = graph::Graph::parse(opts, values, kind == "histogram")?;
-                if let Some(size) = graph.image_size() {
-                    (w, h) = size;
+                let hist = kind == "histogram";
+                let previous = old.and_then(|meter| match &meter.kind {
+                    Kind::Graph(graph) if hist => Some(graph.as_ref()),
+                    _ => None,
+                });
+                let mut graph = graph::Graph::parse(opts, values, hist, previous)?;
+                if hist {
+                    if let Some(size) = graph.image_size() {
+                        (w, h) = size;
+                    } else if let Some(previous) = previous
+                        && (graph.primary_image_configured() || previous.primary_image_configured())
+                        && let Some(size) = previous.size()
+                    {
+                        (w, h) = size;
+                    }
+                    graph.set_size((w, h));
                 }
                 Kind::Graph(Box::new(graph))
             }
@@ -176,7 +207,13 @@ impl Meter {
                 opts, &mut w, &mut h, matrix,
             )?)),
             "svg" => Kind::Svg(Box::new(svg::Svg::parse(opts, &mut w, &mut h)?)),
-            "bar" => Kind::Bar(bar::Bar::parse(opts, values, &mut w, &mut h)?),
+            "bar" => {
+                let previous = old.and_then(|meter| match &meter.kind {
+                    Kind::Bar(bar) => Some(bar),
+                    _ => None,
+                });
+                Kind::Bar(bar::Bar::parse(opts, values, previous, &mut w, &mut h)?)
+            }
             "image" => {
                 let dynamic_name = opts.contains_key("imagename")
                     && crate::section::enabled(opts, "dynamicvariables");

@@ -21,7 +21,10 @@ fn graph(hist: bool, raw: &str) -> Result<(Graph, Readings)> {
         ),
     ]);
     let ini = Ini::parse(format!("[graph]\nMeasureName=One\nMeasureName2=Two\n{raw}").as_bytes())?;
-    Ok((Graph::parse(ini.section("graph")?, &values, hist)?, values))
+    Ok((
+        Graph::parse(ini.section("graph")?, &values, hist, None)?,
+        values,
+    ))
 }
 
 fn bounds(mesh: &crate::vector::Mesh) -> [f32; 4] {
@@ -235,7 +238,7 @@ fn legacy_graph_aliases_fall_back_and_new_options_override() -> Result<()> {
         ("two".into(), Reading::default()),
     ]);
     let ini = Ini::parse(b"[graph]\nMeasureName=One\nMeasureName2=\nSecondaryMeasureName=Two\n")?;
-    let histogram = Graph::parse(ini.section("graph")?, &values, true)?;
+    let histogram = Graph::parse(ini.section("graph")?, &values, true, None)?;
     assert_eq!(histogram.series.len(), 2);
     assert_eq!(histogram.series[1].name, "two");
     Ok(())
@@ -406,5 +409,99 @@ fn missing_or_incomplete_histogram_images_disable_drawing_without_failing() -> R
         unreachable!()
     };
     assert!(histogram.drawing.meshes.is_empty());
+    Ok(())
+}
+
+fn histogram_meter(
+    raw: &str,
+    values: &Readings,
+    prev: Option<&crate::meter::Meter>,
+) -> Result<crate::meter::Meter> {
+    let ini = Ini::parse(
+        format!("[Meter]\nMeter=Histogram\nMeasureName=One\nMeasureName2=Two\n{raw}").as_bytes(),
+    )?;
+    match prev {
+        Some(prev) => crate::meter::Meter::parse_refresh(ini.section("meter")?, None, prev, values),
+        None => crate::meter::Meter::parse(ini.section("meter")?, None, values),
+    }
+}
+
+#[test]
+fn dynamic_histogram_image_removal_keeps_rainmeter_size_and_image_state() -> Result<()> {
+    use crate::{measure::Clock, meter::Kind};
+    use chrono::{Local, Locale};
+
+    let dir = tempfile::tempdir()?;
+    texture(dir.path(), "first.png", 45, 4, 8)?;
+    texture(dir.path(), "second.png", 84, 3, 4)?;
+    let base = dir.path().display();
+    let (_, values) = graph(true, "")?;
+    let images = format!(
+        "PrimaryImagePath={base}\nPrimaryImage=first.png\nSecondaryImagePath={base}\nSecondaryImage=second.png\nBothImagePath={base}\nBothImage=first.png"
+    );
+    let loaded = histogram_meter(&format!("{images}\nW=20\nH=30"), &values, None)?;
+    assert_eq!((loaded.w, loaded.h), (4., 8.));
+
+    let removed = histogram_meter("W=20\nH=30", &values, Some(&loaded))?;
+    assert_eq!((removed.w, removed.h), (4., 8.));
+    let Kind::Graph(removed_graph) = &removed.kind else {
+        unreachable!()
+    };
+    assert_eq!(removed_graph.image_size(), Some((4., 8.)));
+
+    let rotated = histogram_meter(
+        "GraphOrientation=Horizontal\nW=20\nH=30",
+        &values,
+        Some(&loaded),
+    )?;
+    assert_eq!((rotated.w, rotated.h), (4., 8.));
+    let Kind::Graph(rotated_graph) = &rotated.kind else {
+        unreachable!()
+    };
+    assert_eq!(rotated_graph.image_size(), None);
+
+    let missing = histogram_meter(
+        &format!("PrimaryImagePath={base}\nPrimaryImage=missing.png\nW=20\nH=30"),
+        &values,
+        Some(&loaded),
+    )?;
+    assert_eq!((missing.w, missing.h), (4., 8.));
+    let Kind::Graph(missing_graph) = &missing.kind else {
+        unreachable!()
+    };
+    assert_eq!(missing_graph.image_size(), None);
+
+    let solid = histogram_meter("W=20\nH=30", &values, None)?;
+    assert_eq!((solid.w, solid.h), (20., 30.));
+    let solid_to_missing = histogram_meter(
+        &format!("PrimaryImagePath={base}\nPrimaryImage=missing.png\nW=50\nH=60"),
+        &values,
+        Some(&solid),
+    )?;
+    assert_eq!((solid_to_missing.w, solid_to_missing.h), (20., 30.));
+
+    let broken = histogram_meter(
+        &format!(
+            "PrimaryImagePath={base}\nPrimaryImage=first.png\nSecondaryImagePath={base}\nSecondaryImage=missing.png\nBothImagePath={base}\nBothImage=first.png\nW=20\nH=30"
+        ),
+        &values,
+        None,
+    )?;
+    assert_eq!((broken.w, broken.h), (4., 8.));
+
+    let path = dir.path().join("histogram.ini");
+    std::fs::write(
+        &path,
+        format!(
+            "[Rainmeter]\nUpdate=-1\n[One]\nMeasure=Calc\nFormula=100\n[Meter]\nMeter=Histogram\nMeasureName=One\nW=20\nH=30\n{images}"
+        ),
+    )?;
+    let mut skin = crate::skin::Skin::load(&path)?;
+    skin.tick(Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    })?;
+    let meter = &skin.layers[0].meter;
+    assert_eq!((meter.w, meter.h), (4., 8.));
     Ok(())
 }

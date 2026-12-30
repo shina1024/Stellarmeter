@@ -43,6 +43,7 @@ pub struct Graph {
     horizontal: bool,
     flip: bool,
     grid_max: f64,
+    size: Option<(f32, f32)>,
     fixed_stroke: bool,
     anti_alias: bool,
     pub drawing: Arc<Drawing>,
@@ -58,7 +59,12 @@ fn ceiling(peak: f64) -> f64 {
 }
 
 impl Graph {
-    pub fn parse(opts: &Options, values: &Readings, hist: bool) -> Result<Self> {
+    pub fn parse(
+        opts: &Options,
+        values: &Readings,
+        hist: bool,
+        prev: Option<&Self>,
+    ) -> Result<Self> {
         let enabled = |key: &str| crate::section::enabled(opts, key);
         let float = |key: &str, default: f64| {
             opts.get(key)
@@ -126,10 +132,25 @@ impl Graph {
         let transform_stroke = opts
             .get("transformstroke")
             .is_some_and(|value| value.eq_ignore_ascii_case("fixed"));
+        let horizontal = pair(opts, "graphorientation", "horizontal");
         let kind = if hist {
+            let previous = prev.and_then(|previous| match &previous.kind {
+                GraphKind::Histogram { images, .. } => Some((images, previous.horizontal)),
+                GraphKind::Lines { .. } => None,
+            });
+            let images = match previous {
+                Some((images, old_horizontal))
+                    if opts.get("primaryimage").is_none_or(|s| s.trim().is_empty())
+                        && images.primary_configured()
+                        && old_horizontal == horizontal =>
+                {
+                    images.clone()
+                }
+                _ => images::Images::load(opts, count)?,
+            };
             GraphKind::Histogram {
                 overlap: Fill::solid(color(opts, "bothcolor", 0xffff00ff)?),
-                images: images::Images::load(opts, count)?,
+                images,
             }
         } else {
             let join = match opts
@@ -165,9 +186,10 @@ impl Graph {
             kind,
             auto: enabled("autoscale"),
             left: pair(opts, "graphstart", "left"),
-            horizontal: pair(opts, "graphorientation", "horizontal"),
+            horizontal,
             flip: enabled("flip"),
             grid_max: f64::MIN,
+            size: None,
             fixed_stroke: !hist && transform_stroke,
             anti_alias: enabled("antialias"),
             drawing: Arc::default(),
@@ -179,6 +201,21 @@ impl Graph {
             GraphKind::Histogram { images, .. } => images.size(),
             GraphKind::Lines { .. } => None,
         }
+    }
+
+    pub(crate) fn primary_image_configured(&self) -> bool {
+        match &self.kind {
+            GraphKind::Histogram { images, .. } => images.primary_configured(),
+            GraphKind::Lines { .. } => false,
+        }
+    }
+
+    pub(crate) fn size(&self) -> Option<(f32, f32)> {
+        self.size
+    }
+
+    pub(crate) fn set_size(&mut self, size: (f32, f32)) {
+        self.size = Some(size);
     }
 
     pub fn discard_latest(&mut self) {

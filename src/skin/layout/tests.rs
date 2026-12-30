@@ -616,6 +616,47 @@ fn a_zero_size_container_keeps_its_children_available_for_measurement() -> Resul
 }
 
 #[test]
+fn dynamic_bar_image_removal_keeps_loaded_dimensions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    image::RgbaImage::new(10, 3).save(dir.path().join("bar.png"))?;
+    let mut skin = skin(&format!(
+        "[Level]\nMeasure=Calc\nFormula=0.5\n[Bar]\nMeter=Bar\nMeasureName=Level\nW=5\nH=7\nImagePath={}\nBarImage=bar.png",
+        dir.path().display()
+    ))?;
+    assert_eq!((skin.layers[0].meter.w, skin.layers[0].meter.h), (10., 3.));
+    skin.execute(
+        r#"[!SetOption Bar BarImage ""][!UpdateMeter Bar]"#,
+        "bar",
+        clock(),
+    )?;
+    assert_eq!((skin.layers[0].meter.w, skin.layers[0].meter.h), (10., 3.));
+    Ok(())
+}
+
+#[test]
+fn dynamic_histogram_image_removal_keeps_loaded_dimensions_and_image() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    image::RgbaImage::new(4, 8).save(dir.path().join("primary.png"))?;
+    image::RgbaImage::new(3, 4).save(dir.path().join("secondary.png"))?;
+    let base = dir.path().display();
+    let mut skin = skin(&format!(
+        "[Level]\nMeasure=Calc\nFormula=1\n[Meter]\nMeter=Histogram\nMeasureName=Level\nW=20\nH=30\nPrimaryImagePath={base}\nPrimaryImage=primary.png\nSecondaryImagePath={base}\nSecondaryImage=secondary.png\nBothImagePath={base}\nBothImage=primary.png"
+    ))?;
+    assert_eq!((skin.layers[0].meter.w, skin.layers[0].meter.h), (4., 8.));
+    skin.execute(
+        r#"[!SetOption Meter PrimaryImage ""][!UpdateMeter Meter]"#,
+        "meter",
+        clock(),
+    )?;
+    assert_eq!((skin.layers[0].meter.w, skin.layers[0].meter.h), (4., 8.));
+    let crate::meter::Kind::Graph(graph) = &skin.layers[0].meter.kind else {
+        unreachable!()
+    };
+    assert_eq!(graph.image_size(), Some((4., 8.)));
+    Ok(())
+}
+
+#[test]
 fn oversized_masks_are_rejected_before_rendering() {
     let large = skin("SkinWidth=100\nSkinHeight=60\n[Mask]\nMeter=Image\nW=8192\nH=8192\n[C]\nMeter=Image\nContainer=Mask\nW=1\nH=1").err().unwrap();
     assert!(format!("{large:#}").contains("invalid image size"));
