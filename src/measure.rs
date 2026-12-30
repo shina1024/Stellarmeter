@@ -359,14 +359,25 @@ impl Measure {
                 average::Average::parse(opts)?,
             )
         };
+        let substitutions = match Substitutions::parse(
+            opts.get("substitute").map_or("", String::as_str),
+            crate::section::enabled(opts, "regexpsubstitute"),
+        ) {
+            Ok(substitutions) => substitutions,
+            Err(error) => {
+                crate::debug::push_log(
+                    "Error",
+                    section_name,
+                    format!("Measure: Invalid Substitute: {error:#}"),
+                );
+                Substitutions::default()
+            }
+        };
         Ok(Self {
             source,
             events: events::Events::parse(opts)?,
             average,
-            substitutions: Substitutions::parse(
-                opts.get("substitute").map_or("", String::as_str),
-                crate::section::enabled(opts, "regexpsubstitute"),
-            )?,
+            substitutions,
             min,
             max,
             invert,

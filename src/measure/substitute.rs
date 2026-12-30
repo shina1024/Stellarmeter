@@ -17,6 +17,9 @@ impl Substitutions {
     pub fn parse(raw: &str, regex: bool) -> Result<Self> {
         let restored;
         let mut rest = raw.trim();
+        if matches!(rest, "\"\"" | "''") {
+            return Ok(Self::default());
+        }
         if !rest.is_empty() && quoted(rest, ':').is_err() && rest.contains("\":") {
             restored = format!("\"{raw}\"");
             rest = &restored;
@@ -30,15 +33,28 @@ impl Substitutions {
                 .context("expected ':' in Substitute")?;
             let (to, tail) = quoted(tail, ',')?;
             let pattern = if from.is_empty() { "^$" } else { from };
-            let regex = regex
-                .then(|| Pattern::new(pattern))
-                .transpose()
-                .context("RegExpSubstitute pattern")?;
-            pairs.push(Rule {
-                from: from.into(),
-                to: to.into(),
-                regex,
-            });
+            if from != to {
+                let regex = if regex {
+                    match Pattern::new(pattern) {
+                        Ok(pattern) => Some(pattern),
+                        Err(error) => {
+                            crate::debug::push_log(
+                                "Warning",
+                                "Measure",
+                                format!("Substitute: {error:#}"),
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                pairs.push(Rule {
+                    from: from.into(),
+                    to: to.into(),
+                    regex,
+                });
+            }
             rest = tail.trim_start();
             if rest.is_empty() {
                 break;
@@ -91,22 +107,20 @@ fn replace(regex: &Pattern, value: &str, replacement: &str) -> Result<String> {
             return Ok(true);
         }
         append(&mut out, &value[cursor..whole.start])?;
-        let mut tail = replacement;
-        while let Some((before, after)) = tail.split_once('\\') {
-            append(&mut out, before)?;
-            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-            let index = after[..digits].parse::<usize>().ok();
-            if let Some(index) = index
-                && let Some(capture) = captures.get(index)?.filter(|v| !v.is_empty())
-            {
-                append(&mut out, capture)?;
-                tail = &after[digits..];
-            } else {
-                append(&mut out, "\\")?;
-                tail = after;
+        let mut result = replacement.to_owned();
+        if captures.len() > 1 {
+            for index in (0..captures.len()).rev() {
+                let Some(capture) = captures.get(index)? else {
+                    continue;
+                };
+                if capture.is_empty() {
+                    continue;
+                }
+                result = result.replace(&format!("\\{index}"), capture);
+                ensure!(result.len() <= LIMIT, "Substitute expands beyond limit");
             }
         }
-        append(&mut out, tail)?;
+        append(&mut out, &result)?;
         cursor = whole.end;
         Ok(true)
     })?;
@@ -144,7 +158,8 @@ mod tests {
         let fallback = Substitutions::parse(r#""":"empty""#, true)?;
         assert_eq!(fallback.apply(String::new())?, "empty");
         assert_eq!(fallback.apply("value".into())?, "value");
-        assert!(Substitutions::parse(r#""(":"x""#, true).is_err());
+        let invalid = Substitutions::parse(r#""(":"x""#, true)?;
+        assert_eq!(invalid.apply("a(b(".into())?, "axbx");
         Ok(())
     }
 
@@ -162,6 +177,26 @@ mod tests {
         let substitutions = Substitutions::parse(r#""":"N/A"," ":"","MB":"MiB""#, false)?;
         assert_eq!(substitutions.apply(String::new())?, "N/A");
         assert_eq!(substitutions.apply("16 MB".into())?, "16MiB");
+        let empty = Substitutions::parse(r#""""#, false)?;
+        assert_eq!(empty.apply("abc".into())?, "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn regex_backreferences_and_identical_pairs_match_rainmeter() -> Result<()> {
+        for (raw, input, expected) in [
+            (r#""\d+":"<\0>""#, "123", r#"<\0>"#),
+            (r#""(\d+)":"<\0>""#, "123", "<123>"),
+            (r#""(\d+)":"<\10>""#, "abc123def", "abc<1230>def"),
+            (r#""(\d+)":"<\01>""#, "abc123def", "abc<1231>def"),
+            (r#""(a)?b":"<\1>""#, "b", r#"<\1>"#),
+            (r#""(a)":"(a)""#, "a", "a"),
+            (r#""a":"  ""#, "a", "  "),
+            (r#""(a)(\\1)":"\2\1""#, "a\\1", "aa"),
+        ] {
+            let rules = Substitutions::parse(raw, true)?;
+            assert_eq!(rules.apply(input.into())?, expected, "{raw}");
+        }
         Ok(())
     }
 }
