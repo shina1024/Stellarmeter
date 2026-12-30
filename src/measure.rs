@@ -91,7 +91,7 @@ enum Source {
     HotKey(hotkey::HotKey),
     Itunes(itunes::Itunes),
     CpuInfo(crate::metrics::CpuInfo),
-    UDisk(udisk::Removable),
+    UDisk(udisk::Measure),
     WebNowPlaying(web_now_playing::Measure),
     Gpmdp(gpmdp::Measure),
     SysColor(syscolor::SysColor),
@@ -241,7 +241,7 @@ impl Source {
             "cursorcolor" => return cursor_color::CursorColor::parse(opts).map(Self::CursorColor),
             "hotkey" => return hotkey::HotKey::parse(opts).map(Self::HotKey),
             "gpmdpplugin" => return gpmdp::Measure::parse(opts).map(Self::Gpmdp),
-            "udisk" => return udisk::Removable::parse(opts).map(Self::UDisk),
+            "udisk" => return Some(Self::UDisk(udisk::Measure::parse(opts))),
             "webnowplaying" => {
                 return web_now_playing::Measure::parse(opts).map(Self::WebNowPlaying);
             }
@@ -430,7 +430,7 @@ impl Measure {
                 return Ok(reading);
             }
             Source::CpuInfo(info) => (info.read(&mut frame.sample.cpu, &mut text)?, 1.),
-            Source::UDisk(disks) => disks.read(&mut text),
+            Source::UDisk(disks) => disks.read(&mut text, values),
             Source::WebNowPlaying(player) => {
                 player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
             }

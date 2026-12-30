@@ -66,6 +66,64 @@ LeftMouseUpAction=[!CommandMeasure MeasureUDisk "Remove_#d1#:"]
 }
 
 #[test]
+fn udisk_options_and_child_commands_match_rainmeter() -> Result<()> {
+    let ini = crate::ini::Ini::parse(
+        br#"
+[MeasureUDisk]
+Measure=Plugin
+Plugin=UDisk
+Drive=All
+Mode=MultiThread_Silent
+[Child]
+Measure=Plugin
+Plugin=UDisk
+DriveMeasure=MeasureUDisk
+Drive=1
+[InvalidChild]
+Measure=Plugin
+Plugin=UDisk
+DriveMeasure=Missing
+[BadOptions]
+Measure=Plugin
+Plugin=UDisk
+Drive=Bogus
+Mode=Bogus
+[Meter]
+Meter=String
+Text=UDisk
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.measures.validate_plugins()?;
+    skin.tick(morning())?;
+    skin.measures.values.get_mut("measureudisk").unwrap().text = Some("CD".into());
+    let effects = skin.execute(
+        r#"[!CommandMeasure MeasureUDisk "Unknown_Z:"][!CommandMeasure MeasureUDisk "Open_1:"][!CommandMeasure MeasureUDisk "Remove"][!CommandMeasure MeasureUDisk "Remove_"][!CommandMeasure InvalidChild "Remove_Bad"][!CommandMeasure Child "Remove_Bad"][!CommandMeasure Child "Open"][!CommandMeasure Child "Remove"]"#,
+        "meter",
+        morning(),
+    )?;
+    assert_eq!(effects.udisk.len(), 2);
+    assert!(!effects.udisk[0].background);
+    assert!(effects.udisk[1].background);
+
+    let messages = crate::debug::test_log_messages();
+    for expected in [
+        "QuickBang.dll: Unknown Option for Measure",
+        "QuickBang.dll: Unknown Option for Drive",
+        "UDisk.dll: Invalid DriveMeasure",
+        "UDisk.dll: Unknown Bang",
+        "UDisk.dll: Unknown Option for Bang",
+        "UDisk.dll: Not available for child measure",
+    ] {
+        assert!(
+            messages.iter().any(|message| message == expected),
+            "missing log: {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn frosted_glass_commands_and_dynamic_options_follow_the_skin() -> Result<()> {
     use crate::measure::Blur;
     let ini = crate::ini::Ini::parse(

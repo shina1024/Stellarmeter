@@ -141,6 +141,21 @@ impl Measures {
             .with_context(|| format!("[{name}]"))?;
             let mut measure =
                 Measure::parse_in(&section.options, name).with_context(|| format!("[{name}]"))?;
+            if let Source::UDisk(disks) = &mut measure.source
+                && let Some(parent) = disks.parent_name().map(str::to_owned)
+            {
+                let valid = self.entries.iter().any(|(section, previous)| {
+                    section.name.eq_ignore_ascii_case(&parent)
+                        && matches!(
+                            &previous.source,
+                            Source::UDisk(parent) if parent.is_parent()
+                        )
+                });
+                disks.set_parent_valid(valid);
+                if !valid {
+                    crate::debug::push_log("Error", "", "UDisk.dll: Invalid DriveMeasure");
+                }
+            }
             if defer_native && matches!(measure.source, Source::Plugin(_)) {
                 return Ok(false);
             }
@@ -717,6 +732,7 @@ impl Measures {
                     (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
                         next.inherit(previous)
                     }
+                    (Source::UDisk(next), Source::UDisk(previous)) => next.inherit(previous),
                     (Source::RunCommand(next), Source::RunCommand(previous)) => {
                         next.inherit(previous)
                     }
@@ -1005,15 +1021,33 @@ impl Measures {
         &self,
         name: &str,
         action: &str,
-    ) -> Result<Option<super::udisk::Command>> {
-        for (section, measure) in &self.entries {
-            if section.name.eq_ignore_ascii_case(name)
-                && let Source::UDisk(disks) = &measure.source
-            {
-                return disks.command(action).map(Some);
-            }
-        }
-        Ok(None)
+    ) -> Result<Option<Vec<super::udisk::Command>>> {
+        let Some((_, measure)) = self
+            .entries
+            .iter()
+            .find(|(section, _)| section.name.eq_ignore_ascii_case(name))
+        else {
+            return Ok(None);
+        };
+        let Source::UDisk(disks) = &measure.source else {
+            return Ok(None);
+        };
+        let parent_background = disks
+            .parent_name()
+            .and_then(|parent| {
+                self.entries.iter().find_map(|(section, measure)| {
+                    if section.name.eq_ignore_ascii_case(parent)
+                        && let Source::UDisk(parent) = &measure.source
+                        && parent.is_parent()
+                    {
+                        Some(parent.background())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or(false);
+        Ok(Some(disks.command(action, &self.values, parent_background)))
     }
 
     pub fn media_key_command(

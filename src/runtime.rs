@@ -459,8 +459,8 @@ impl Skin {
         if self.measures.loop_command(name, action)? {
             return Ok(true);
         }
-        if let Some(command) = self.measures.udisk_command(name, action)? {
-            work.effects.udisk.push(command);
+        if let Some(commands) = self.measures.udisk_command(name, action)? {
+            work.effects.udisk.extend(commands);
             return Ok(true);
         }
         if let Some(keys) = self.measures.media_key_command(name, action)? {
