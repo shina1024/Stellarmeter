@@ -1069,6 +1069,10 @@ impl Measures {
             player.command(action, self.allow_web)?;
             return Ok(true);
         }
+        if let Source::Itunes(itunes) = &mut measure.source {
+            itunes.command(action)?;
+            return Ok(true);
+        }
         let Source::NowPlaying(nowplaying) = &mut measure.source else {
             return Ok(false);
         };

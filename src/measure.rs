@@ -13,6 +13,7 @@ mod events;
 mod frosted_glass;
 mod gpmdp;
 mod hotkey;
+mod itunes;
 pub(crate) use frosted_glass::Blur;
 pub(crate) mod files;
 mod looping;
@@ -88,6 +89,7 @@ enum Source {
     Clipboard(String),
     CursorColor(cursor_color::CursorColor),
     HotKey(hotkey::HotKey),
+    Itunes(itunes::Itunes),
     CpuInfo(crate::metrics::CpuInfo),
     UDisk(udisk::Removable),
     WebNowPlaying(web_now_playing::Measure),
@@ -297,6 +299,7 @@ impl Measure {
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
+            "itunes" => Source::Itunes(itunes::Itunes::parse(opts)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
                 Some(plugin) => Source::Plugin(plugin),
                 None => Source::plugin_fallback(opts).unwrap_or_else(|| {
@@ -452,6 +455,7 @@ impl Measure {
                 let (value, total) = nowplaying.read(frame.now, frame.allow_web, &mut text)?;
                 (value, total)
             }
+            Source::Itunes(itunes) => (itunes.read(frame.ini, &mut text)?, 1.),
             Source::Plugin(plugin) => {
                 let (value, total, next_text) = plugin.read(frame.ini, values, custom)?;
                 text = next_text;

@@ -2455,11 +2455,15 @@ fn send_media_key(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY)
     }
 }
 
-fn find_itunes_window() -> Option<HWND> {
+pub(super) fn find_itunes_window() -> Option<HWND> {
     find_window("iTunesApp", Some("iTunes")).or_else(|| find_window("iTunes", Some("iTunes")))
 }
 
-fn itunes_app() -> Option<IDispatch> {
+pub(super) fn cached_itunes_app() -> Option<IDispatch> {
+    ITUNES_APP.with(|slot| slot.borrow().clone())
+}
+
+pub(super) fn itunes_app() -> Option<IDispatch> {
     ITUNES_APP.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_none() {
@@ -2472,7 +2476,7 @@ fn itunes_app() -> Option<IDispatch> {
     })
 }
 
-fn reset_itunes_app() {
+pub(super) fn reset_itunes_app() {
     ITUNES_APP.with(|slot| *slot.borrow_mut() = None);
 }
 
@@ -2543,12 +2547,12 @@ fn dispatch_property(dispatch: &IDispatch, name: &str) -> Option<VARIANT> {
     dispatch_invoke(dispatch, name, DISPATCH_PROPERTYGET, &mut params)
 }
 
-fn dispatch_method(dispatch: &IDispatch, name: &str) -> Option<VARIANT> {
+pub(super) fn dispatch_method(dispatch: &IDispatch, name: &str) -> Option<VARIANT> {
     let mut params = DISPPARAMS::default();
     dispatch_invoke(dispatch, name, DISPATCH_METHOD, &mut params)
 }
 
-fn dispatch_method_i32(dispatch: &IDispatch, name: &str, value: i32) -> Option<VARIANT> {
+pub(super) fn dispatch_method_i32(dispatch: &IDispatch, name: &str, value: i32) -> Option<VARIANT> {
     let mut argument = VARIANT::default();
     {
         let inner = unsafe { &mut argument.Anonymous.Anonymous };
@@ -2564,7 +2568,7 @@ fn dispatch_method_i32(dispatch: &IDispatch, name: &str, value: i32) -> Option<V
     dispatch_invoke(dispatch, name, DISPATCH_METHOD, &mut params)
 }
 
-fn dispatch_method_bstr(dispatch: &IDispatch, name: &str, value: &str) -> bool {
+pub(super) fn dispatch_method_bstr(dispatch: &IDispatch, name: &str, value: &str) -> bool {
     let mut argument = VARIANT::default();
     {
         let inner = unsafe { &mut argument.Anonymous.Anonymous };
@@ -2582,7 +2586,7 @@ fn dispatch_method_bstr(dispatch: &IDispatch, name: &str, value: &str) -> bool {
     result.is_some()
 }
 
-fn dispatch_put_i32(dispatch: &IDispatch, name: &str, value: i32) -> bool {
+pub(super) fn dispatch_put_i32(dispatch: &IDispatch, name: &str, value: i32) -> bool {
     let Some(dispid) = dispatch_dispid(dispatch, name) else {
         return false;
     };
@@ -2602,7 +2606,7 @@ fn dispatch_put_i32(dispatch: &IDispatch, name: &str, value: i32) -> bool {
     invoke_dispid(dispatch, dispid, DISPATCH_PROPERTYPUT, &mut params).is_some()
 }
 
-fn dispatch_put_bool(dispatch: &IDispatch, name: &str, value: bool) -> bool {
+pub(super) fn dispatch_put_bool(dispatch: &IDispatch, name: &str, value: bool) -> bool {
     let Some(dispid) = dispatch_dispid(dispatch, name) else {
         return false;
     };
@@ -2676,7 +2680,7 @@ fn variant_string(variant: &mut VARIANT) -> Option<String> {
     value
 }
 
-fn variant_dispatch(variant: &mut VARIANT) -> Option<IDispatch> {
+pub(super) fn variant_dispatch(variant: &mut VARIANT) -> Option<IDispatch> {
     let vt = unsafe { variant.Anonymous.Anonymous.vt };
     let value = if vt == VT_DISPATCH {
         // SAFETY: the dispatch variant owns an interface pointer until VariantClear runs below.
@@ -2696,22 +2700,22 @@ fn variant_dispatch(variant: &mut VARIANT) -> Option<IDispatch> {
     value
 }
 
-fn dispatch_property_i32(dispatch: &IDispatch, name: &str) -> Option<i32> {
+pub(super) fn dispatch_property_i32(dispatch: &IDispatch, name: &str) -> Option<i32> {
     let mut variant = dispatch_property(dispatch, name)?;
     variant_i32(&mut variant)
 }
 
-fn dispatch_property_bool(dispatch: &IDispatch, name: &str) -> Option<bool> {
+pub(super) fn dispatch_property_bool(dispatch: &IDispatch, name: &str) -> Option<bool> {
     let mut variant = dispatch_property(dispatch, name)?;
     variant_bool(&mut variant)
 }
 
-fn dispatch_property_string(dispatch: &IDispatch, name: &str) -> Option<String> {
+pub(super) fn dispatch_property_string(dispatch: &IDispatch, name: &str) -> Option<String> {
     let mut variant = dispatch_property(dispatch, name)?;
     variant_string(&mut variant)
 }
 
-fn dispatch_property_dispatch(dispatch: &IDispatch, name: &str) -> Option<IDispatch> {
+pub(super) fn dispatch_property_dispatch(dispatch: &IDispatch, name: &str) -> Option<IDispatch> {
     let mut variant = dispatch_property(dispatch, name)?;
     variant_dispatch(&mut variant)
 }

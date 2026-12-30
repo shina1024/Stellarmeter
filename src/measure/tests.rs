@@ -55,6 +55,21 @@ AverageSize=2
 }
 
 #[test]
+fn legacy_itunes_measure_parses_command_and_default_artwork() -> Result<()> {
+    let ini = Ini::parse(
+        br#"
+[Track]
+Measure=ITunes
+Command=GetCurrentTrackArtwork
+DefaultArtwork=Images\default.png
+"#,
+    )?;
+    let measures = Measures::parse(&ini)?;
+    assert!(measures.values.contains_key("track"));
+    Ok(())
+}
+
+#[test]
 fn measure_numeric_options_match_rainmeter_read_int_uint_and_float_fallbacks() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let data = dir.path().join("Data");
