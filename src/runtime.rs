@@ -402,9 +402,9 @@ impl Skin {
         if self.measures.is_input(name) {
             work.batch(crate::editor::Batch::new(self, name.to_owned(), action)?);
         } else if let Some(section) = self.measures.action_timer(name) {
-            work.effects
-                .timers
-                .push(crate::timer::command(section, action)?);
+            if let Some(request) = crate::timer::command(section, action) {
+                work.effects.timers.push(request);
+            }
         } else if let Some(commands) = self
             .measures
             .script_command(&self.ini, name, action, clock, measure)?

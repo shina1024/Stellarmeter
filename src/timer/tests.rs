@@ -4,6 +4,7 @@ use crate::{
     measure::{Clock, Readings},
     skin::Skin,
 };
+use anyhow::{Result, bail};
 use chrono::{Local, Locale};
 use std::path::Path;
 
@@ -32,7 +33,7 @@ IgnoreWarnings=1
 #[test]
 fn repeats_are_lazy_and_wait_only_between_repetitions() -> Result<()> {
     let timer = section()?;
-    let Request::Execute { list, steps, quiet } = command(&timer, "eXecute 1")? else {
+    let Request::Execute { list, steps, quiet } = command(&timer, "eXecute 1").unwrap() else {
         bail!("expected execute")
     };
     assert!(quiet);
@@ -58,25 +59,128 @@ fn repeats_are_lazy_and_wait_only_between_repetitions() -> Result<()> {
             },
         ]
     );
-    assert!(matches!(command(&timer, "Stop 1")?, Request::Stop(target) if target == list));
+    assert!(matches!(command(&timer, "Stop 1").unwrap(), Request::Stop(target) if target == list));
     for value in ["Execute 0", "Execute 2", "Stop 2 1", "Play 0", "Execute"] {
-        assert!(command(&timer, value).is_err(), "{value}");
+        assert!(command(&timer, value).is_none(), "{value}");
     }
     Ok(())
 }
 
 #[test]
-fn invalid_repeats_and_unknown_actions_are_reported() -> Result<()> {
+fn invalid_repeats_and_unknown_actions_match_rainmeter() -> Result<()> {
     let timer = section()?;
-    for raw in [
-        "Repeat Add, 5",
-        "Wait -1",
-        "Wait 4+4",
-        "Unknown",
-        "Repeat Add, 5, x",
-    ] {
-        assert!(step(raw, &timer).is_err(), "{raw}");
-    }
+    assert_eq!(steps("Repeat Add, 5", &timer), []);
+    assert_eq!(
+        steps("Wait -1", &timer),
+        [Step::Wait(Duration::from_millis(u64::from(u32::MAX)))]
+    );
+    assert_eq!(
+        steps("Wait 4+4", &timer),
+        [Step::Wait(Duration::from_millis(4))]
+    );
+    assert_eq!(steps("Wait abc", &timer), [Step::Wait(Duration::ZERO)]);
+    assert_eq!(steps("Wait", &timer), []);
+    assert_eq!(steps("Unknown", &timer), []);
+    assert_eq!(steps("Repeat Add, 5, x", &timer), []);
+    assert_eq!(
+        steps("Repeat Add, 5, x | Unknown | Finish", &timer),
+        [Step::Run {
+            key: "finish".into(),
+            interval: Duration::ZERO,
+            count: 1,
+        }]
+    );
+    assert_eq!(
+        steps("Repeat Missing, 5, 2", &timer),
+        [Step::Run {
+            key: "missing".into(),
+            interval: Duration::from_millis(5),
+            count: 2,
+        }]
+    );
+    assert_eq!(
+        steps("Wait 4+4 | Unknown | Repeat Add, 5, 2", &timer),
+        [
+            Step::Wait(Duration::from_millis(4)),
+            Step::Run {
+                key: "add".into(),
+                interval: Duration::from_millis(5),
+                count: 2,
+            },
+        ]
+    );
+    assert_eq!(parse_ulong("4+4"), 4);
+    assert_eq!(parse_ulong("abc"), 0);
+    assert_eq!(parse_ulong("-1"), u32::MAX);
+    assert_eq!(parse_ulong("+5"), 5);
+    assert_eq!(parse_int("2abc"), 2);
+    assert_eq!(parse_int("x"), 0);
+    assert_eq!(parse_int("-1"), -1);
+    Ok(())
+}
+
+#[test]
+fn action_timer_commands_are_case_insensitive_and_lenient() -> Result<()> {
+    let timer = section()?;
+    assert!(matches!(
+        command(&timer, "Execute1"),
+        Some(Request::Execute { list, .. }) if list.index == 1
+    ));
+    assert!(matches!(
+        command(&timer, "Execute 1abc"),
+        Some(Request::Execute { list, .. }) if list.index == 1
+    ));
+    assert!(matches!(
+        command(&timer, "Stop1"),
+        Some(Request::Stop(list)) if list.index == 1
+    ));
+    assert!(command(&timer, "Execute 0").is_none());
+    assert!(command(&timer, "Execute 2").is_none());
+    assert!(command(&timer, "Stop 0").is_none());
+    assert!(command(&timer, "Play 1").is_none());
+    Ok(())
+}
+
+#[test]
+fn action_lists_stop_at_the_first_missing_index() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Timer]
+Measure=ActionTimer
+ActionList1=Do
+ActionList3=Do
+Do=[!Update]
+"#,
+    )?;
+    let timer = Section::new(&ini, "timer", &Readings::new())?;
+    assert!(command(&timer, "Execute 1").is_some());
+    assert!(command(&timer, "Execute 2").is_none());
+    assert!(command(&timer, "Execute 3").is_none());
+    Ok(())
+}
+
+#[test]
+fn invalid_action_timer_commands_do_not_abort_the_action() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Timer]
+Measure=ActionTimer
+ActionList1=Do
+Do=[!SetVariable Value 1]
+[Label]
+Meter=String
+Text=ok
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    let effects = skin.execute(
+        r#"[!CommandMeasure Timer "Execute 0"][!CommandMeasure Timer "Play 1"][!CommandMeasure Timer "Execute 1abc"][!SetVariable After yes]"#,
+        "label",
+        clock(),
+    )?;
+    assert!(matches!(
+        effects.timers.as_slice(),
+        [Request::Execute { list, .. }] if list.index == 1
+    ));
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
 

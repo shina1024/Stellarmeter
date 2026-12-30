@@ -82,9 +82,7 @@ impl Widget {
                 };
                 for index in 0..count {
                     if index > 0 {
-                        cx.background_executor()
-                            .timer(interval.max(Duration::from_millis(1)))
-                            .await;
+                        cx.background_executor().timer(interval).await;
                     }
                     let running = this.update_in(cx, |widget, window, cx| {
                         if !widget.timers.owns(&owner, id) {
@@ -97,7 +95,6 @@ impl Widget {
                                 .skin
                                 .measures
                                 .action_timer(&section)
-                                .filter(|s| !s.enabled("disabled") && !s.enabled("paused"))
                                 .and_then(|s| s.options.get(name))
                                 .cloned()
                         };

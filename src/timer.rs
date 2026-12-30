@@ -3,7 +3,6 @@ mod runner;
 mod tests;
 
 use crate::section::Section;
-use anyhow::{Context, Result, bail, ensure};
 pub use runner::Timers;
 use std::time::Duration;
 
@@ -39,72 +38,166 @@ pub enum Step {
     },
 }
 
-fn wait(raw: &str) -> Result<Duration> {
-    let millis = raw
-        .trim()
-        .parse::<u32>()
-        .context("invalid ActionTimer wait")?;
-    Ok(Duration::from_millis(millis.into()))
+fn prefix<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    value
+        .get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &value[prefix.len()..])
 }
 
-fn step(raw: &str, section: &Section) -> Result<Step> {
-    let raw = raw.trim();
-    let (verb, args) = raw.split_once(char::is_whitespace).unwrap_or((raw, ""));
-    if verb.eq_ignore_ascii_case("wait") {
-        return Ok(Step::Wait(wait(args)?));
-    }
-    let (key, interval, count) = if verb.eq_ignore_ascii_case("repeat") {
-        let parts: Vec<_> = args.split(',').map(str::trim).collect();
-        let [name, pause, times] = parts.as_slice() else {
-            bail!("expected Repeat action, delay, count")
-        };
-        (*name, wait(pause)?, times.parse::<u32>()?)
+fn parse_ulong(raw: &str) -> u32 {
+    let raw = raw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (negative, raw) = if let Some(rest) = raw.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = raw.strip_prefix('+') {
+        (false, rest)
     } else {
-        (raw, Duration::ZERO, 1)
+        (false, raw)
     };
-    let key = key.to_ascii_lowercase();
-    ensure!(
-        section.options.contains_key(&key),
-        "unknown ActionTimer action {key}"
-    );
-    Ok(Step::Run {
-        key,
-        interval,
-        count,
-    })
+    let mut value = 0u64;
+    let mut digits = false;
+    for byte in raw.bytes().take_while(u8::is_ascii_digit) {
+        digits = true;
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u64::from(byte - b'0'));
+        if value > u64::from(u32::MAX) {
+            return u32::MAX;
+        }
+    }
+    if !digits {
+        return 0;
+    }
+    if negative {
+        0u32.wrapping_sub(value as u32)
+    } else {
+        value as u32
+    }
 }
 
-pub fn command(section: &Section, value: &str) -> Result<Request> {
-    let (verb, index) = value
-        .trim()
-        .split_once(char::is_whitespace)
-        .context("expected Execute N or Stop N")?;
-    let index: u32 = index.trim().parse()?;
-    ensure!(index > 0, "ActionTimer lists start at 1");
+fn parse_int(raw: &str) -> i32 {
+    let raw = raw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (negative, raw) = if let Some(rest) = raw.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = raw.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, raw)
+    };
+    let mut value = 0i64;
+    let mut digits = false;
+    for byte in raw.bytes().take_while(u8::is_ascii_digit) {
+        digits = true;
+        value = value
+            .saturating_mul(10)
+            .saturating_add(i64::from(byte - b'0'));
+        if value > i64::from(i32::MAX) + 1 {
+            return 0;
+        }
+    }
+    if !digits {
+        return 0;
+    }
+    let value = if negative { -value } else { value };
+    i32::try_from(value).unwrap_or(0)
+}
+
+fn wait(raw: &str) -> Duration {
+    Duration::from_millis(u64::from(parse_ulong(raw)))
+}
+
+fn list_count(section: &Section) -> u32 {
+    let mut count = 0;
+    loop {
+        let key = format!("actionlist{}", count + 1);
+        if section
+            .options
+            .get(&key)
+            .is_some_and(|value| !value.is_empty())
+        {
+            count += 1;
+        } else {
+            return count;
+        }
+    }
+}
+
+fn steps(actions: &str, section: &Section) -> Vec<Step> {
+    let tokens: Vec<_> = actions
+        .split('|')
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .collect();
+    let mut result = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
+        if let Some(args) = prefix(token, "repeat ") {
+            let mut parts = args.splitn(3, ',');
+            let name = parts.next().unwrap_or("").trim();
+            let pause = parts.next().unwrap_or("").trim();
+            let count = parts.next().unwrap_or("").trim();
+            if !name.is_empty() && !pause.is_empty() && !count.is_empty() {
+                let count = parse_int(count);
+                if i64::from(count) * 2 - 1 <= 0 {
+                    index += 2;
+                    continue;
+                }
+                result.push(Step::Run {
+                    key: name.to_ascii_lowercase(),
+                    interval: wait(pause),
+                    count: count as u32,
+                });
+                index += 1;
+                continue;
+            }
+        } else if let Some(args) = prefix(token, "wait ") {
+            result.push(Step::Wait(wait(args)));
+            index += 1;
+            continue;
+        } else {
+            let key = token.to_ascii_lowercase();
+            if section.options.contains_key(&key) {
+                result.push(Step::Run {
+                    key,
+                    interval: Duration::ZERO,
+                    count: 1,
+                });
+            }
+        }
+        index += 1;
+    }
+    result
+}
+
+pub fn command(section: &Section, value: &str) -> Option<Request> {
+    let value = value.trim();
+    let (execute, index) = if let Some(args) = prefix(value, "execute") {
+        (true, parse_int(args))
+    } else if let Some(args) = prefix(value, "stop") {
+        (false, parse_int(args))
+    } else {
+        eprintln!("[{}] Unknown ActionTimer command: {value}", section.name);
+        return None;
+    };
+    let quiet = section.enabled("ignorewarnings");
+    if index <= 0 || index as u32 > list_count(section) {
+        if !quiet {
+            eprintln!("[{}] Invalid ActionTimer index: {index}", section.name);
+        }
+        return None;
+    }
     let list = List {
         name: section.name.clone(),
-        index,
+        index: index as u32,
     };
-    if verb.eq_ignore_ascii_case("stop") {
-        return Ok(Request::Stop(list));
+    if !execute {
+        return Some(Request::Stop(list));
     }
-    ensure!(
-        verb.eq_ignore_ascii_case("execute"),
-        "unknown ActionTimer command {verb}"
-    );
-    let actions = section
-        .options
-        .get(&format!("actionlist{index}"))
-        .with_context(|| format!("missing ActionList{index}"))?;
-    let steps = actions
-        .split('|')
-        .filter(|raw| !raw.trim().is_empty())
-        .map(|raw| step(raw, section))
-        .collect::<Result<Vec<_>>>()?;
-    ensure!(!steps.is_empty(), "empty ActionList{index}");
-    Ok(Request::Execute {
+    let actions = section.options.get(&format!("actionlist{index}"))?;
+    Some(Request::Execute {
         list,
-        steps,
-        quiet: section.enabled("ignorewarnings"),
+        steps: steps(actions, section),
+        quiet,
     })
 }
