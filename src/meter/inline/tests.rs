@@ -65,7 +65,7 @@ fn overlapping_rules_compose_and_only_override_the_same_attribute() -> Result<()
 }
 
 #[test]
-fn case_changes_remap_utf8_ranges_without_restarting_at_color_changes() -> Result<()> {
+fn case_rules_preserve_color_and_strike_ranges_across_unicode_text() -> Result<()> {
     let mut inline = inline(&[
         ("Case | Sentence", ""),
         ("Color | FB6239", "RA|晴れ"),
@@ -73,14 +73,14 @@ fn case_changes_remap_utf8_ranges_without_restarting_at_color_changes() -> Resul
         ("Strikethrough", "straße"),
     ])?;
     let (text, _) = inline.format("gRAY. straße! 晴れ".into())?;
-    assert_eq!(text, "Gray. STRASSE! 晴れ");
+    assert_eq!(text, "Gray. STRAßE! 晴れ");
     let styled: Vec<_> = inline
         .spans
         .iter()
         .filter(|s| s.style.color.is_some() || s.style.strike)
         .map(|s| &text[s.range.clone()])
         .collect();
-    assert_eq!(styled, ["ra", "STRASSE", "晴れ"]);
+    assert_eq!(styled, ["ra", "STRAßE", "晴れ"]);
     Ok(())
 }
 
@@ -167,14 +167,14 @@ fn gradient_captures_restart_and_overlapping_formatting_keeps_the_original_range
 }
 
 #[test]
-fn multiple_shadows_follow_captures_through_case_expansion() -> Result<()> {
+fn multiple_shadows_follow_captures_through_case_mapping() -> Result<()> {
     let mut style = inline(&[
         ("Case | Upper", "ß"),
         ("Shadow | 3 | -2 | 1.5 | 100,80,60,128", "(ß)"),
         ("Shadow | 0 | 3 | 0 | 447799", "ßa"),
     ])?;
     let (text, _) = style.format("ßa".into())?;
-    assert_eq!(text, "SSa");
+    assert_eq!(text, "ßa");
     assert_eq!(style.at(0).unwrap().shadows, [1, 2]);
     assert_eq!(style.at(1).unwrap().shadows, [1, 2]);
     assert_eq!(style.at(2).unwrap().shadows, [2]);
@@ -183,6 +183,37 @@ fn multiple_shadows_follow_captures_through_case_expansion() -> Result<()> {
         (shadow.x, shadow.y, shadow.blur, shadow.color),
         (3., -2., 1.5, 0x64503c80)
     );
+    Ok(())
+}
+
+#[test]
+fn inline_case_uses_windows_mapping_and_rule_order() -> Result<()> {
+    let mut proper = inline(&[("Case | Proper", ""), ("Color | FF0000", "ELL")])?;
+    let (text, _) = proper.format("hELLO-wORLD o'neill".into())?;
+    assert_eq!(text, "Hello-World O'neill");
+    let colored: Vec<_> = proper
+        .spans
+        .iter()
+        .filter(|s| s.style.color.is_some())
+        .map(|s| &text[s.range.clone()])
+        .collect();
+    assert_eq!(colored, ["ell"]);
+
+    let mut ordered = inline(&[("Case | Proper", ""), ("Case | Upper", "o")])?;
+    let (text, _) = ordered.format("hello world".into())?;
+    assert_eq!(text, "HellO WOrld");
+
+    let mut mapping = inline(&[("Case | Upper", "straße"), ("Case | Lower", "İSTANBUL")])?;
+    let (text, _) = mapping.format("straße İSTANBUL".into())?;
+    assert_eq!(text, "STRAßE İstanbul");
+    Ok(())
+}
+
+#[test]
+fn inline_sentence_case_matches_windows_rules() -> Result<()> {
+    let mut inline = inline(&[("Case | Sentence", "")])?;
+    let (text, _) = inline.format("hello。world! 世界. next".into())?;
+    assert_eq!(text, "Hello。world! 世界. Next");
     Ok(())
 }
 

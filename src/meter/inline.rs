@@ -28,7 +28,6 @@ pub struct Style {
     pub spacing: [Option<f32>; 3],
     pub features: Vec<(String, u32)>,
     pub stretch: Option<u8>,
-    case: Option<(Case, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,24 +128,31 @@ impl Inline {
             return Ok((text, changed));
         }
         let mut styles = BTreeMap::from([(0, Style::default()), (text.len(), Style::default())]);
+        let mut cases = Vec::new();
         for (i, rule) in self.rules.iter().enumerate() {
-            rule.apply(&text, &mut styles, i)?;
+            rule.apply(&text, &mut styles, &mut cases, i)?;
         }
+        let (output, offsets) = if cases.is_empty() {
+            (text, None)
+        } else {
+            let (output, offsets) = apply_cases(&text, &cases);
+            (output, Some(offsets))
+        };
         let mut spans = Vec::<Span>::new();
-        let mut output = String::with_capacity(text.len());
-        let mut state = CaseState::default();
         let mut parts = styles.into_iter().peekable();
-        while let Some((start, mut style)) = parts.next() {
+        while let Some((start, style)) = parts.next() {
             let Some(&(end, _)) = parts.peek() else {
                 break;
             };
-            let begin = output.len();
-            state.write(&mut output, &text[start..end], style.case.take());
+            let (begin, end) = match &offsets {
+                Some(offsets) => (boundary(offsets, start)?, boundary(offsets, end)?),
+                None => (start, end),
+            };
             if let Some(prev) = spans.last_mut().filter(|span| span.style == style) {
-                prev.range.end = output.len();
+                prev.range.end = end;
             } else {
                 spans.push(Span {
-                    range: begin..output.len(),
+                    range: begin..end,
                     style,
                 });
             }
@@ -172,9 +178,19 @@ pub fn stretch_scale(stretch: u8) -> f32 {
 }
 
 impl Rule {
-    fn apply(&self, text: &str, styles: &mut BTreeMap<usize, Style>, rule: usize) -> Result<()> {
+    fn apply(
+        &self,
+        text: &str,
+        styles: &mut BTreeMap<usize, Style>,
+        cases: &mut Vec<(Case, Range<usize>)>,
+        rule: usize,
+    ) -> Result<()> {
         let mut apply = |range: Range<usize>| -> Result<()> {
             if range.is_empty() {
+                return Ok(());
+            }
+            if let Setting::Case(case) = &self.setting {
+                cases.push((*case, range));
                 return Ok(());
             }
             for edge in [range.start, range.end] {
@@ -234,37 +250,50 @@ pub fn feature_tag_bytes(tag: &str) -> [u8; 4] {
     bytes
 }
 
-#[derive(Default)]
-struct CaseState {
-    previous: Option<(Case, usize)>,
-    capitalize: bool,
+fn boundary(offsets: &[(usize, usize)], byte: usize) -> Result<usize> {
+    let index = offsets
+        .binary_search_by_key(&byte, |&(original, _)| original)
+        .ok()
+        .with_context(|| format!("invalid inline boundary {byte}"))?;
+    Ok(offsets[index].1)
 }
 
-impl CaseState {
-    fn write(&mut self, out: &mut String, text: &str, case: Option<(Case, usize)>) {
-        if self.previous != case {
-            self.previous = case;
-            self.capitalize = true;
-        }
-        let Some((kind, _)) = case else {
-            out.push_str(text);
-            return;
+fn apply_cases(text: &str, cases: &[(Case, Range<usize>)]) -> (String, Vec<(usize, usize)>) {
+    let original: Vec<usize> = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let mut chars: Vec<char> = text.chars().collect();
+    for (case, range) in cases {
+        let Ok(start) = original.binary_search(&range.start) else {
+            continue;
         };
-        for ch in text.chars() {
-            if kind == Case::Upper || (kind != Case::Lower && self.capitalize) {
-                out.extend(ch.to_uppercase());
-            } else {
-                out.extend(ch.to_lowercase());
-            }
-            if kind == Case::Proper {
-                self.capitalize = ch.is_whitespace();
-            } else if kind == Case::Sentence {
-                if matches!(ch, '.' | '!' | '?' | '。' | '！' | '？') {
-                    self.capitalize = true;
-                } else if ch.is_alphanumeric() {
-                    self.capitalize = false;
-                }
-            }
+        let Ok(end) = original.binary_search(&range.end) else {
+            continue;
+        };
+        if start >= end {
+            continue;
+        }
+        let source: String = chars[start..end].iter().collect();
+        let mapped = match case {
+            Case::Lower => crate::meter::lower_case(&source),
+            Case::Upper => crate::meter::upper_case(&source),
+            Case::Proper => crate::meter::proper_case(&source),
+            Case::Sentence => crate::meter::sentence_case(&source),
+        };
+        let mapped: Vec<char> = mapped.chars().collect();
+        if mapped.len() == end - start {
+            chars[start..end].copy_from_slice(&mapped);
         }
     }
+    let output: String = chars.iter().collect();
+    let mut offsets = Vec::with_capacity(original.len());
+    let mut offset = 0;
+    offsets.push((0, 0));
+    for (index, ch) in chars.iter().enumerate() {
+        offset += ch.len_utf8();
+        offsets.push((original[index + 1], offset));
+    }
+    (output, offsets)
 }

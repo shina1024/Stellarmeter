@@ -40,9 +40,9 @@ pub use label::{Align, Label, TextEffect, Vertical};
 
 pub type TextMeasure<'a> = dyn Fn(&Label, &str, Option<f32>, bool) -> Result<(f32, f32)> + 'a;
 
-pub(super) fn proper_case(text: &str) -> String {
+fn map_case(text: &str, flags: u32) -> String {
     use windows::{
-        Win32::Globalization::{LCMAP_TITLECASE, LCMapStringW, LOCALE_USER_DEFAULT},
+        Win32::Globalization::{LCMapStringW, LOCALE_USER_DEFAULT},
         core::PWSTR,
     };
 
@@ -50,28 +50,54 @@ pub(super) fn proper_case(text: &str) -> String {
     if source.is_empty() {
         return String::new();
     }
-    // SAFETY: source is a valid UTF-16 slice and a zero destination length queries the required size.
-    let len = unsafe { LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_TITLECASE, &source, None, 0) };
-    if len <= 0 {
-        return text.to_owned();
-    }
-    let mut dest = vec![0u16; len as usize];
-    // SAFETY: dest has the capacity returned by the size query and is not retained by the API.
+    let mut dest = vec![0u16; source.len()];
+    // SAFETY: source and dest have equal lengths, and dest is not retained by the API.
     let written = unsafe {
         LCMapStringW(
             LOCALE_USER_DEFAULT,
-            LCMAP_TITLECASE,
+            flags,
             &source,
             Some(PWSTR(dest.as_mut_ptr())),
-            len,
+            source.len() as i32,
         )
     };
-    if written <= 0 {
+    if written != source.len() as i32 {
         return text.to_owned();
     }
-    let mapped = &dest[..written as usize];
-    let mapped = mapped.strip_suffix(&[0]).unwrap_or(mapped);
-    String::from_utf16_lossy(mapped)
+    String::from_utf16_lossy(&dest)
+}
+
+pub(super) fn lower_case(text: &str) -> String {
+    use windows::Win32::Globalization::LCMAP_LOWERCASE;
+    map_case(text, LCMAP_LOWERCASE)
+}
+
+pub(super) fn upper_case(text: &str) -> String {
+    use windows::Win32::Globalization::LCMAP_UPPERCASE;
+    map_case(text, LCMAP_UPPERCASE)
+}
+
+pub(super) fn proper_case(text: &str) -> String {
+    use windows::Win32::Globalization::LCMAP_TITLECASE;
+    map_case(text, LCMAP_TITLECASE)
+}
+
+pub(super) fn sentence_case(text: &str) -> String {
+    let lowered = lower_case(text);
+    let mut output = String::with_capacity(lowered.len());
+    let mut capped = false;
+    for ch in lowered.chars() {
+        if matches!(ch, '?' | '!' | '.') {
+            capped = false;
+        }
+        if !capped && ch.is_ascii_alphabetic() {
+            output.push(ch.to_ascii_uppercase());
+            capped = true;
+        } else {
+            output.push(ch);
+        }
+    }
+    output
 }
 
 fn bindings(opts: &Options, values: &Readings) -> Result<Vec<String>> {

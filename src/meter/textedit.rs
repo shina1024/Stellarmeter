@@ -71,8 +71,8 @@ impl Case {
     }
     fn apply(self, text: String) -> String {
         match self {
-            Self::Upper => text.to_uppercase(),
-            Self::Lower => text.to_lowercase(),
+            Self::Upper => super::upper_case(&text),
+            Self::Lower => super::lower_case(&text),
             Self::Proper => super::proper_case(&text),
             Self::Literal => text,
         }
@@ -332,6 +332,25 @@ mod tests {
         assert_eq!(new.border, 1.);
         new.inherit(&mut old);
         assert_eq!(new.border, 7.);
+        Ok(())
+    }
+
+    #[test]
+    fn textedit_case_uses_windows_mapping() -> Result<()> {
+        let values = Readings::new();
+        for (case, input, expected) in [
+            ("Upper", "straße", "STRAßE"),
+            ("Lower", "İSTANBUL", "İstanbul"),
+            ("Proper", "hELLO-wORLD", "Hello-World"),
+        ] {
+            let opts = Options::from([
+                ("initialtext".into(), input.into()),
+                ("stringcase".into(), case.into()),
+            ]);
+            let mut label = Label::parse(&opts, &values)?;
+            let field = Field::parse(&opts, &values, &mut label)?;
+            assert_eq!(field.display(), expected);
+        }
         Ok(())
     }
 }

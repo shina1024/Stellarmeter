@@ -117,8 +117,8 @@ impl Label {
             text.truncate(text.trim_end_matches([' ', '\t']).len());
         }
         Ok(match self.case.as_str() {
-            "upper" => text.to_uppercase(),
-            "lower" => text.to_lowercase(),
+            "upper" => super::upper_case(&text),
+            "lower" => super::lower_case(&text),
             "proper" => super::proper_case(&text),
             _ => text,
         })
@@ -329,10 +329,29 @@ mod tests {
     fn proper_case_uses_windows_title_case_mapping() -> Result<()> {
         let values = Readings::new();
         let opts = Options::from([
-            ("text".into(), "hELLO wORLD".into()),
+            ("text".into(), "hELLO-wORLD o'neill".into()),
             ("stringcase".into(), "Proper".into()),
         ]);
-        assert_eq!(Label::parse(&opts, &values)?.text(&values)?, "Hello World");
+        assert_eq!(
+            Label::parse(&opts, &values)?.text(&values)?,
+            "Hello-World O'neill"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn string_case_uses_windows_mapping_for_upper_and_lower() -> Result<()> {
+        let values = Readings::new();
+        for (case, text, expected) in [
+            ("Upper", "straße", "STRAßE"),
+            ("Lower", "İSTANBUL", "İstanbul"),
+        ] {
+            let opts = Options::from([
+                ("text".into(), text.into()),
+                ("stringcase".into(), case.into()),
+            ]);
+            assert_eq!(Label::parse(&opts, &values)?.text(&values)?, expected);
+        }
         Ok(())
     }
 

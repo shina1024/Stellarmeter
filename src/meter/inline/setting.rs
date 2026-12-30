@@ -243,7 +243,7 @@ impl Setting {
             Self::Size(size) => style.size = Some(*size),
             Self::Weight(w) => style.weight = Some(*w),
             Self::Slant(slant) => style.slant = Some(*slant),
-            Self::Case(case) => style.case = Some((*case, start)),
+            Self::Case(_) => {}
             Self::Underline => style.underline = true,
             Self::Strike => style.strike = true,
             Self::Spacing(values) => {
