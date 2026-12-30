@@ -57,6 +57,7 @@ impl Measure {
         section: &str,
         ini: &Ini,
         values: &Readings,
+        custom: Option<&dyn CustomResolver>,
     ) -> Option<PluginHandle> {
         let plugin = match &mut self.source {
             Source::WebNowPlaying(player) => {
@@ -70,7 +71,7 @@ impl Measure {
             Source::Plugin(plugin) => plugin,
             _ => return None,
         };
-        if let Err(error) = plugin.initialize(ini, values) {
+        if let Err(error) = plugin.initialize(ini, values, custom) {
             self.source = Source::unavailable_plugin(section, format!("{error:#}"));
             return None;
         }
@@ -143,7 +144,11 @@ impl Measures {
             if defer_native && matches!(measure.source, Source::Plugin(_)) {
                 return Ok(false);
             }
-            if let Some(handle) = measure.initialize_plugin(name, ini, &self.values) {
+            let handle = {
+                let resolver = PluginResolver::new(&self.plugins, &scripts);
+                measure.initialize_plugin(name, ini, &self.values, Some(&resolver))
+            };
+            if let Some(handle) = handle {
                 self.plugins.insert(name.to_ascii_lowercase(), handle);
             }
             self.entries.push((section, measure));
@@ -693,7 +698,21 @@ impl Measures {
                         next.inherit(previous)
                     }
                     (Source::Plugin(next), Source::Plugin(previous)) => {
-                        next.inherit(previous, ini, &self.values)
+                        let resolver = MeasureResolver::split(
+                            &self.plugins,
+                            ini,
+                            &self.values,
+                            ScriptAccess {
+                                scripts: self.scripts,
+                                allow_writes: self.allow_writes,
+                                text_measure,
+                            },
+                            &*before,
+                            None,
+                            &*after,
+                        );
+                        next.inherit(previous, ini, &self.values, Some(&resolver));
+                        commands.extend(resolver.take_commands());
                     }
                     (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
                         next.inherit(previous)
@@ -721,7 +740,23 @@ impl Measures {
                     parents.remove(&key);
                 }
                 *measure = new;
-                if let Some(handle) = measure.initialize_plugin(&section_name, ini, &self.values) {
+                let handle = {
+                    let resolver = MeasureResolver::split(
+                        &self.plugins,
+                        ini,
+                        &self.values,
+                        ScriptAccess {
+                            scripts: self.scripts,
+                            allow_writes: self.allow_writes,
+                            text_measure,
+                        },
+                        &*before,
+                        None,
+                        &*after,
+                    );
+                    measure.initialize_plugin(&section_name, ini, &self.values, Some(&resolver))
+                };
+                if let Some(handle) = handle {
                     self.plugins.insert(key, handle);
                 } else {
                     self.plugins.remove(&key);
@@ -829,9 +864,26 @@ impl Measures {
                 Source::DragDrop(dragdrop) => dragdrop.take_pending_change(),
                 _ => false,
             };
-            let next = measure
-                .read(&mut frame, &self.values)
-                .with_context(|| format!("[{}]", section.name))?;
+            let next = {
+                let resolver = MeasureResolver::split(
+                    &self.plugins,
+                    ini,
+                    &self.values,
+                    ScriptAccess {
+                        scripts: self.scripts,
+                        allow_writes: self.allow_writes,
+                        text_measure,
+                    },
+                    &*before,
+                    None,
+                    &*after,
+                );
+                let next = measure
+                    .read(&mut frame, &self.values, Some(&resolver))
+                    .with_context(|| format!("[{}]", section.name))?;
+                commands.extend(resolver.take_commands());
+                next
+            };
             if let Source::Plugin(plugin) = &measure.source {
                 commands.extend(plugin.take_commands().into_iter().map(script::Command::Raw));
             }
@@ -1045,13 +1097,16 @@ impl Measures {
         name: &str,
         action: &str,
     ) -> Result<Option<Vec<script::Command>>> {
-        let Some((_, measure)) = self
+        let Some(index) = self
             .entries
-            .iter_mut()
-            .find(|(section, _)| section.name.eq_ignore_ascii_case(name))
+            .iter()
+            .position(|(section, _)| section.name.eq_ignore_ascii_case(name))
         else {
             return Ok(None);
         };
+        let (before, rest) = self.entries.split_at_mut(index);
+        let (entry, after) = rest.split_first_mut().unwrap();
+        let measure = &mut entry.1;
         if let Source::HotKey(hotkey) = &mut measure.source {
             hotkey.command(action);
             return Ok(Some(Vec::new()));
@@ -1072,14 +1127,29 @@ impl Measures {
         let Source::Plugin(plugin) = &mut measure.source else {
             return Ok(None);
         };
-        plugin.execute(action, ini, &self.values)?;
-        Ok(Some(
-            plugin
-                .take_commands()
-                .into_iter()
-                .map(script::Command::Raw)
-                .collect(),
-        ))
+        let (plugin_commands, resolver_commands) = {
+            let resolver = MeasureResolver::split(
+                &self.plugins,
+                ini,
+                &self.values,
+                ScriptAccess {
+                    scripts: self.scripts,
+                    allow_writes: self.allow_writes,
+                    text_measure: None,
+                },
+                &*before,
+                None,
+                &*after,
+            );
+            plugin.execute(action, ini, &self.values, Some(&resolver))?;
+            (plugin.take_commands(), resolver.take_commands())
+        };
+        let mut commands = plugin_commands
+            .into_iter()
+            .map(script::Command::Raw)
+            .collect::<Vec<_>>();
+        commands.extend(resolver_commands);
+        Ok(Some(commands))
     }
 
     pub fn has_hotkeys(&self) -> bool {

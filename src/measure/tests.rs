@@ -630,7 +630,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
             ..Default::default()
         };
         if schedule.due() {
-            reading = measure.read(&mut frame, &Readings::new())?;
+            reading = measure.read(&mut frame, &Readings::new(), None)?;
         }
         assert_eq!(reading.fraction, expected);
     }
@@ -672,7 +672,7 @@ fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
             opts.insert("total".into(), "1".into());
         }
         let mut measure = Measure::parse(&opts)?;
-        let reading = measure.read(&mut frame, &Readings::new())?;
+        let reading = measure.read(&mut frame, &Readings::new(), None)?;
         assert_eq!(
             (reading.value, reading.max),
             expected,

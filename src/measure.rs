@@ -384,7 +384,12 @@ impl Measure {
         })
     }
 
-    fn read(&mut self, frame: &mut Frame<'_>, values: &Readings) -> Result<Reading> {
+    fn read(
+        &mut self,
+        frame: &mut Frame<'_>,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<Reading> {
         let mut text = None;
         let (raw, total) = match &mut self.source {
             Source::ActionTimer
@@ -449,7 +454,7 @@ impl Measure {
                 (value, total)
             }
             Source::Plugin(plugin) => {
-                let (value, total, next_text) = plugin.read(frame.ini, values)?;
+                let (value, total, next_text) = plugin.read(frame.ini, values, custom)?;
                 text = next_text;
                 (value, total)
             }
@@ -679,7 +684,7 @@ pub(crate) fn preview_update(
         allow_web: false,
         allow_launch: false,
     };
-    let reading = measure.read(&mut frame, values)?;
+    let reading = measure.read(&mut frame, values, custom)?;
     Ok(Some((name.to_ascii_lowercase(), reading)))
 }
 

@@ -8,7 +8,7 @@ use crate::{
     formula::number,
     ini::{Ini, Options},
     measure::Readings,
-    section,
+    section::{self, CustomResolver},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -35,6 +35,39 @@ static SHIM: OnceLock<Result<usize, String>> = OnceLock::new();
 static SET_CURRENT: OnceLock<Option<SetCurrentFn>> = OnceLock::new();
 static NEXT_INSTANCE: AtomicU32 = AtomicU32::new(0);
 static BRIDGE_SHARED: OnceLock<Mutex<Vec<Weak<PluginShared>>>> = OnceLock::new();
+
+thread_local! {
+    static CURRENT_RESOLVER: Cell<Option<ptr::NonNull<dyn CustomResolver>>> = const { Cell::new(None) };
+}
+
+struct ResolverGuard(Option<ptr::NonNull<dyn CustomResolver>>);
+
+impl Drop for ResolverGuard {
+    fn drop(&mut self) {
+        CURRENT_RESOLVER.with(|current| current.set(self.0));
+    }
+}
+
+fn with_resolver<R>(resolver: Option<&dyn CustomResolver>, f: impl FnOnce() -> R) -> R {
+    let resolver = resolver.map(|resolver| {
+        // SAFETY: ResolverGuard restores the thread-local before the borrowed resolver is dropped.
+        let resolver: &'static dyn CustomResolver = unsafe {
+            std::mem::transmute::<&dyn CustomResolver, &'static dyn CustomResolver>(resolver)
+        };
+        // SAFETY: the non-null pointer comes from a live reference for this synchronous call.
+        unsafe { ptr::NonNull::new_unchecked((resolver as *const dyn CustomResolver).cast_mut()) }
+    });
+    let previous = CURRENT_RESOLVER.with(|current| current.replace(resolver));
+    let _guard = ResolverGuard(previous);
+    f()
+}
+
+fn with_current_resolver<R>(f: impl FnOnce(Option<&dyn CustomResolver>) -> R) -> R {
+    CURRENT_RESOLVER.with(|current| {
+        // SAFETY: CURRENT_RESOLVER points to a resolver held by a live ResolverGuard.
+        f(current.get().map(|resolver| unsafe { resolver.as_ref() }))
+    })
+}
 
 type SetCurrentFn = unsafe extern "system" fn(*const ApiContext);
 type SetBridgeFn = unsafe extern "system" fn(*mut c_void);
@@ -195,8 +228,13 @@ impl Plugin {
         }))
     }
 
-    pub fn initialize(&mut self, ini: &Ini, values: &Readings) -> Result<()> {
-        self.ensure_loaded(ini, values)
+    pub fn initialize(
+        &mut self,
+        ini: &Ini,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<()> {
+        with_resolver(custom, || self.ensure_loaded(ini, values))
     }
 
     pub(crate) fn handle(&self) -> Option<PluginHandle> {
@@ -225,109 +263,133 @@ impl Plugin {
         })
     }
 
-    pub fn inherit(&mut self, previous: &mut Self, ini: &Ini, values: &Readings) {
-        if self.dll_path != previous.dll_path {
-            return;
-        }
-        self.loaded = previous.loaded.take();
-        self.shared = previous.shared.take();
-        self.context = previous.context.take();
-        self.max_value = previous.max_value;
-        self.refresh_shared(ini, values);
-        let Some(Instance::New { data, reload, .. }) = self.loaded.as_ref() else {
-            return;
-        };
-        let mut max_value = self.max_value;
-        let rm = self.rm();
-        set_current(self.context.as_deref());
-        // SAFETY: the plugin instance and context are live for this Reload call.
-        unsafe {
-            reload(*data, rm, &mut max_value);
-        }
-        set_current(None);
-        self.max_value = max_value;
+    pub fn inherit(
+        &mut self,
+        previous: &mut Self,
+        ini: &Ini,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) {
+        with_resolver(custom, || {
+            if self.dll_path != previous.dll_path {
+                return;
+            }
+            self.loaded = previous.loaded.take();
+            self.shared = previous.shared.take();
+            self.context = previous.context.take();
+            self.max_value = previous.max_value;
+            self.refresh_shared(ini, values);
+            let Some(Instance::New { data, reload, .. }) = self.loaded.as_ref() else {
+                return;
+            };
+            let mut max_value = self.max_value;
+            let rm = self.rm();
+            set_current(self.context.as_deref());
+            // SAFETY: the plugin instance and context are live for this Reload call.
+            unsafe {
+                reload(*data, rm, &mut max_value);
+            }
+            set_current(None);
+            self.max_value = max_value;
+        })
     }
 
-    pub fn read(&mut self, ini: &Ini, values: &Readings) -> Result<(f64, f64, Option<String>)> {
-        self.ensure_loaded(ini, values)?;
-        self.refresh_shared(ini, values);
-        set_current(self.context.as_deref());
-        let (value, text) = match self.loaded.as_ref().context("plugin not loaded")? {
-            Instance::New {
-                data,
-                update,
-                get_string,
-                ..
-            } => {
-                // SAFETY: data is the plugin instance returned by Initialize and is live until Finalize.
-                let value = update.map_or(0., |update| unsafe { update(*data) });
-                // SAFETY: GetString returns a NUL-terminated string owned by the plugin for this call.
-                let text = get_string.and_then(|get_string| unsafe { wide_opt(get_string(*data)) });
-                (value, text)
-            }
-            Instance::Old {
-                id,
-                update,
-                update2,
-                get_string,
-                ..
-            } => {
-                // SAFETY: the instance id is live until Finalize.
-                let value = if let Some(update) = update {
-                    unsafe { update(*id) as f64 }
-                } else if let Some(update2) = update2 {
-                    unsafe { update2(*id) }
-                } else {
-                    0.
-                };
-                // SAFETY: GetString returns a NUL-terminated string owned by the plugin for this call.
-                let text =
-                    get_string.and_then(|get_string| unsafe { wide_opt(get_string(*id, 0)) });
-                (value, text)
-            }
-        };
-        set_current(None);
-        let max = if self.max_value == 0. {
-            1.
-        } else {
-            self.max_value
-        };
-        Ok((value, max, text))
+    pub fn read(
+        &mut self,
+        ini: &Ini,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<(f64, f64, Option<String>)> {
+        with_resolver(custom, || {
+            self.ensure_loaded(ini, values)?;
+            self.refresh_shared(ini, values);
+            set_current(self.context.as_deref());
+            let (value, text) = match self.loaded.as_ref().context("plugin not loaded")? {
+                Instance::New {
+                    data,
+                    update,
+                    get_string,
+                    ..
+                } => {
+                    // SAFETY: data is the plugin instance returned by Initialize and is live until Finalize.
+                    let value = update.map_or(0., |update| unsafe { update(*data) });
+                    // SAFETY: GetString returns a NUL-terminated string owned by the plugin for this call.
+                    let text =
+                        get_string.and_then(|get_string| unsafe { wide_opt(get_string(*data)) });
+                    (value, text)
+                }
+                Instance::Old {
+                    id,
+                    update,
+                    update2,
+                    get_string,
+                    ..
+                } => {
+                    // SAFETY: the instance id is live until Finalize.
+                    let value = if let Some(update) = update {
+                        unsafe { update(*id) as f64 }
+                    } else if let Some(update2) = update2 {
+                        unsafe { update2(*id) }
+                    } else {
+                        0.
+                    };
+                    // SAFETY: GetString returns a NUL-terminated string owned by the plugin for this call.
+                    let text =
+                        get_string.and_then(|get_string| unsafe { wide_opt(get_string(*id, 0)) });
+                    (value, text)
+                }
+            };
+            set_current(None);
+            let max = if self.max_value == 0. {
+                1.
+            } else {
+                self.max_value
+            };
+            Ok((value, max, text))
+        })
     }
 
-    pub fn execute(&mut self, action: &str, ini: &Ini, values: &Readings) -> Result<()> {
-        self.ensure_loaded(ini, values)?;
-        self.refresh_shared(ini, values);
-        set_current(self.context.as_deref());
-        let result = match self.loaded.as_ref().context("plugin not loaded")? {
-            Instance::New {
-                data,
-                execute: Some(execute),
-                ..
-            } => {
-                let command = wide(action);
-                // SAFETY: data is live and command is NUL-terminated for this call.
-                unsafe {
-                    execute(*data, command.as_ptr());
+    pub fn execute(
+        &mut self,
+        action: &str,
+        ini: &Ini,
+        values: &Readings,
+        custom: Option<&dyn CustomResolver>,
+    ) -> Result<()> {
+        with_resolver(custom, || {
+            self.ensure_loaded(ini, values)?;
+            self.refresh_shared(ini, values);
+            set_current(self.context.as_deref());
+            let result = match self.loaded.as_ref().context("plugin not loaded")? {
+                Instance::New {
+                    data,
+                    execute: Some(execute),
+                    ..
+                } => {
+                    let command = wide(action);
+                    // SAFETY: data is live and command is NUL-terminated for this call.
+                    unsafe {
+                        execute(*data, command.as_ptr());
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-            Instance::Old {
-                id,
-                execute: Some(execute),
-                ..
-            } => {
-                let command = wide(action);
-                // SAFETY: the instance id is live and command is NUL-terminated for this call.
-                unsafe {
-                    execute(command.as_ptr(), *id);
+                Instance::Old {
+                    id,
+                    execute: Some(execute),
+                    ..
+                } => {
+                    let command = wide(action);
+                    // SAFETY: the instance id is live and command is NUL-terminated for this call.
+                    unsafe {
+                        execute(command.as_ptr(), *id);
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-            _ => bail!("plugin [{}] does not support commands", self.section_name),
-        };
-        set_current(None);
-        result
+                _ => bail!("plugin [{}] does not support commands", self.section_name),
+            };
+            set_current(None);
+            result
+        })
     }
 
     pub fn take_commands(&self) -> Vec<String> {
@@ -1046,7 +1108,9 @@ fn expand_value(value: &str, section_name: &str, ini: &Ini, values: &Readings) -
     let expanded = ini
         .expand(value, section_name)
         .unwrap_or_else(|_| value.to_owned());
-    section::expand_in(section_name, &expanded, values, ini)
+    with_current_resolver(|custom| {
+        section::expand_input_with(section_name, &expanded, values, ini, None, custom)
+    })
 }
 
 fn read_option(
@@ -1058,7 +1122,9 @@ fn read_option(
     let options = data.ini.resolve_raw(section_name, true).ok()?;
     let value = options.get(option)?;
     Some(if replace_measures {
-        section::expand_in(section_name, value, &data.values, &data.ini)
+        with_current_resolver(|custom| {
+            section::expand_input_with(section_name, value, &data.values, &data.ini, None, custom)
+        })
     } else {
         value.clone()
     })
@@ -1463,6 +1529,26 @@ mod tests {
         assert_eq!(text.split('|').nth(12), Some("second"), "{text}");
         assert_eq!(text.split('|').nth(13), Some("second"), "{text}");
         assert_eq!(text.split('|').nth(14), Some("7"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn external_plugin_api_expands_custom_functions_in_update_reads() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (_directory, ini) = load(
+            "[Rainmeter]\nUpdate=100\n\
+             [Api]\n\
+             Measure=Plugin\n\
+             Plugin=plugin_api.dll\n\
+             Dynamic=[&Api:CustomEcho(hi)]\n",
+        )?;
+        let mut measures = Measures::parse(&ini)?;
+        measures.update(&ini, clock(), None)?;
+        let text = measures.values["api"]
+            .text
+            .as_deref()
+            .context("plugin text")?;
+        assert_eq!(text.split('|').nth(12), Some("1:hi"), "{text}");
         Ok(())
     }
 
