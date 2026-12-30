@@ -24,7 +24,7 @@ impl Batch {
         let commands = if !batch.contains(' ') {
             vec![InputAction::Variable(batch.to_ascii_lowercase())]
         } else {
-            batch_commands(batch, &skin.ini.resolve(&name)?)
+            batch_commands(batch, &skin.ini.resolve(&name)?, &name)
                 .into_iter()
                 .map(InputAction::Command)
                 .collect()
@@ -160,12 +160,18 @@ fn trim_space_tab(value: &str) -> &str {
     value.trim_matches([' ', '\t'])
 }
 
-fn batch_commands(batch: &str, opts: &Options) -> Vec<String> {
+fn batch_commands(batch: &str, opts: &Options, name: &str) -> Vec<String> {
     let args = trim_space_tab(batch);
     let Some(space) = args.find(' ') else {
         return Vec::new();
     };
-    if !args[..space].eq_ignore_ascii_case("ExecuteBatch") {
+    let verb = &args[..space];
+    if !verb.eq_ignore_ascii_case("ExecuteBatch") {
+        crate::debug::push_log(
+            "Warning",
+            name.to_owned(),
+            format!("!CommandMeasure: Unknown command: {verb}"),
+        );
         return Vec::new();
     }
     let mut range = &args[space + 1..];
@@ -229,8 +235,11 @@ mod tests {
             ("command2".into(), "second".into()),
             ("command1".into(), "first".into()),
         ]);
-        assert_eq!(batch_commands("ExecuteBatch 2-12", &opts), ["second"]);
-        assert!(batch_commands("ExecuteBatch 8", &opts).is_empty());
+        assert_eq!(
+            batch_commands("ExecuteBatch 2-12", &opts, "input"),
+            ["second"]
+        );
+        assert!(batch_commands("ExecuteBatch 8", &opts, "input").is_empty());
     }
 
     #[test]
@@ -241,29 +250,34 @@ mod tests {
             ("command3".into(), "third".into()),
         ]);
         assert_eq!(
-            batch_commands("ExecuteBatch 2-3", &opts),
+            batch_commands("ExecuteBatch 2-3", &opts, "input"),
             ["second", "third"]
         );
         assert_eq!(
-            batch_commands("ExecuteBatch (1+1)-3", &opts),
+            batch_commands("ExecuteBatch (1+1)-3", &opts, "input"),
             ["second", "third"]
         );
         assert_eq!(
-            batch_commands("ExecuteBatch 2-3 ignored", &opts),
+            batch_commands("ExecuteBatch 2-3 ignored", &opts, "input"),
             ["second", "third"]
         );
-        assert!(batch_commands("ExecuteBatch 3-2", &opts).is_empty());
+        assert!(batch_commands("ExecuteBatch 3-2", &opts, "input").is_empty());
         for range in ["0-2", "2-0", "abc", "(3-2)"] {
             assert_eq!(
-                batch_commands(&format!("ExecuteBatch {range}"), &opts),
+                batch_commands(&format!("ExecuteBatch {range}"), &opts, "input"),
                 ["first", "second", "third"],
                 "{range}"
             );
         }
         assert_eq!(
-            batch_commands("ExecuteBatch   2-3", &opts),
+            batch_commands("ExecuteBatch   2-3", &opts, "input"),
             ["first", "second", "third"]
         );
-        assert!(batch_commands("Unknown 2-3", &opts).is_empty());
+        assert!(batch_commands("Unknown 2-3", &opts, "input").is_empty());
+        assert!(
+            crate::debug::test_log_messages()
+                .iter()
+                .any(|message| message == "!CommandMeasure: Unknown command: Unknown")
+        );
     }
 }

@@ -165,6 +165,27 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
 }
 
 #[test]
+fn fileview_unknown_commands_log_rainmeter_warnings() -> Result<()> {
+    let (_dir, mut skin) = directory("")?;
+    skin.tick(morning())?;
+    run(&mut skin, "Main", "Bogus")?;
+    run(&mut skin, "Main", "Bogus path")?;
+    run(&mut skin, "name", "Bogus")?;
+    let messages = crate::debug::test_log_messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "!CommandMeasure: Unknown path: path")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "!CommandMeasure: Unknown command: Bogus")
+    );
+    Ok(())
+}
+
+#[test]
 fn fileview_follows_folders_and_refreshes_on_explicit_update() -> Result<()> {
     let (dir, mut skin) = directory("")?;
     skin.tick(morning())?;

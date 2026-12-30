@@ -261,7 +261,12 @@ pub(super) enum Navigation {
 }
 
 impl FileMeasure {
-    pub fn navigation(&self, command: &str, values: &Readings) -> Result<Option<Navigation>> {
+    pub fn navigation(
+        &self,
+        command: &str,
+        values: &Readings,
+        name: &str,
+    ) -> Result<Option<Navigation>> {
         let Field::View(selection) = self.field else {
             return Ok(None);
         };
@@ -273,6 +278,9 @@ impl FileMeasure {
             None => self.result.as_deref(),
         };
         let Some(Snapshot::View(listing)) = data else {
+            if self.parent.is_some() {
+                view::unknown_command(name, command);
+            }
             return Ok(Some(
                 if self.parent.is_none() && command.eq_ignore_ascii_case("update") {
                     Navigation::Read(None)
@@ -282,7 +290,7 @@ impl FileMeasure {
             ));
         };
         listing
-            .command(self.parent.is_some().then_some(selection), command)
+            .command(self.parent.is_some().then_some(selection), command, name)
             .map(Some)
     }
 

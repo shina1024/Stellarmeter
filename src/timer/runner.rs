@@ -41,7 +41,9 @@ impl Widget {
                 let key = Key::List(list.clone());
                 if self.timers.running.contains_key(&key) {
                     if !quiet {
-                        eprintln!("[{}] ActionList{} is running", list.name, list.index);
+                        let message = format!("'ActionList{}' is currently running", list.index);
+                        crate::debug::push_log("Warning", list.name.clone(), message.clone());
+                        eprintln!("[{}] {message}", list.name);
                     }
                     return;
                 }

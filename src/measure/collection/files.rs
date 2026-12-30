@@ -42,7 +42,7 @@ impl Measures {
         let Source::File(file) = &measure.source else {
             return Ok(None);
         };
-        let Some(action) = file.navigation(command, &self.values)? else {
+        let Some(action) = file.navigation(command, &self.values, name)? else {
             return Ok(None);
         };
         let root = file.parent().unwrap_or(name).to_owned();

@@ -267,10 +267,12 @@ impl Listing {
         &self,
         selection: Option<Selection>,
         command: &str,
+        name: &str,
     ) -> Result<super::Navigation> {
         use super::Navigation;
         if let Some(selection) = selection {
             let Some(entry) = selection.entry(self) else {
+                unknown_command(name, command);
                 return Ok(Navigation::Ignore);
             };
             if command.eq_ignore_ascii_case("open") {
@@ -284,6 +286,7 @@ impl Listing {
             }
             if command.eq_ignore_ascii_case("followpath") {
                 if self.recursive == Recursion::Files {
+                    unknown_command(name, command);
                     return Ok(Navigation::Ignore);
                 }
                 if !entry.folder {
@@ -296,6 +299,7 @@ impl Listing {
                 };
                 return Ok(Navigation::Read(Some(path)));
             }
+            unknown_command(name, command);
             return Ok(Navigation::Ignore);
         }
         if self.entries.len() > self.count {
@@ -359,6 +363,11 @@ impl Listing {
             if strip_prefix_ignore_ascii_case(command, "properties").is_some() {
                 return Ok(Navigation::Properties(PathBuf::from(argument)));
             }
+            crate::debug::push_log(
+                "Warning",
+                name.to_owned(),
+                format!("!CommandMeasure: Unknown path: {argument}"),
+            );
         }
         Ok(Navigation::Ignore)
     }
@@ -391,4 +400,12 @@ fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'
         .get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
         .map(|_| &value[prefix.len()..])
+}
+
+pub(super) fn unknown_command(name: &str, command: &str) {
+    crate::debug::push_log(
+        "Warning",
+        name.to_owned(),
+        format!("!CommandMeasure: Unknown command: {command}"),
+    );
 }

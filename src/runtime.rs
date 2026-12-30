@@ -323,7 +323,7 @@ impl Skin {
                             crate::debug::push_log(
                                 "Warning",
                                 name.clone(),
-                                format!("!CommandMeasureGroup: [{name}] does not support {action}"),
+                                "!CommandMeasure: Not supported",
                             );
                         }
                         Err(error) => {
@@ -350,7 +350,7 @@ impl Skin {
                     Ok(false) => crate::debug::push_log(
                         "Warning",
                         name.clone(),
-                        format!("!CommandMeasureGroup: [{name}] does not support {action}"),
+                        "!CommandMeasure: Not supported",
                     ),
                     Err(error) => {
                         let message = format!("{error:#}");

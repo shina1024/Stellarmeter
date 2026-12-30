@@ -176,13 +176,17 @@ pub fn command(section: &Section, value: &str) -> Option<Request> {
     } else if let Some(args) = prefix(value, "stop") {
         (false, parse_int(args))
     } else {
-        eprintln!("[{}] Unknown ActionTimer command: {value}", section.name);
+        let message = format!("Unknown command: {value}");
+        crate::debug::push_log("Error", section.name.clone(), message.clone());
+        eprintln!("[{}] {message}", section.name);
         return None;
     };
     let quiet = section.enabled("ignorewarnings");
     if index <= 0 || index as u32 > list_count(section) {
         if !quiet {
-            eprintln!("[{}] Invalid ActionTimer index: {index}", section.name);
+            let message = format!("Invalid index '{index}'");
+            crate::debug::push_log("Warning", section.name.clone(), message.clone());
+            eprintln!("[{}] {message}", section.name);
         }
         return None;
     }

@@ -117,6 +117,7 @@ impl RunControl {
 }
 
 pub struct RunJob {
+    name: String,
     program: String,
     parameter: String,
     finish_action: String,
@@ -168,7 +169,9 @@ impl RunJob {
         let mut spawned = match self.spawn(&command) {
             Ok(spawned) => spawned,
             Err(SpawnError::Pipe(error)) => {
-                eprintln!("RunCommand: cannot create pipe: {error:#}");
+                let message = "Error 106: Cannot create pipe";
+                crate::debug::push_log("Error", self.name.clone(), message.to_owned());
+                eprintln!("[{}] {message}: {error:#}", self.name);
                 return RunResult {
                     value: 106.,
                     output: String::new(),
@@ -176,10 +179,9 @@ impl RunJob {
                 };
             }
             Err(SpawnError::Process(error)) => {
-                eprintln!(
-                    "RunCommand: cannot start program {}: {error:#}",
-                    self.program
-                );
+                let message = format!("Error 103: Cannot start program: {}", self.program);
+                crate::debug::push_log("Error", self.name.clone(), message.clone());
+                eprintln!("[{}] {message}: {error:#}", self.name);
                 return RunResult {
                     value: 103.,
                     output: String::new(),
@@ -215,7 +217,9 @@ impl RunJob {
                 if let Err(error) =
                     terminate(&spawned.process, spawned.job.as_ref(), spawned.pid, force)
                 {
-                    eprintln!("RunCommand: cannot terminate process: {error:#}");
+                    let message = format!("Error 105: Cannot terminate process: {}", self.program);
+                    crate::debug::push_log("Error", self.name.clone(), message.clone());
+                    eprintln!("[{}] {message}: {error:#}", self.name);
                     value = 105.;
                     if force {
                         break;
@@ -230,7 +234,9 @@ impl RunJob {
                 if let Err(error) =
                     terminate(&spawned.process, spawned.job.as_ref(), spawned.pid, force)
                 {
-                    eprintln!("RunCommand: cannot terminate process: {error:#}");
+                    let message = format!("Error 105: Cannot terminate process: {}", self.program);
+                    crate::debug::push_log("Error", self.name.clone(), message.clone());
+                    eprintln!("[{}] {message}: {error:#}", self.name);
                     value = 105.;
                 }
                 break;
@@ -252,7 +258,9 @@ impl RunJob {
         if let Some(path) = &self.output_file
             && let Err(error) = write_output(path, &output, self.output_type)
         {
-            eprintln!("RunCommand: cannot save file {}: {error:#}", path.display());
+            let message = format!("Error 104: Cannot save file: {}", path.display());
+            crate::debug::push_log("Error", self.name.clone(), message.clone());
+            eprintln!("[{}] {message}: {error:#}", self.name);
             value = 104.;
         }
         RunResult {
@@ -509,7 +517,7 @@ impl RunCommand {
             .is_some_and(|current| Arc::ptr_eq(current, job))
     }
 
-    pub(super) fn start(&mut self, root: &Path) -> Arc<RunJob> {
+    pub(super) fn start(&mut self, root: &Path, name: &str) -> Arc<RunJob> {
         let output_file =
             (!self.output_file.is_empty()).then(|| resolve_path(&self.output_file, root));
         let folder = match &self.start_in_folder {
@@ -518,6 +526,7 @@ impl RunCommand {
             Some(path) => Some(resolve_path(path, root)),
         };
         let job = Arc::new(RunJob {
+            name: name.to_owned(),
             program: self.program.clone(),
             parameter: self.parameter.clone(),
             finish_action: self.finish_action.clone(),

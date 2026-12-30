@@ -187,6 +187,38 @@ Text=ok
 }
 
 #[test]
+fn invalid_action_timer_commands_log_rainmeter_messages() -> Result<()> {
+    let ini = Ini::parse(
+        br#"[Timer]
+Measure=ActionTimer
+ActionList1=Do
+Do=[!Update]
+[Label]
+Meter=String
+Text=ok
+"#,
+    )?;
+    let mut skin = Skin::from_ini(ini, Path::new("."))?;
+    skin.execute(
+        r#"[!CommandMeasure Timer "Execute 0"][!CommandMeasure Timer "Play 1"]"#,
+        "label",
+        clock(),
+    )?;
+    let messages = crate::debug::test_log_messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Invalid index '0'")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Unknown command: Play 1")
+    );
+    Ok(())
+}
+
+#[test]
 fn direct_action_timer_bangs_match_rainmeter_targeting() -> Result<()> {
     let ini = Ini::parse(
         br#"[Timer]

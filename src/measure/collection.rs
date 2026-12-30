@@ -1228,7 +1228,7 @@ impl Measures {
             return Ok(Some(Vec::new()));
         }
         if matches!(measure.source, Source::MissingPlugin(_)) {
-            return Ok(Some(Vec::new()));
+            return Ok(None);
         }
         let Source::Plugin(plugin) = &mut measure.source else {
             return Ok(None);

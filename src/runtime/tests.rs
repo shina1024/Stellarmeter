@@ -1055,10 +1055,28 @@ Text=[Runner]
     assert_eq!(skin.measures.values["runner"].value, 100.);
     skin.measures.stop_runs();
     assert!(skin.measures.runs(true).is_empty());
+    skin.execute("!CommandMeasure Runner \"Close\"", "runner", morning())?;
+    assert_eq!(skin.measures.values["runner"].value, 102.);
 
     let effects = skin.execute("!RunCommand:Run", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 0.);
     assert!(effects.redraw);
     skin.measures.stop_runs();
+    let messages = crate::debug::test_log_messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| { message == "Error 100: Unknown command:  Run" })
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Error 101: Program still running: cmd.exe /U /C")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Error 102: Program not running: cmd.exe /U /C")
+    );
     Ok(())
 }

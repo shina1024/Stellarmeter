@@ -24,7 +24,10 @@ impl Measures {
             let value = match action.to_ascii_lowercase().as_str() {
                 "run" => {
                     if run.job().is_some() {
-                        eprintln!("RunCommand: program still running: {}", run.program());
+                        let message =
+                            format!("Error 101: Program still running: {}", run.program());
+                        crate::debug::push_log("Notice", name.to_owned(), message.clone());
+                        eprintln!("[{name}] {message}");
                         101.
                     } else if !allow_launch {
                         eprintln!("RunCommand blocked. Enable --allow-launch for trusted skins.");
@@ -34,7 +37,7 @@ impl Measures {
                             .variable("currentpath")
                             .map(PathBuf::from)
                             .unwrap_or_else(|| PathBuf::from("."));
-                        run.start(&root);
+                        run.start(&root, name);
                         0.
                     }
                 }
@@ -47,11 +50,15 @@ impl Measures {
                         }
                         return Ok(Some(Vec::new()));
                     }
-                    eprintln!("RunCommand: program not running: {}", run.program());
+                    let message = format!("Error 102: Program not running: {}", run.program());
+                    crate::debug::push_log("Error", name.to_owned(), message.clone());
+                    eprintln!("[{name}] {message}");
                     102.
                 }
-                other => {
-                    eprintln!("RunCommand: unknown command: {other}");
+                _ => {
+                    let message = format!("Error 100: Unknown command: {action}");
+                    crate::debug::push_log("Notice", name.to_owned(), message.clone());
+                    eprintln!("[{name}] {message}");
                     100.
                 }
             };
