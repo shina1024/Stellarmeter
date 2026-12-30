@@ -6,6 +6,7 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+use stellarmeter_policy::Permissions;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 pub fn discover(root: &Path) -> Result<Vec<PathBuf>> {
@@ -38,8 +39,8 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn inspect(path: &Path, clock: Clock) -> Result<(usize, usize)> {
-    let mut skin = Skin::load(path)?;
+fn inspect(path: &Path, clock: Clock, permissions: Permissions) -> Result<(usize, usize)> {
+    let mut skin = Skin::load_with(path, permissions)?;
     skin.measures.validate_plugins()?;
     skin.measures.validate_scripts(&skin.ini)?;
     skin.tick(clock)?;
@@ -49,7 +50,7 @@ fn inspect(path: &Path, clock: Clock) -> Result<(usize, usize)> {
     Ok((skin.measures.values.len(), skin.layers.len()))
 }
 
-pub fn run(input: &Path) -> Result<()> {
+pub fn run(input: &Path, permissions: Permissions) -> Result<()> {
     let folder = input.is_dir();
     let paths = if folder {
         discover(input)?
@@ -72,7 +73,7 @@ pub fn run(input: &Path) -> Result<()> {
         } else {
             path
         };
-        match inspect(path, clock) {
+        match inspect(path, clock, permissions) {
             Ok((measures, meters)) => {
                 passed += 1;
                 println!(

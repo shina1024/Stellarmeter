@@ -1,134 +1,14 @@
 use crate::{Widget, runtime::WindowEvent};
-use gpui::{AppContext, Context, Window};
+use gpui::{Context, Window};
 
 impl Widget {
-    fn external_effects(
-        &self,
-        effects: &mut crate::runtime::Effects,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !effects.writes.is_empty() {
-            if self.flags.allow_write {
-                crate::persist::save(&self.skin.ini, std::mem::take(&mut effects.writes));
-            } else {
-                eprintln!("File write blocked. Enable --allow-write for trusted skins.");
-            }
-        }
-        if let Some(text) = effects.clipboard.take() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        }
-        if let Some(request) = effects.wallpaper.take() {
-            if !self.flags.allow_write {
-                eprintln!("Wallpaper action blocked. Enable --allow-write for trusted skins.");
-            } else if let Err(error) = crate::desktop::wallpaper::apply(&request) {
-                eprintln!("SetWallpaper: {error:#}");
-            }
-        }
-        if !effects.host.is_empty() {
-            self.post(std::mem::take(&mut effects.host), window, cx);
-        }
-        for args in effects.open.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = crate::launch::open(&args, &self.path, cx) {
-                eprintln!("Launch: {error:#}");
-            }
-        }
-        for command in effects.sounds.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("Sound action blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = crate::desktop::sound::execute(command) {
-                eprintln!("Play: {error:#}");
-            }
-        }
-        for path in effects.properties.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
-            } else {
-                let path = match crate::launch::resolve(&path, &self.path) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        eprintln!("Properties: {error:#}");
-                        continue;
-                    }
-                };
-                cx.background_spawn(async move {
-                    if let Err(error) = crate::launch::properties(&path) {
-                        eprintln!("Properties: {error:#}");
-                    }
-                })
-                .detach();
-            }
-        }
-        for path in effects.context_menus.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("External action blocked. Enable --allow-launch for trusted skins.");
-            } else {
-                let path = match crate::launch::resolve(&path, &self.path) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        eprintln!("ContextMenu: {error:#}");
-                        continue;
-                    }
-                };
-                let Ok(hwnd) = crate::desktop::handle(window) else {
-                    continue;
-                };
-                let Ok(area) = crate::desktop::bounds(window) else {
-                    continue;
-                };
-                cx.spawn(async move |_, _| {
-                    if let Err(error) = crate::launch::context_menu(&path, hwnd, area) {
-                        eprintln!("ContextMenu: {error:#}");
-                    }
-                })
-                .detach();
-            }
-        }
-        for key in effects.keys.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("Key action blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = crate::desktop::keys::send(key) {
-                eprintln!("SendKey: {error:#}");
-            }
-        }
-        for request in effects.window_messages.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("Window message blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = request.send() {
-                eprintln!("WindowMessage: {error:#}");
-            }
-        }
-        for command in effects.udisk.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("UDisk action blocked. Enable --allow-launch for trusted skins.");
-            } else if command.background {
-                cx.background_spawn(async move {
-                    if let Err(error) = command.execute() {
-                        eprintln!("UDisk: {error:#}");
-                    }
-                })
-                .detach();
-            } else if let Err(error) = command.execute() {
-                eprintln!("UDisk: {error:#}");
-            }
-        }
-        for command in effects.recycle.drain(..) {
-            if !self.flags.allow_launch {
-                eprintln!("Recycle Bin action blocked. Enable --allow-launch for trusted skins.");
-            } else if let Err(error) = crate::recycle::execute(command, &self.path, cx) {
-                eprintln!("RecycleManager: {error:#}");
-            }
-        }
-    }
     pub fn apply_effects(
         &mut self,
         mut effects: crate::runtime::Effects,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.external_effects(&mut effects, window, cx);
+        self.dispatch_effects(&mut effects, window, cx);
         if self.closing {
             return;
         }
@@ -142,18 +22,6 @@ impl Widget {
         {
             eprintln!("FrostedGlass: {error:#}");
         }
-        for action in effects.window {
-            if let Err(error) = self.apply_window(action, window, cx) {
-                eprintln!("Window: {error:#}");
-            }
-        }
-        if let Some(change) = effects.force_visible.take() {
-            self.apply_visibility_change(change, window, cx);
-        }
-        for request in effects.timers {
-            self.schedule(request, window, cx);
-        }
-        self.apply_mouse_capture(std::mem::take(&mut effects.mouse_capture), window, cx);
         if let Some(prompt) = effects.editor
             && let Err(error) = self.begin_edit(*prompt, window, cx)
         {
@@ -167,9 +35,6 @@ impl Widget {
         }
         if effects.restart_timer {
             self.start_timer(window, cx);
-        }
-        if let Some(kind) = effects.context_menu {
-            crate::desktop::menu::show_skin_menu(self, kind, window, cx);
         }
         self.sync_field_focus(window, cx);
         self.fetch(window, cx);
@@ -221,7 +86,7 @@ impl Widget {
         self.apply_visibility_change(change, window, cx);
     }
 
-    fn apply_visibility_change(
+    pub(super) fn apply_visibility_change(
         &mut self,
         change: crate::skin::VisibilityChange,
         window: &mut Window,
@@ -271,21 +136,8 @@ impl Widget {
             return;
         }
         self.closing = true;
-        self.timer = None;
-        self.hotkeys = None;
-        self.timers.clear();
-        self.close_editor_silent(window, cx);
-        self.jobs.clear();
-        self.fields = Default::default();
-        self.tooltips = Default::default();
-        self.mouse_capture = None;
-        self.selection_drag = None;
-        self.selection_pending = false;
-        crate::input::clear_drop_effect(window);
-        self.file_drop = Default::default();
-        self.pings.clear();
-        self.runs.clear();
-        self.skin.measures.stop_runs();
+        self.reset_sessions(window, cx);
+        self.rendering.textures.sync(Vec::new(), window);
         if self.skin.initialized {
             self.window_event(WindowEvent::Close, window, cx);
         }

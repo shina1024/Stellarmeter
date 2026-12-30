@@ -6,7 +6,14 @@ use crate::{
 use gpui::{AppContext, Context, Window};
 use std::sync::Arc;
 
-fn finish_updates(
+#[derive(Default)]
+pub(crate) struct BackgroundJobs {
+    web: std::collections::HashMap<String, (Arc<crate::measure::Request>, gpui::Task<()>)>,
+    pings: std::collections::HashMap<String, (Arc<crate::measure::PingJob>, gpui::Task<()>)>,
+    runs: std::collections::HashMap<String, (Arc<crate::measure::RunJob>, gpui::Task<()>)>,
+}
+
+pub(crate) fn finish_updates(
     widget: &mut Widget,
     window: &Window,
     updates: Vec<crate::measure::MeasureUpdate>,
@@ -27,26 +34,63 @@ fn finish_updates(
         .map(Some)
 }
 
-pub struct Scanned {
-    name: String,
-    job: Arc<Scan>,
-    result: anyhow::Result<Snapshot>,
+pub enum Scanned {
+    Media(Arc<crate::measure::MediaJob>, crate::measure::MediaResult),
+    Files {
+        name: String,
+        job: Arc<Scan>,
+        result: anyhow::Result<Snapshot>,
+    },
 }
 
 impl Widget {
-    pub fn scan_files<T: 'static>(
+    pub fn poll_sources<T: 'static>(
         &mut self,
         window: &Window,
         cx: &mut Context<T>,
         ready: fn(&mut T, Scanned, &mut Window, &mut Context<T>),
     ) {
+        for job in self.skin.measures.media_jobs() {
+            let receiver = job.start();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = match receiver {
+                    Err(error) => Err(error),
+                    Ok(receiver) => {
+                        let start = std::time::Instant::now();
+                        loop {
+                            match receiver.try_recv() {
+                                Ok(result) => break result,
+                                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                    break Err(anyhow::anyhow!("player disconnected"));
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                                    if Arc::strong_count(&job) == 1 {
+                                        return;
+                                    }
+                                    if start.elapsed().as_secs() >= 15 {
+                                        break Err(anyhow::anyhow!("player timed out"));
+                                    }
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(16))
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                };
+                let _ = this.update_in(cx, |this, window, cx| {
+                    ready(this, Scanned::Media(job, result), window, cx)
+                });
+            })
+            .detach();
+        }
         for (name, job) in self.skin.measures.scans() {
             let request = job.clone();
             let worker = cx.background_spawn(async move { request.run() });
             cx.spawn_in(window, async move |this, cx| {
                 let result = worker.await;
                 let _ = this.update_in(cx, |this, window, cx| {
-                    ready(this, Scanned { name, job, result }, window, cx);
+                    ready(this, Scanned::Files { name, job, result }, window, cx);
                 });
             })
             .detach();
@@ -58,14 +102,22 @@ impl Widget {
         scan: Scanned,
         window: &Window,
     ) -> anyhow::Result<Option<Effects>> {
-        let result = scan.result.unwrap_or_else(|error| {
-            eprintln!("[{}] File scan: {error:#}", scan.name);
-            Snapshot::Missing
-        });
-        let updates = self
-            .skin
-            .measures
-            .scanned(&self.skin.ini, &scan.name, &scan.job, result)?;
+        let updates = match scan {
+            Scanned::Media(job, result) => {
+                self.skin
+                    .measures
+                    .receive_media(&self.skin.ini, &job, result)?
+            }
+            Scanned::Files { name, job, result } => {
+                let snapshot = result.unwrap_or_else(|error| {
+                    eprintln!("[{name}] File scan: {error:#}");
+                    Snapshot::Missing
+                });
+                self.skin
+                    .measures
+                    .scanned(&self.skin.ini, &name, &job, snapshot)?
+            }
+        };
         if updates.is_empty() {
             return Ok(None);
         }
@@ -73,18 +125,24 @@ impl Widget {
     }
 
     pub fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.scan_files(window, cx, |this, scan, window, cx| {
+        self.poll_sources(window, cx, |this, scan, window, cx| {
             match this.finish_scan(scan, window) {
                 Ok(Some(effects)) => this.apply_effects(effects, window, cx),
                 Ok(None) => {}
-                Err(error) => eprintln!("File measure: {error:#}"),
+                Err(error) => eprintln!("Background measure: {error:#}"),
             }
         });
         self.jobs
+            .web
             .retain(|name, (job, _)| self.skin.measures.request_owner(name, job).is_some());
-        for (name, job) in self.skin.measures.requests(self.flags.allow_web) {
+        for (name, job) in self
+            .skin
+            .measures
+            .requests(self.flags.permissions.allow_web)
+        {
             if self
                 .jobs
+                .web
                 .get(&name)
                 .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
             {
@@ -99,12 +157,13 @@ impl Widget {
                 let _ = this.update_in(cx, |widget, window, cx| {
                     if !widget
                         .jobs
+                        .web
                         .get(&name)
                         .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
                     {
                         return;
                     }
-                    widget.jobs.remove(&name);
+                    widget.jobs.web.remove(&name);
                     if let Err(error)
                     | Ok(crate::measure::Response::ParseError(error))
                     | Ok(crate::measure::Response::DownloadError(error)) = &result
@@ -131,12 +190,14 @@ impl Widget {
                     }
                 });
             });
-            self.jobs.insert(key, (active, task));
+            self.jobs.web.insert(key, (active, task));
         }
-        self.pings
+        self.jobs
+            .pings
             .retain(|name, (job, _)| self.skin.measures.ping_owner(name, job).is_some());
-        for (name, job) in self.skin.measures.pings(self.flags.allow_web) {
+        for (name, job) in self.skin.measures.pings(self.flags.permissions.allow_web) {
             if self
+                .jobs
                 .pings
                 .get(&name)
                 .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
@@ -151,13 +212,14 @@ impl Widget {
                 let result = worker.await;
                 let _ = this.update_in(cx, |widget, window, cx| {
                     if !widget
+                        .jobs
                         .pings
                         .get(&name)
                         .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
                     {
                         return;
                     }
-                    widget.pings.remove(&name);
+                    widget.jobs.pings.remove(&name);
                     let updated =
                         widget
                             .skin
@@ -176,12 +238,14 @@ impl Widget {
                     }
                 });
             });
-            self.pings.insert(key, (active, task));
+            self.jobs.pings.insert(key, (active, task));
         }
-        self.runs
+        self.jobs
+            .runs
             .retain(|name, (job, _)| self.skin.measures.run_owner(name, job).is_some());
-        for (name, job) in self.skin.measures.runs(self.flags.allow_launch) {
+        for (name, job) in self.skin.measures.runs(self.flags.permissions.allow_launch) {
             if self
+                .jobs
                 .runs
                 .get(&name)
                 .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
@@ -196,13 +260,14 @@ impl Widget {
                 let result = worker.await;
                 let _ = this.update_in(cx, |widget, window, cx| {
                     if !widget
+                        .jobs
                         .runs
                         .get(&name)
                         .is_some_and(|(active, _)| Arc::ptr_eq(active, &job))
                     {
                         return;
                     }
-                    widget.runs.remove(&name);
+                    widget.jobs.runs.remove(&name);
                     let updated =
                         widget
                             .skin
@@ -221,7 +286,7 @@ impl Widget {
                     }
                 });
             });
-            self.runs.insert(key, (active, task));
+            self.jobs.runs.insert(key, (active, task));
         }
     }
 }

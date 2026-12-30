@@ -33,7 +33,7 @@ impl Widget {
         let mut local = tiny_skia::Point::from_xy(position.x.into(), position.y.into());
         self.field_transform(index)?.invert()?.map_point(&mut local);
         let layer = self.skin.layers.get(index)?;
-        let layout = self.fields.layouts.get(&layer.section.name)?;
+        let layout = self.input.fields.layouts.get(&layer.section.name)?;
         Some(layout.hit(
             point(px(local.x), px(local.y)),
             layer.meter.edit.as_deref()?,

@@ -3,7 +3,12 @@ name = "Stellarmeter"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/policy"]
+resolver = "3"
+
 [dependencies]
+stellarmeter-policy = { path = "crates/policy" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["unstable-locales"] }
 fastrand = "2.5"

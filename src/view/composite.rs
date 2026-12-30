@@ -115,7 +115,7 @@ impl Widget {
         let layers = &self.skin.layers;
         let viewport = [self.skin.width, self.skin.height];
         let fill = self.skin.fill;
-        let background = self.background.as_ref().map(|bg| bg.image.id);
+        let background = self.rendering.background.as_ref().map(|bg| bg.image.id);
         let accurate = self.skin.accurate_text();
         let scale = window.scale_factor();
         let bevel = self.skin.bevel;
@@ -124,14 +124,14 @@ impl Widget {
             && fill.start == fill.end
             && !layers.iter().any(|l| !l.hidden)
         {
-            self.composites.base = None;
+            self.rendering.composites.base = None;
         } else {
             let stamps = layers
                 .iter()
                 .enumerate()
                 .map(|(i, l)| Stamp::new(i, l))
                 .collect::<Vec<_>>();
-            if !self.composites.base.as_ref().is_some_and(|b| {
+            if !self.rendering.composites.base.as_ref().is_some_and(|b| {
                 b.viewport == viewport
                     && b.scale == scale
                     && b.stamps == stamps
@@ -149,7 +149,7 @@ impl Widget {
                         layers,
                         accurate,
                         scale,
-                        background: self.background.as_ref(),
+                        background: self.rendering.background.as_ref(),
                     },
                 ) {
                     Ok(image) => Some(raster::render(image)),
@@ -158,7 +158,7 @@ impl Widget {
                         None
                     }
                 };
-                self.composites.base = Some(Base {
+                self.rendering.composites.base = Some(Base {
                     scale,
                     background,
                     accurate,
@@ -170,14 +170,19 @@ impl Widget {
                 });
             }
         }
-        let baked = self.composites.base().map_or(0, |(_, count)| count);
+        let baked = self
+            .rendering
+            .composites
+            .base()
+            .map_or(0, |(_, count)| count);
         let needed = |index: usize, layer: &Layer| {
             index >= baked
                 && !layer.hidden
                 && layer.container.is_none()
                 && (!layer.children.is_empty() || layer.meter.needs_texture())
         };
-        self.composites
+        self.rendering
+            .composites
             .frames
             .retain(|&i, _| layers.get(i).is_some_and(|layer| needed(i, layer)));
         for (index, layer) in layers.iter().enumerate() {
@@ -189,6 +194,7 @@ impl Widget {
                 .map(|i| Stamp::new(i, &layers[i]))
                 .collect::<Vec<_>>();
             if self
+                .rendering
                 .composites
                 .frames
                 .get(&index)
@@ -198,7 +204,7 @@ impl Widget {
             }
             let painter = Painter {
                 window,
-                fields: &self.fields,
+                fields: &self.input.fields,
                 fonts: cx.global::<Fonts>().0.as_ref(),
                 accurate: self.skin.accurate_text(),
             };
@@ -209,7 +215,7 @@ impl Widget {
                     None
                 }
             };
-            self.composites.frames.insert(
+            self.rendering.composites.frames.insert(
                 index,
                 Frame {
                     stamps,

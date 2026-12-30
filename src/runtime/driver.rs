@@ -94,12 +94,14 @@ impl Work {
                 action.push_str(&command);
                 action.push(']');
             }
-            self.effects.timers.push(crate::timer::Request::After {
-                section,
-                delay,
-                action,
-                input,
-            });
+            self.effects
+                .commands
+                .push(super::Effect::Timer(crate::timer::Request::After {
+                    section,
+                    delay,
+                    action,
+                    input,
+                }));
         }
     }
 

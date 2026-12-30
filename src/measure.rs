@@ -21,6 +21,7 @@ mod mouse;
 pub use mouse::{MouseCaptureCommand, MouseCommandResult};
 mod network;
 mod nowplaying;
+pub(crate) use nowplaying::{MediaJob, MediaResult};
 mod pdh;
 mod perfmon;
 mod ping;
@@ -164,7 +165,8 @@ pub struct MouseEvent {
 }
 
 mod collection;
-pub use collection::{Clock, FileCommand, Interrupted, MeasureUpdate, Measures, Pass};
+pub use collection::{Clock, Interrupted, MeasureUpdate, Measures, MediaCommand, Pass};
+pub(crate) use collection::{CommandContext, Outcome};
 pub use dragdrop::DragDropAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,6 +291,10 @@ impl Measure {
     }
 
     fn parse_in(opts: &Options, section_name: &str) -> Result<Self> {
+        Self::parse_for(opts, section_name, false)
+    }
+
+    fn parse_for(opts: &Options, section_name: &str, allow_plugins: bool) -> Result<Self> {
         let source = match measure_type(opts)?.as_str() {
             "advancedcpu" => Source::AdvancedCPU(advanced_cpu::AdvancedCPU::parse(opts)?),
             "audio" | "win7audio" | "win7audioplugin" => Source::Audio(audio::Audio::parse(opts)?),
@@ -326,7 +332,16 @@ impl Measure {
             "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts, section_name)?),
             "itunes" => Source::Itunes(itunes::Itunes::parse(opts, section_name)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
-                Some(plugin) => Source::Plugin(plugin),
+                Some(plugin) if allow_plugins => Source::Plugin(plugin),
+                Some(_) => Source::plugin_fallback(opts).unwrap_or_else(|| {
+                    Source::unavailable_plugin(
+                        section_name,
+                        format!(
+                            "external plugin {} requires --allow-plugins",
+                            opts["plugin"]
+                        ),
+                    )
+                }),
                 None => Source::plugin_fallback(opts).unwrap_or_else(|| {
                     Source::unavailable_plugin(
                         section_name,

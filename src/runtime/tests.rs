@@ -50,12 +50,12 @@ LeftMouseUpAction=[!CommandMeasure MeasureUDisk "Remove_#d1#:"]
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.measures.validate_plugins()?;
-    assert!(skin.tick(morning())?.udisk.is_empty());
+    assert!(skin.tick(morning())?.commands.is_empty());
     let action = skin.layers[0].section.options["leftmouseupaction"].clone();
     assert!(action.contains("Remove_G:"), "{action}");
     let effects = skin.execute(&action, "remove", morning())?;
-    assert_eq!(effects.udisk.len(), 1);
-    assert!(effects.udisk[0].background);
+    assert_eq!(effects.commands.len(), 1);
+    assert!(matches!(&effects.commands[0], Effect::UDisk(command) if command.background));
     skin.execute(
         r#"[!CommandMeasure MeasureUDisk "Remove_Bad"][!SetVariable After yes]"#,
         "remove",
@@ -102,9 +102,9 @@ Text=UDisk
         "meter",
         morning(),
     )?;
-    assert_eq!(effects.udisk.len(), 2);
-    assert!(!effects.udisk[0].background);
-    assert!(effects.udisk[1].background);
+    assert_eq!(effects.commands.len(), 2);
+    assert!(matches!(&effects.commands[0], Effect::UDisk(command) if !command.background));
+    assert!(matches!(&effects.commands[1], Effect::UDisk(command) if command.background));
 
     let messages = crate::debug::test_log_messages();
     for expected in [
@@ -349,8 +349,10 @@ Text=ok
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     let effects = skin.execute(r#"[!CommandMeasure "Timer Execute 1"]"#, "label", morning())?;
     assert!(matches!(
-        effects.timers.as_slice(),
-        [crate::timer::Request::Execute { .. }]
+        effects.commands.as_slice(),
+        [crate::runtime::Effect::Timer(
+            crate::timer::Request::Execute { .. }
+        )]
     ));
     assert!(
         crate::debug::test_log_messages()
@@ -615,7 +617,14 @@ fn window_actions_are_ordered_without_deactivating_or_hiding_meters() -> Result<
     assert!(!effects.close && !effects.refresh);
     assert!(!layer(&skin, "progress").hidden);
     assert_eq!(
-        effects.window,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Window(value) => value,
+                _ => panic!("expected Window"),
+            })
+            .collect::<Vec<_>>(),
         [
             Visibility {
                 show: Switch::Off,
@@ -643,7 +652,14 @@ fn legacy_blur_bangs_are_ordered_window_effects() -> Result<()> {
         morning(),
     )?;
     assert_eq!(
-        effects.window,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Window(value) => value,
+                _ => panic!("expected Window"),
+            })
+            .collect::<Vec<_>>(),
         [Blur(Switch::On), AddBlur, RemoveBlur, Blur(Switch::Toggle),]
     );
     Ok(())
@@ -672,16 +688,16 @@ fn studio_sends_an_ordered_pair_of_actions_to_the_other_skin() -> Result<()> {
     let mut clock = Skin::load(Path::new("examples/Studio/Clock/Compact.ini"))?;
     let first = panel.tick(morning())?;
     assert!(
-        matches!(first.host.as_slice(), [HostAction::Activate { config, file: Some(file), toggle: false }]
+        matches!(first.commands.as_slice(), [Effect::Host(HostAction::Activate { config, file: Some(file), toggle: false })]
         if config == r"Studio\Clock" && file == "Compact.ini")
     );
-    assert!(panel.tick(morning())?.host.is_empty());
+    assert!(panel.tick(morning())?.commands.is_empty());
     clock.tick(morning())?;
     let command = layer(&panel, "gold").section.options["leftmouseupaction"].clone();
     let effects = panel.execute(&command, "gold", morning())?;
-    assert_eq!(effects.host.len(), 2);
-    for action in effects.host {
-        let HostAction::Send(Target::Name(target), command) = action else {
+    assert_eq!(effects.commands.len(), 2);
+    for action in effects.commands {
+        let Effect::Host(HostAction::Send(Target::Name(target), command)) = action else {
             anyhow::bail!("expected a message for Studio clock");
         };
         assert_eq!(target, r"Studio\Clock");
@@ -721,7 +737,10 @@ Text=%1
 "#,
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
-    assert_eq!(skin.update, Some(std::time::Duration::from_millis(32)));
+    assert_eq!(
+        skin.schedule.interval,
+        Some(std::time::Duration::from_millis(32))
+    );
     for (slow, fast) in [(1., 1.), (1., 2.), (3., 3.)] {
         skin.tick(morning())?;
         assert_eq!(skin.measures.values["slow"].value, slow);
@@ -922,7 +941,10 @@ Text=Ready
         "label",
         morning(),
     )?;
-    assert_eq!(skin.update, Some(std::time::Duration::from_millis(1000)));
+    assert_eq!(
+        skin.schedule.interval,
+        Some(std::time::Duration::from_millis(1000))
+    );
     let entries = skin.context_entries()?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].title, "New");
@@ -953,20 +975,47 @@ Text=Media
         morning(),
     )?;
     assert_eq!(
-        effects.keys,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Key(value) => value,
+                _ => panic!("expected Key"),
+            })
+            .collect::<Vec<_>>(),
         [
             crate::desktop::keys::Key::MediaNextTrack,
             crate::desktop::keys::Key::VolumeUp,
         ]
     );
     let effects = skin.execute("[!CommandMeasure Legacy playpause]", "legacy", morning())?;
-    assert_eq!(effects.keys, [crate::desktop::keys::Key::MediaPlayPause]);
+    assert_eq!(
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Key(value) => value,
+                _ => panic!("expected Key"),
+            })
+            .collect::<Vec<_>>(),
+        [crate::desktop::keys::Key::MediaPlayPause]
+    );
     let effects = skin.execute(
         "[!CommandMeasure Media unknown][!SendKey VolumeUp]",
         "media",
         morning(),
     )?;
-    assert_eq!(effects.keys, [crate::desktop::keys::Key::VolumeUp]);
+    assert_eq!(
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Key(value) => value,
+                _ => panic!("expected Key"),
+            })
+            .collect::<Vec<_>>(),
+        [crate::desktop::keys::Key::VolumeUp]
+    );
     Ok(())
 }
 
@@ -996,7 +1045,14 @@ Text=Window
         morning(),
     )?;
     assert_eq!(
-        effects.window_messages,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::WindowMessage(value) => value,
+                _ => panic!("expected WindowMessage"),
+            })
+            .collect::<Vec<_>>(),
         [
             crate::measure::window::SendRequest {
                 class: "StellarmeterMissingClass".into(),
@@ -1019,14 +1075,21 @@ Text=Window
         "target",
         morning(),
     )?;
-    assert!(effects.window_messages.is_empty());
+    assert!(effects.commands.is_empty());
     let effects = skin.execute(
         r#"!CommandMeasure Target "SendMessage 1024 9 10 trailing""#,
         "target",
         morning(),
     )?;
     assert_eq!(
-        effects.window_messages,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::WindowMessage(value) => value,
+                _ => panic!("expected WindowMessage"),
+            })
+            .collect::<Vec<_>>(),
         [crate::measure::window::SendRequest {
             class: "StellarmeterMissingClass".into(),
             name: String::new(),
@@ -1040,7 +1103,7 @@ Text=Window
         "target",
         morning(),
     )?;
-    assert!(effects.window_messages.is_empty());
+    assert!(effects.commands.is_empty());
     assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }
@@ -1068,7 +1131,14 @@ Text=Bin
         morning(),
     )?;
     assert_eq!(
-        effects.recycle,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Recycle(value) => value,
+                _ => panic!("expected Recycle"),
+            })
+            .collect::<Vec<_>>(),
         [
             crate::recycle::RecycleCommand::Empty,
             crate::recycle::RecycleCommand::EmptySilent,
@@ -1081,7 +1151,14 @@ Text=Bin
         morning(),
     )?;
     assert_eq!(
-        effects.recycle,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Recycle(value) => value,
+                _ => panic!("expected Recycle"),
+            })
+            .collect::<Vec<_>>(),
         [crate::recycle::RecycleCommand::EmptySilent]
     );
     let effects = skin.execute(
@@ -1089,7 +1166,7 @@ Text=Bin
         "bin",
         morning(),
     )?;
-    assert!(effects.recycle.is_empty());
+    assert!(effects.commands.is_empty());
     assert_eq!(skin.ini.variable("after"), Some("yes"));
     skin.execute(
         r#"[!CommandMeasure Missing "Nope"][!SetVariable MissingAfter yes]"#,
@@ -1116,7 +1193,14 @@ fn play_commands_emit_ordered_sound_effects() -> Result<()> {
         morning(),
     )?;
     assert_eq!(
-        effects.sounds,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                Effect::Sound(value) => value,
+                _ => panic!("expected Sound"),
+            })
+            .collect::<Vec<_>>(),
         [
             crate::desktop::sound::Command::Play {
                 file: dir.path().join("click.wav"),

@@ -967,7 +967,8 @@ impl Manager {
         if let Some(widget) = &self.preview {
             let skin = &widget.skin;
             let interval = skin
-                .update
+                .schedule
+                .interval
                 .map(|d| {
                     crate::language::format(
                         crate::language::id::UPDATE_EVERY,

@@ -516,7 +516,11 @@ impl Manager {
         let Some(entry) = self.current() else {
             return;
         };
-        let result = Widget::load(entry.path.clone(), self.flags).and_then(|mut widget| {
+        let mut flags = self.flags;
+        flags.permissions = flags
+            .permissions
+            .for_mode(stellarmeter_policy::ExecutionMode::Preview);
+        let result = Widget::load(entry.path.clone(), flags).and_then(|mut widget| {
             widget.finish_loading()?;
             crate::fonts::load(&mut widget.skin, cx);
             render_preview(&mut widget, window, cx)?;
@@ -524,7 +528,7 @@ impl Manager {
         });
         match result {
             Ok(widget) => {
-                if let Some(interval) = widget.skin.update {
+                if let Some(interval) = widget.skin.schedule.interval {
                     self.timer = Some(cx.spawn_in(window, async move |this, cx| {
                         loop {
                             cx.background_executor()
@@ -574,7 +578,7 @@ fn render_preview(widget: &mut Widget, window: &Window, cx: &mut Context<Manager
         };
         widget.skin.tick_measured(widget.clock(), Some(&measure))?
     };
-    widget.scan_files(window, cx, preview_scanned);
+    widget.poll_sources(window, cx, preview_scanned);
     layout_preview(widget, effects, window)
 }
 
@@ -591,7 +595,7 @@ fn preview_scanned(
         let Some(effects) = effects else {
             return Ok(false);
         };
-        widget.scan_files(window, cx, preview_scanned);
+        widget.poll_sources(window, cx, preview_scanned);
         layout_preview(widget, effects, window)
     });
     match result {
@@ -612,7 +616,7 @@ fn layout_preview(
     window: &Window,
 ) -> Result<bool> {
     if (effects.redraw || widget.skin.first_layout()) && widget.skin.layout(window)? {
-        widget.background = background::load(&widget.skin)?;
+        widget.rendering.background = background::load(&widget.skin)?;
     }
     Ok(effects.redraw)
 }

@@ -73,7 +73,7 @@ impl Measures {
             }
             Navigation::Page(page) => owner.page(page),
             Navigation::Read(path) => {
-                owner.rescan(path, ini, self.background_files)?;
+                owner.rescan(path, ini, self.background_updates)?;
                 if owner.pending() {
                     return Ok(empty());
                 }

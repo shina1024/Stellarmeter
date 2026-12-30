@@ -173,7 +173,7 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if self.editor.as_ref().is_some_and(|session| {
+        if self.input.editor.as_ref().is_some_and(|session| {
             session
                 .entity
                 .read(cx)
@@ -217,7 +217,7 @@ impl Widget {
             crate::desktop::set_enabled(window, false)?;
         }
         let entity = cx.new(|cx| EditorWindow::new(editor, owner_window, cx));
-        self.editor = Some(Session {
+        self.input.editor = Some(Session {
             entity: entity.clone(),
             window: None,
             dismiss,
@@ -307,13 +307,14 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         let matches = self
+            .input
             .editor
             .as_ref()
             .is_some_and(|session| session.entity == entity);
         match result {
             Ok(handle) => {
                 if matches {
-                    if let Some(session) = &mut self.editor {
+                    if let Some(session) = &mut self.input.editor {
                         session.window = Some(handle);
                     }
                 } else {
@@ -322,7 +323,11 @@ impl Widget {
             }
             Err(error) => {
                 if matches {
-                    let dismiss = self.editor.take().is_some_and(|session| session.dismiss);
+                    let dismiss = self
+                        .input
+                        .editor
+                        .take()
+                        .is_some_and(|session| session.dismiss);
                     if !dismiss && let Err(error) = crate::desktop::set_enabled(window, true) {
                         eprintln!("InputText: {error:#}");
                     }
@@ -342,13 +347,14 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         let matches = self
+            .input
             .editor
             .as_ref()
             .is_some_and(|session| session.entity == editor_window);
         if !matches {
             return;
         }
-        self.editor = None;
+        self.input.editor = None;
         if !editor.dismiss
             && let Err(error) = crate::desktop::set_enabled(window, true)
         {
@@ -372,11 +378,11 @@ impl Widget {
     }
 
     pub(crate) fn dismiss_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.editor.take() else {
+        let Some(session) = self.input.editor.take() else {
             return;
         };
         if !session.dismiss {
-            self.editor = Some(session);
+            self.input.editor = Some(session);
             return;
         }
         let editor = session.entity.update(cx, |editor_window, _| {
@@ -396,7 +402,7 @@ impl Widget {
     }
 
     pub(crate) fn close_editor_silent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.editor.take() else {
+        let Some(session) = self.input.editor.take() else {
             return;
         };
         let modal = session.entity.update(cx, |editor_window, _| {

@@ -30,7 +30,7 @@ impl Stamp {
             accurate: widget.skin.accurate_text(),
             zoom: zoom.to_bits(),
             viewport: [widget.skin.width, widget.skin.height],
-            background: widget.background.as_ref().map(|bg| bg.image.id),
+            background: widget.rendering.background.as_ref().map(|bg| bg.image.id),
             fill: widget.skin.fill,
             bevel: widget.skin.bevel,
             layers: widget
@@ -102,7 +102,7 @@ fn render_skin(
         skin.fill,
         matrix,
     );
-    if let Some(background) = &widget.background {
+    if let Some(background) = &widget.rendering.background {
         surface::image(
             &mut target,
             &background.image,
@@ -164,12 +164,12 @@ impl Widget {
         self.prepare_fields(window);
         let zoom = self.presentation.zoom;
         let stamp = Stamp::new(self, zoom, window.scale_factor());
-        if self.zoom.stamp.as_ref() == Some(&stamp) {
+        if self.rendering.zoom.stamp.as_ref() == Some(&stamp) {
             return;
         }
         let painter = Painter {
             window,
-            fields: &self.fields,
+            fields: &self.input.fields,
             fonts: cx.global::<Fonts>().0.as_ref(),
             accurate: self.skin.accurate_text(),
         };
@@ -182,7 +182,7 @@ impl Widget {
                 layers: &self.skin.layers,
                 scale: zoom * window.scale_factor(),
                 accurate: stamp.accurate,
-                background: self.background.as_ref(),
+                background: self.rendering.background.as_ref(),
             },
         )
         .ok()
@@ -197,14 +197,14 @@ impl Widget {
                 None
             }
         };
-        self.zoom.stamp = Some(stamp);
-        self.zoom.image = image;
+        self.rendering.zoom.stamp = Some(stamp);
+        self.rendering.zoom.image = image;
     }
 
     pub(super) fn zoom_surface(&self, cx: Option<&mut Context<Self>>) -> Div {
         let zoom = self.presentation.zoom;
         let mut root = div().size_full().relative().overflow_hidden();
-        if let Some(image) = &self.zoom.image {
+        if let Some(image) = &self.rendering.zoom.image {
             root = root.child(
                 img(image.clone())
                     .absolute()
@@ -279,6 +279,7 @@ impl Widget {
             );
             if field {
                 let focus = self
+                    .input
                     .fields
                     .focus
                     .as_ref()

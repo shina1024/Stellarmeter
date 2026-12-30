@@ -1,6 +1,7 @@
 mod containment;
 mod context;
 mod layout;
+mod schedule;
 use crate::{
     ini::{Ini, Options},
     layer::Layer,
@@ -11,10 +12,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub use context::ContextEntry;
+use schedule::Schedule;
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
+use stellarmeter_policy::Permissions;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Visibility {
@@ -41,12 +44,7 @@ pub struct Skin {
     pub initialized: bool,
     pub focused: Option<usize>,
     pub(crate) hovered: bool,
-    pub update: Option<Duration>,
-    pub invisible_update: Option<Duration>,
-    pub visibility: Visibility,
-    pub force_visible: bool,
-    skipped_updates: u64,
-    last_update: Option<Instant>,
+    pub schedule: Schedule,
     pub transition_update: u32,
     pub background: Option<PathBuf>,
     pub background_tile: bool,
@@ -68,35 +66,45 @@ pub struct Skin {
 }
 
 impl Skin {
+    #[cfg(test)]
     pub fn load(path: &Path) -> Result<Self> {
-        Self::load_in(path, None)
+        Self::load_with(path, Permissions::default())
     }
 
-    pub fn load_in(path: &Path, library: Option<&Path>) -> Result<Self> {
+    pub fn load_with(path: &Path, permissions: Permissions) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let ini = Ini::load(&path, library)?;
+        let ini = Ini::load(&path, None)?;
         let root = path.parent().context("missing skin directory")?;
-        Self::from_ini(ini, root)
+        Self::build(ini, root, false, permissions)
     }
-    pub(crate) fn prepare_window(path: &Path, library: Option<&Path>) -> Result<Self> {
+    pub(crate) fn prepare_window(
+        path: &Path,
+        library: Option<&Path>,
+        permissions: Permissions,
+    ) -> Result<Self> {
         let ini = Ini::load(path, library)?;
         let root = path.parent().context("missing skin directory")?;
-        Self::build(ini, root, true)
+        Self::build(ini, root, true, permissions)
     }
 
+    #[cfg(test)]
     pub(crate) fn from_ini(ini: Ini, root: &Path) -> Result<Self> {
-        Self::build(ini, root, false)
+        Self::build(ini, root, false, Permissions::default())
     }
 
-    fn build(mut ini: Ini, root: &Path, defer_native: bool) -> Result<Self> {
+    fn build(
+        mut ini: Ini,
+        root: &Path,
+        defer_native: bool,
+        permissions: Permissions,
+    ) -> Result<Self> {
         ini.section_mut("rainmeter");
         let config = context::resolve_config(&ini)?;
         crate::input::validate_cursor_name(&config, "Rainmeter");
         let mouse_actions = MouseActions::new(&config);
         let drag_groups = parse_drag_groups(config.get("draggroup").map(String::as_str));
         let selected_color = parse_selected_color(&config, crate::config::selected_color())?;
-        let (update, invisible_update) =
-            parse_update(config.get("update").map(String::as_str).unwrap_or("1000"))?;
+        let schedule = Schedule::parse(config.get("update").map(String::as_str).unwrap_or("1000"))?;
         let transition_update = config
             .get("transitionupdate")
             .map_or(Ok(100.), |value| crate::formula::number(value))?
@@ -139,24 +147,15 @@ impl Skin {
             }
         }
         ensure!(!ini.meters.is_empty(), "empty skin");
-        let (measures, ready) = if defer_native {
-            let mut measures = Measures::prepare(&ini);
-            let ready = measures.read_entries(&ini, true)?;
-            (measures, ready)
-        } else {
-            (Measures::parse(&ini)?, true)
-        };
+        let mut measures = Measures::prepare(&ini, permissions);
+        measures.background_updates = defer_native;
+        let ready = measures.read_entries(&ini, defer_native)?;
         let mut skin = Self {
             frame,
             initialized: false,
             focused: None,
             hovered: false,
-            update,
-            invisible_update,
-            visibility: Visibility::Unknown,
-            force_visible: false,
-            skipped_updates: 0,
-            last_update: None,
+            schedule,
             transition_update,
             background,
             background_tile,
@@ -251,60 +250,29 @@ impl Skin {
         now: Instant,
         measure: Option<&crate::measure::TextMeasure<'_>>,
     ) -> Result<Option<crate::runtime::Effects>> {
-        if !self.force_visible
-            && let Some(invisible) = self.invisible_update
-            && !self.visibility.visible()
-            && (invisible.is_zero()
-                || self
-                    .last_update
-                    .is_some_and(|last| now.saturating_duration_since(last) < invisible))
-        {
-            self.skipped_updates += 1;
+        if !self.schedule.due(now) {
             return Ok(None);
-        }
-        if self.invisible_update.is_some() {
-            self.last_update = Some(now);
         }
         self.tick_measured(clock, measure).map(Some)
     }
 
     pub fn set_visibility(&mut self, visibility: Visibility) -> VisibilityChange {
-        if self.force_visible && !visibility.visible() {
-            return VisibilityChange {
-                action: false,
-                resume: false,
-                shown: false,
-            };
-        }
-        let previous = self.visibility;
-        self.visibility = visibility;
-        self.ini.set_visible(visibility.visible());
-        VisibilityChange {
-            action: previous != Visibility::Unknown
-                && visibility != Visibility::Unknown
-                && previous != visibility,
-            resume: !previous.visible() && visibility.visible() && self.skipped_updates > 0,
-            shown: !previous.visible() && visibility.visible(),
-        }
+        let change = self.schedule.set_visibility(visibility);
+        self.ini.set_visible(self.schedule.visibility.visible());
+        change
     }
 
     pub fn force_visible_mode(&mut self) -> VisibilityChange {
-        if self.force_visible {
-            return VisibilityChange {
-                action: false,
-                resume: false,
-                shown: false,
-            };
-        }
-        self.force_visible = true;
-        self.set_visibility(Visibility::Visible)
+        let change = self.schedule.force_visible_mode();
+        self.ini.set_visible(true);
+        change
     }
 
     pub(crate) fn advance_skipped(&mut self) {
-        if self.skipped_updates == 0 {
+        if self.schedule.skipped_updates == 0 {
             return;
         }
-        let skipped = std::mem::take(&mut self.skipped_updates);
+        let skipped = std::mem::take(&mut self.schedule.skipped_updates);
         for section in self
             .layers
             .iter_mut()
@@ -350,36 +318,6 @@ fn parse_selected_color(opts: &Options, default: u32) -> Result<u32> {
     Ok(crate::meter::color_value(value))
 }
 
-fn parse_update(raw: &str) -> Result<(Option<Duration>, Option<Duration>)> {
-    let delimiter = raw.match_indices('|').find_map(|(index, _)| {
-        let rest = raw[index + 1..].trim_start();
-        rest.get(.."invisible".len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("invisible"))
-            .then_some(index)
-    });
-    let (update, invisible) = match delimiter {
-        Some(index) => (&raw[..index], Some(&raw[index + 1..])),
-        None => (raw, None),
-    };
-    let value = crate::formula::number(update.trim()).context("Invalid Update")?;
-    let update = (value >= 0.).then(|| Duration::from_millis(value.max(16.) as u64));
-    let invisible = invisible
-        .map(|rest| -> Result<Duration> {
-            let rest = rest.trim_start();
-            let tail = rest
-                .get("invisible".len()..)
-                .filter(|_| {
-                    rest.get(.."invisible".len())
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("invisible"))
-                })
-                .context("Invalid Update: expected Invisible")?;
-            let value = crate::formula::number(tail.trim()).context("Invalid Invisible update")?;
-            Ok(Duration::from_millis(value.max(0.) as u64))
-        })
-        .transpose()?;
-    Ok((update, invisible))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,6 +327,7 @@ mod tests {
     };
     use anyhow::bail;
     use chrono::{Local, Locale, TimeZone};
+    use std::time::Duration;
 
     #[test]
     fn clock_uses_style_overrides_and_previous_meter_bounds() -> Result<()> {
@@ -495,15 +434,18 @@ mod tests {
             Skin::from_ini(ini, Path::new("."))
         };
         let skin = parse("1000 | Invisible (60*1000)")?;
-        assert_eq!(skin.update, Some(Duration::from_millis(1000)));
-        assert_eq!(skin.invisible_update, Some(Duration::from_millis(60000)));
+        assert_eq!(skin.schedule.interval, Some(Duration::from_millis(1000)));
+        assert_eq!(
+            skin.schedule.invisible_update,
+            Some(Duration::from_millis(60000))
+        );
         let skin = parse("-1")?;
-        assert!(skin.update.is_none());
-        assert!(skin.invisible_update.is_none());
+        assert!(skin.schedule.interval.is_none());
+        assert!(skin.schedule.invisible_update.is_none());
         let skin = parse("1000 | Invisible 0")?;
-        assert_eq!(skin.invisible_update, Some(Duration::ZERO));
+        assert_eq!(skin.schedule.invisible_update, Some(Duration::ZERO));
         let skin = parse("(1000|2000)")?;
-        assert_eq!(skin.update, Some(Duration::from_millis(2040)));
+        assert_eq!(skin.schedule.interval, Some(Duration::from_millis(2040)));
         assert!(parse("1000 | Visible 500").is_err());
         assert!(parse("1000 | Invisible").is_err());
         Ok(())

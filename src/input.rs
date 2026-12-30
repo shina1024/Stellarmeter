@@ -472,10 +472,10 @@ impl Widget {
         if self.closing {
             return;
         }
-        let enter_only = !self.file_drop.active;
-        self.file_drop.active = true;
-        self.file_drop.paths.clear();
-        self.file_drop.paths.extend_from_slice(paths);
+        let enter_only = !self.input.file_drop.active;
+        self.input.file_drop.active = true;
+        self.input.file_drop.paths.clear();
+        self.input.file_drop.paths.extend_from_slice(paths);
         let local = self.logical_point(position);
         let local = [f32::from(local.x), f32::from(local.y)];
         let screen = drop_screen(window, position);
@@ -514,15 +514,15 @@ impl Widget {
         cx: &mut Context<Self>,
     ) {
         clear_drop_effect(window);
-        if !self.file_drop.active {
+        if !self.input.file_drop.active {
             return;
         }
         if !cx.has_active_drag() {
             self.file_drop_exit(window, cx);
             return;
         }
-        let paths = std::mem::take(&mut self.file_drop.paths);
-        self.file_drop.active = false;
+        let paths = std::mem::take(&mut self.input.file_drop.paths);
+        self.input.file_drop.active = false;
         cx.stop_propagation();
         if self.closing {
             return;
@@ -551,11 +551,11 @@ impl Widget {
 
     pub(crate) fn file_drop_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         clear_drop_effect(window);
-        if !self.file_drop.active {
+        if !self.input.file_drop.active {
             return;
         }
-        let paths = std::mem::take(&mut self.file_drop.paths);
-        self.file_drop.active = false;
+        let paths = std::mem::take(&mut self.input.file_drop.paths);
+        self.input.file_drop.active = false;
         if self.closing {
             return;
         }
@@ -580,11 +580,11 @@ impl Widget {
 
     fn selection_mouse_down(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         if e.button == MouseButton::Left && e.modifiers.control && e.modifiers.alt {
-            self.selection_pending = true;
+            self.input.selection_pending = true;
             cx.stop_propagation();
             return true;
         }
-        self.selection_pending = false;
+        self.input.selection_pending = false;
         if !crate::desktop::selection::is_selected(cx, &self.path)
             && crate::desktop::selection::deselect_all(cx)
         {
@@ -600,19 +600,19 @@ impl Widget {
         cx: &mut Context<Self>,
     ) -> bool {
         if e.button == MouseButton::Left && e.modifiers.control && e.modifiers.alt {
-            self.selection_pending = false;
+            self.input.selection_pending = false;
             self.select_with_group(window, cx);
             cx.stop_propagation();
             return true;
         }
         if e.button == MouseButton::Left {
-            self.selection_pending = false;
+            self.input.selection_pending = false;
         }
         false
     }
 
     fn select_with_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor.is_some() {
+        if self.input.editor.is_some() {
             self.dismiss_editor(window, cx);
         }
         crate::desktop::selection::select_with_group(cx, &self.path, &self.skin.drag_groups);
@@ -639,18 +639,18 @@ impl Widget {
             return;
         }
         if e.modifiers.control && e.modifiers.alt {
-            self.selection_pending = true;
+            self.input.selection_pending = true;
             return;
         }
-        self.selection_pending = false;
+        self.input.selection_pending = false;
         let Ok(hwnd) = crate::desktop::handle(window) else {
             return;
         };
-        self.selection_drag = crate::desktop::selection::Drag::begin(cx, hwnd.0 as isize);
+        self.input.selection_drag = crate::desktop::selection::Drag::begin(cx, hwnd.0 as isize);
     }
 
     fn finish_selection_drag(&mut self, cx: &mut Context<Self>) {
-        if let Some(drag) = self.selection_drag.take() {
+        if let Some(drag) = self.input.selection_drag.take() {
             drag.update();
             crate::desktop::selection::persist(cx);
             cx.notify();
@@ -667,7 +667,7 @@ impl Widget {
             self.finish_selection_drag(cx);
             return;
         }
-        if let Some(drag) = &self.selection_drag
+        if let Some(drag) = &self.input.selection_drag
             && drag.update()
         {
             cx.notify();
@@ -682,11 +682,11 @@ impl Widget {
     ) {
         if e.button == MouseButton::Left {
             if e.modifiers.control && e.modifiers.alt {
-                self.selection_pending = false;
-                self.selection_drag = None;
+                self.input.selection_pending = false;
+                self.input.selection_drag = None;
                 self.deselect_self(cx);
             } else {
-                self.selection_pending = false;
+                self.input.selection_pending = false;
                 self.finish_selection_drag(cx);
             }
         } else if e.button == MouseButton::Right {

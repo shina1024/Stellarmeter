@@ -179,8 +179,8 @@ Text=ok
         clock(),
     )?;
     assert!(matches!(
-        effects.timers.as_slice(),
-        [Request::Execute { list, .. }] if list.index == 1
+        effects.commands.as_slice(),
+        [crate::runtime::Effect::Timer(Request::Execute { list, .. })] if list.index == 1
     ));
     assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
@@ -238,11 +238,11 @@ Text=ok
         clock(),
     )?;
     assert!(matches!(
-        effects.timers.as_slice(),
+        effects.commands.as_slice(),
         [
-            Request::Execute { list: first, .. },
-            Request::Stop(second),
-            Request::Execute { list: third, .. },
+            crate::runtime::Effect::Timer(Request::Execute { list: first, .. }),
+            crate::runtime::Effect::Timer(Request::Stop(second)),
+            crate::runtime::Effect::Timer(Request::Execute { list: third, .. }),
         ] if first.index == 1 && second.index == 1 && third.index == 1
     ));
     assert_eq!(skin.ini.variable("after"), Some("yes"));
@@ -270,13 +270,13 @@ OnUpdateAction=[!SetVariable Value 1][!Delay 5][!SetVariable Value 2][!Delay 50]
     assert_eq!(skin.ini.variable("value"), Some("1"));
     assert_eq!(skin.ini.variable("done"), Some("1"));
     let [
-        Request::After {
+        crate::runtime::Effect::Timer(Request::After {
             section,
             delay,
             action,
             ..
-        },
-    ] = effects.timers.as_slice()
+        }),
+    ] = effects.commands.as_slice()
     else {
         bail!("expected delay")
     };
@@ -285,13 +285,13 @@ OnUpdateAction=[!SetVariable Value 1][!Delay 5][!SetVariable Value 2][!Delay 50]
     let effects = skin.execute(action, section, clock())?;
     assert_eq!(skin.ini.variable("value"), Some("2"));
     let [
-        Request::After {
+        crate::runtime::Effect::Timer(Request::After {
             section,
             delay,
             action,
             ..
-        },
-    ] = effects.timers.as_slice()
+        }),
+    ] = effects.commands.as_slice()
     else {
         bail!("expected another delay")
     };
@@ -304,8 +304,11 @@ OnUpdateAction=[!SetVariable Value 1][!Delay 5][!SetVariable Value 2][!Delay 50]
         clock(),
     )?;
     assert!(matches!(
-        effects.timers.as_slice(),
-        [Request::Stop(_), Request::Execute { .. }]
+        effects.commands.as_slice(),
+        [
+            crate::runtime::Effect::Timer(Request::Stop(_)),
+            crate::runtime::Effect::Timer(Request::Execute { .. })
+        ]
     ));
     Ok(())
 }
@@ -317,7 +320,7 @@ fn a_terminal_delay_cannot_take_its_callers_commands() -> Result<()> {
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     let result = skin.execute("[!Update][!SetVariable State ready]", "label", clock())?;
-    assert!(result.timers.is_empty());
+    assert!(result.commands.is_empty());
     assert_eq!(skin.ini.variable("state"), Some("ready"));
     Ok(())
 }

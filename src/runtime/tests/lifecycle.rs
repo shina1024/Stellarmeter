@@ -12,7 +12,17 @@ fn startup_writes_are_applied_before_the_requested_refresh() -> Result<()> {
     let mut skin = Skin::load(&path)?;
     let effects = skin.tick(morning())?;
     assert!(effects.refresh);
-    crate::persist::save(&skin.ini, effects.writes);
+    crate::persist::save(
+        &skin.ini,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                crate::runtime::Effect::Write(change) => change,
+                _ => panic!("expected write"),
+            })
+            .collect(),
+    );
     let mut reloaded = Skin::load(&path)?;
     assert!(!reloaded.tick(morning())?.refresh);
     assert_eq!(layer(&reloaded, "label").text, "1");
@@ -49,8 +59,30 @@ OnDismissAction=[!SetVariable Dismissed "[$Input]"]"#,
     let effects = skin.window_event(WindowEvent::Close, morning())?;
     assert_eq!(skin.ini.variable("closed"), Some("hello"));
     assert!(
-        matches!(effects.host.as_slice(),[HostAction::Send(Target::Name(name),_)] if name=="Other")
+        matches!(effects.commands.as_slice(), [Effect::Host(HostAction::Send(Target::Name(name),_))] if name=="Other")
     );
+    Ok(())
+}
+
+#[test]
+fn startup_defers_audio_and_preserves_interleaved_effects() -> Result<()> {
+    let mut skin = Skin::from_ini(Ini::parse(br#"[Rainmeter]
+OnRefreshAction=[!SetClip first][!Audio:SetVolume Speaker +0][!Move 4 9][!SetClip last][PlayStop][!CommandMeasure Speaker "ChangeVolume 0"]
+[Speaker]
+Measure=Audio
+[Label]
+Meter=String
+Text=test"#)?, Path::new("."))?;
+    let effects = skin.tick(morning())?;
+    use crate::measure::{AudioAction, MediaCommand};
+    assert!(matches!(effects.commands.as_slice(), [
+        Effect::Clipboard(first),
+        Effect::Media(MediaCommand::Audio(_, AudioAction::SetVolume { relative: true, value: 0, .. })),
+        Effect::Window(crate::bang::WindowAction::Move(4, 9)),
+        Effect::Clipboard(last),
+        Effect::Sound(crate::desktop::sound::Command::Stop),
+        Effect::Media(MediaCommand::Measure(_, action))
+    ] if first == "first" && last == "last" && action == "ChangeVolume 0"));
     Ok(())
 }
 
@@ -58,9 +90,12 @@ OnDismissAction=[!SetVariable Dismissed "[$Input]"]"#,
 fn quit_targets_application_and_deactivate_targets_only_the_current_skin() -> Result<()> {
     let mut skin = example()?;
     let quit = skin.execute("[!Quit]", "panel", morning())?;
-    assert!(matches!(quit.host.as_slice(), [HostAction::Quit]));
+    assert!(matches!(
+        quit.commands.as_slice(),
+        [Effect::Host(HostAction::Quit)]
+    ));
     let deactivate = skin.execute("[!DeactivateConfig]", "panel", morning())?;
-    assert!(deactivate.close && deactivate.host.is_empty());
+    assert!(deactivate.close && deactivate.commands.is_empty());
     Ok(())
 }
 #[test]
@@ -76,7 +111,7 @@ Text=Status"#,
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    assert!(skin.update.is_none());
+    assert!(skin.schedule.interval.is_none());
     assert!(skin.ini.variable("state").is_none());
     skin.window_event(WindowEvent::Wake, morning())?;
     assert_eq!(skin.ini.variable("state"), Some("awake"));

@@ -14,7 +14,7 @@ pub fn bind(
                 return;
             }
             if this.skin.focused == Some(index)
-                && this.fields.dragging
+                && this.input.fields.dragging
                 && e.pressed_button == Some(MouseButton::Left)
             {
                 this.field_point(e.position, true, window, cx);
@@ -25,7 +25,7 @@ pub fn bind(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
                 if !cx.has_active_drag() {
-                    this.fields.dragging = false;
+                    this.input.fields.dragging = false;
                 }
             }),
         )
@@ -33,7 +33,7 @@ pub fn bind(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
                 if !cx.has_active_drag() {
-                    this.fields.dragging = false;
+                    this.input.fields.dragging = false;
                 }
             }),
         )
@@ -71,7 +71,7 @@ impl Widget {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.fields.dragging = false;
+        self.input.fields.dragging = false;
         if self.skin.focused != Some(index) {
             self.place_field_caret(index, position, false);
             let name = self.skin.layers[index].section.name.clone();
@@ -89,7 +89,7 @@ impl Widget {
         if cx.has_active_drag() {
             return;
         }
-        self.fields.dragging = false;
+        self.input.fields.dragging = false;
         if e.click_count == 3 {
             if let Some(field) = self.active_field()
                 && let Some(layout) = self.field_layout()
@@ -117,7 +117,7 @@ impl Widget {
             }
         } else {
             self.field_point(e.position, e.modifiers.shift, window, cx);
-            self.fields.dragging = true;
+            self.input.fields.dragging = true;
         }
     }
 

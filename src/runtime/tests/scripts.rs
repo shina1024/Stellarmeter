@@ -551,7 +551,7 @@ function Update() return 0 end
     let written = fs::read_to_string(&state)?;
     assert!(written.contains("Written=immediate"));
     assert!(written.contains("Written2=immediate2"));
-    assert!(!effects.writes.is_empty());
+    assert!(!effects.commands.is_empty());
 
     let (dir, mut blocked) = files(source, "")?;
     let state = dir.path().join("state.inc");
@@ -1295,13 +1295,15 @@ function Update() return 0 end
     assert_eq!(skin.ini.variable("aftermove"), Some("120,-6"));
     assert!(
         effects
-            .window
-            .contains(&crate::bang::WindowAction::Move(120, -6))
+            .commands
+            .iter()
+            .any(|e| matches!(e, Effect::Window(crate::bang::WindowAction::Move(120, -6))))
     );
     assert!(
         effects
-            .window
-            .contains(&crate::bang::WindowAction::Fade(255, 100))
+            .commands
+            .iter()
+            .any(|e| matches!(e, Effect::Window(crate::bang::WindowAction::Fade(255, 100))))
     );
     Ok(())
 }

@@ -8,6 +8,7 @@ mod debug;
 mod desktop;
 mod displays;
 mod editor;
+mod effect;
 mod fetch;
 mod fonts;
 mod formula;
@@ -44,7 +45,7 @@ use anyhow::Result;
 use chrono::{Local, Locale};
 use gpui::{Context, *};
 use skin::Skin;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 struct Widget {
     skin: Skin,
@@ -52,26 +53,34 @@ struct Widget {
     active: bool,
     path: PathBuf,
     locale: Locale,
-    background: Option<background::Background>,
-    textures: view::Textures,
-    composites: view::Composites,
-    zoom: view::Zoom,
+    rendering: RenderState,
+    input: InputState,
+    jobs: fetch::BackgroundJobs,
     timer: Option<Task<()>>,
     hotkeys: Option<Task<()>>,
     timers: timer::Timers,
     flags: cli::Flags,
     presentation: desktop::Presentation,
+    focus: Option<FocusHandle>,
+}
+
+#[derive(Default)]
+struct RenderState {
+    background: Option<background::Background>,
+    textures: view::Textures,
+    composites: view::Composites,
+    zoom: view::Zoom,
+}
+
+#[derive(Default)]
+struct InputState {
     selection_drag: Option<desktop::selection::Drag>,
     selection_pending: bool,
-    focus: Option<FocusHandle>,
     tooltips: desktop::Tooltips,
     mouse_capture: Option<input::ActiveMouseCapture>,
     file_drop: input::FileDropState,
     editor: Option<editor::Session>,
     fields: textedit::Fields,
-    jobs: std::collections::HashMap<String, (Arc<measure::Request>, Task<()>)>,
-    pings: std::collections::HashMap<String, (Arc<measure::PingJob>, Task<()>)>,
-    runs: std::collections::HashMap<String, (Arc<measure::RunJob>, Task<()>)>,
 }
 
 impl Widget {
@@ -89,7 +98,7 @@ impl Widget {
         let clock = self.clock();
         self.skin
             .measures
-            .sample_clipboard(self.flags.allow_clipboard, || {
+            .sample_clipboard(self.flags.permissions.allow_clipboard, || {
                 cx.read_from_clipboard().and_then(|item| item.text())
             });
         let result = {
@@ -136,7 +145,7 @@ impl Widget {
                 }
             })
         });
-        self.timer = self.skin.update.map(|interval| {
+        self.timer = self.skin.schedule.interval.map(|interval| {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(interval).await;
@@ -148,9 +157,21 @@ impl Widget {
         });
     }
 
+    fn reset_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.timer = None;
+        self.hotkeys = None;
+        self.timers.clear();
+        self.close_editor_silent(window, cx);
+        crate::input::clear_drop_effect(window);
+        self.input = InputState::default();
+        self.skin.measures.stop_runs();
+        self.jobs = fetch::BackgroundJobs::default();
+    }
+
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let zoom = self.presentation.zoom;
-        let mut skin = Skin::prepare_window(&self.path, self.skin.ini.library())?;
+        let mut skin =
+            Skin::prepare_window(&self.path, self.skin.ini.library(), self.flags.permissions)?;
         let area = desktop::bounds(window)?;
         skin.ini.set_zoom_factor(zoom);
         self.presentation.position_vars(area, &mut skin.ini);
@@ -158,12 +179,8 @@ impl Widget {
         skin.finish_loading()?;
         fonts::load(&mut skin, cx);
         skin.measures.counter = self.skin.measures.counter;
-        skin.measures.background_files = true;
-        skin.measures.allow_scripts(self.flags.allow_script);
-        skin.measures.allow_writes = self.flags.allow_write;
-        skin.measures.allow_web = self.flags.allow_web;
-        skin.measures.allow_launch = self.flags.allow_launch;
-        if self.flags.allow_clipboard {
+        skin.measures.warn_disabled_scripts();
+        if self.flags.permissions.allow_clipboard {
             skin.measures.restore_clipboard(&self.skin.measures);
             skin.measures.sample_clipboard(true, || {
                 cx.read_from_clipboard().and_then(|item| item.text())
@@ -192,21 +209,12 @@ impl Widget {
         let (width, height) = (skin.width * zoom, skin.height * zoom);
         raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
         window.resize(size(px(width), px(height)));
-        self.background = image;
-        self.close_editor_silent(window, cx);
-        self.fields = Default::default();
-        self.tooltips = Default::default();
-        self.mouse_capture = None;
-        crate::input::clear_drop_effect(window);
-        self.file_drop = Default::default();
-        self.skin.measures.stop_runs();
+        self.rendering.background = image;
+        self.reset_sessions(window, cx);
         self.skin = skin;
-        self.zoom = Default::default();
-        self.composites = Default::default();
-        self.jobs.clear();
-        self.pings.clear();
-        self.runs.clear();
-        self.timers.clear();
+        self.rendering.zoom = Default::default();
+        self.rendering.composites = Default::default();
+
         self.start_timer(window, cx);
         self.apply_effects(effects, window, cx);
         cx.notify();
@@ -252,7 +260,7 @@ fn main() -> Result<()> {
     let _devices = view::Devices::current();
     match cli {
         cli::Command::Help => println!("{}", cli::USAGE),
-        cli::Command::Check(path) => check::run(&path)?,
+        cli::Command::Check(path, permissions) => check::run(&path, permissions)?,
         cli::Command::Manage(folder, flags) => {
             configure_software_rendering();
             run_app(flags, move |cx| {

@@ -251,7 +251,7 @@ impl Itunes {
         Ok(value)
     }
 
-    pub fn command(&mut self, action: &str) -> Result<()> {
+    pub fn command(&mut self, action: &str, allow_launch: bool) -> Result<()> {
         let command = if action.is_empty() {
             self.command
         } else {
@@ -263,7 +263,8 @@ impl Itunes {
         };
         let _com = Com::enter().ok();
         let Some(app) = cached_itunes_app() else {
-            if command == Command::Power
+            if allow_launch
+                && command == Command::Power
                 && let Some(app) = itunes_app()
                 && let Some(browser) = dispatch_property_dispatch(&app, "BrowserWindow")
             {
@@ -550,7 +551,7 @@ mod tests {
     #[test]
     fn invalid_command_logs_use_the_measure_name_as_source() -> Result<()> {
         let mut itunes = Itunes::parse(&Options::default(), "itunes-source-test")?;
-        itunes.command("bogus")?;
+        itunes.command("bogus", false)?;
         assert!(
             crate::debug::test_log_entries()
                 .iter()

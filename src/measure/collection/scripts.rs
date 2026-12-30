@@ -15,9 +15,13 @@ pub struct Initialized {
 }
 
 impl Measures {
+    #[cfg(test)]
     pub fn allow_scripts(&mut self, allow: bool) {
         self.scripts = allow;
-        if !allow
+    }
+
+    pub(crate) fn warn_disabled_scripts(&self) {
+        if !self.scripts
             && self
                 .entries
                 .iter()

@@ -1,5 +1,14 @@
 use super::*;
 
+fn file_action_path<'a>(effects: &'a Effects, expected: &str) -> &'a Path {
+    match (expected, effects.commands.as_slice()) {
+        ("Open", [Effect::Open(args)]) => Path::new(&args[0]),
+        ("Properties", [Effect::Properties(path)])
+        | ("ContextMenu", [Effect::ContextMenu(path)]) => Path::new(path),
+        _ => panic!("expected a single {expected} action"),
+    }
+}
+
 fn directory(extra: &str) -> Result<(TempDir, Skin)> {
     let mut config = format!(
         r#"
@@ -133,17 +142,20 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
     assert_eq!(Path::new(values["path"].text.as_deref().unwrap()), path);
     for command in ["FollowPath", "Open"] {
         let effects = run(&mut skin, "name", command)?;
-        assert_eq!(Path::new(&effects.open[0][0]), path);
+        assert_eq!(file_action_path(&effects, "Open"), path);
     }
     let effects = run(&mut skin, "name", "Properties")?;
-    assert_eq!(Path::new(&effects.properties[0]), path);
+    assert_eq!(file_action_path(&effects, "Properties"), path);
     let effects = run(&mut skin, "name", "ContextMenu")?;
-    assert_eq!(Path::new(&effects.context_menus[0]), path);
+    assert_eq!(file_action_path(&effects, "ContextMenu"), path);
     let effects = run(&mut skin, "Main", "Properties")?;
-    assert_eq!(Path::new(&effects.properties[0]), dir.path().join("data"));
+    assert_eq!(
+        file_action_path(&effects, "Properties"),
+        dir.path().join("data")
+    );
     let effects = run(&mut skin, "Main", "ContextMenu")?;
     assert_eq!(
-        Path::new(&effects.context_menus[0]),
+        file_action_path(&effects, "ContextMenu"),
         dir.path().join("data")
     );
     let manual = dir.path().join("data/Some Folder/Some File.txt");
@@ -154,13 +166,13 @@ fn fileview_navigation_clamps_pages_and_preserves_absolute_indexes() -> Result<(
         "Main",
         &format!("Properties {}", manual.display()),
     )?;
-    assert_eq!(Path::new(&effects.properties[0]), manual);
+    assert_eq!(file_action_path(&effects, "Properties"), manual);
     let effects = run(
         &mut skin,
         "Main",
         &format!("ContextMenu {}", manual.display()),
     )?;
-    assert_eq!(Path::new(&effects.context_menus[0]), manual);
+    assert_eq!(file_action_path(&effects, "ContextMenu"), manual);
     Ok(())
 }
 
@@ -192,10 +204,10 @@ fn fileview_commands_run_while_parent_is_disabled_or_paused() -> Result<()> {
     for state in ["!DisableMeasure Main", "!PauseMeasure Main"] {
         skin.execute(state, "output", morning())?;
         let effects = run(&mut skin, "name", "Open")?;
-        assert_eq!(Path::new(&effects.open[0][0]), dir.path(), "{state}");
+        assert_eq!(file_action_path(&effects, "Open"), dir.path(), "{state}");
         let effects = run(&mut skin, "Main", "Properties")?;
         assert_eq!(
-            Path::new(&effects.properties[0]),
+            file_action_path(&effects, "Properties"),
             dir.path().join("data"),
             "{state}"
         );
@@ -208,7 +220,7 @@ fn fileview_follows_folders_and_refreshes_on_explicit_update() -> Result<()> {
     let (dir, mut skin) = directory("")?;
     skin.tick(morning())?;
     let effects = run(&mut skin, "Second", "FollowPath")?;
-    assert!(effects.open.is_empty());
+    assert!(effects.commands.is_empty());
     assert_eq!(layer(&skin, "output").text, "..|empty|..|log.csv");
     assert_eq!(counts(&skin), [2, 1, 9]);
     fs::write(dir.path().join("data/nested/new.txt"), "new")?;
@@ -230,11 +242,11 @@ fn fileview_commands_match_rainmeter_parent_child_and_unknown_rules() -> Result<
     skin.tick(morning())?;
     let parent = dir.path();
     let effects = run(&mut skin, "name", "Open")?;
-    assert_eq!(Path::new(&effects.open[0][0]), parent);
+    assert_eq!(file_action_path(&effects, "Open"), parent);
     let effects = run(&mut skin, "name", "Properties")?;
-    assert_eq!(Path::new(&effects.properties[0]), parent);
+    assert_eq!(file_action_path(&effects, "Properties"), parent);
     let effects = run(&mut skin, "name", "ContextMenu")?;
-    assert_eq!(Path::new(&effects.context_menus[0]), parent);
+    assert_eq!(file_action_path(&effects, "ContextMenu"), parent);
 
     for (measure, command) in [
         ("name", "Open extra"),
@@ -244,9 +256,7 @@ fn fileview_commands_match_rainmeter_parent_child_and_unknown_rules() -> Result<
         ("Main", "PreviousFolder extra"),
     ] {
         let effects = run(&mut skin, measure, command)?;
-        assert!(effects.open.is_empty(), "{command}");
-        assert!(effects.properties.is_empty(), "{command}");
-        assert!(effects.context_menus.is_empty(), "{command}");
+        assert!(effects.commands.is_empty(), "{command}");
         assert_eq!(
             layer(&skin, "output").text,
             "..|nested|..|alpha.txt",
@@ -348,7 +358,7 @@ DynamicVariables=1
 #[test]
 fn fileview_scan_publishes_finish_action_and_child_values_together() -> Result<()> {
     let (_dir, mut skin) = directory("ShowDotDot=0")?;
-    skin.measures.background_files = true;
+    skin.measures.background_updates = true;
     skin.tick(morning())?;
     assert_eq!(skin.ini.variable("finished"), None);
     let (name, job) = skin.measures.scans().pop().unwrap();

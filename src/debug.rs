@@ -982,7 +982,7 @@ fn active_skins(cx: &App) -> Vec<SkinInfo> {
                     width: widget.skin.width * zoom,
                     height: widget.skin.height * zoom,
                     zoom,
-                    update: widget.skin.update,
+                    update: widget.skin.schedule.interval,
                 }
             })
         })

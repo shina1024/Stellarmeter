@@ -84,7 +84,7 @@ MeasureName=Size
 Text=%1 bytes
 "#,
     )?;
-    skin.measures.background_files = true;
+    skin.measures.background_updates = true;
     skin.tick(morning())?;
     let (name, old) = skin.measures.scans().pop().unwrap();
     assert!(skin.measures.scans().is_empty());
@@ -160,7 +160,7 @@ DynamicVariables=1
 Text=[EmptySegments]|[Empty]
 "#,
     )?;
-    skin.measures.background_files = true;
+    skin.measures.background_updates = true;
     skin.tick(morning())?;
     let jobs = skin.measures.scans();
     assert_eq!(jobs.len(), 2);
@@ -221,7 +221,7 @@ MeasureName=Pick
     )?;
     let source = dir.path().join("data/nested/pic8.PNG");
     image::RgbaImage::new(18, 9).save(&source)?;
-    skin.measures.background_files = true;
+    skin.measures.background_updates = true;
     skin.tick(morning())?;
     assert_eq!(skin.measures.values["pick"].text.as_deref(), Some(""));
     let jobs = skin.measures.scans();

@@ -116,13 +116,13 @@ fn field_actions_capture_input_before_clear_and_delay_without_parsing_it_as_comm
     assert_eq!(skin.focused, None);
     assert!(entry(&mut skin).state.buffer.text.is_empty());
     let [
-        Request::After {
+        crate::runtime::Effect::Timer(Request::After {
             section,
             action,
             input,
             ..
-        },
-    ] = effects.timers.as_slice()
+        }),
+    ] = effects.commands.as_slice()
     else {
         anyhow::bail!("missing continuation")
     };

@@ -83,11 +83,12 @@ impl Widget {
     }
 
     pub fn images(&self) -> Vec<Arc<RenderImage>> {
-        self.background
+        self.rendering
+            .background
             .iter()
             .map(|background| &background.image)
-            .chain(self.composites.images())
-            .chain(self.zoom.images())
+            .chain(self.rendering.composites.images())
+            .chain(self.rendering.zoom.images())
             .chain(
                 self.skin
                     .layers
@@ -110,7 +111,7 @@ impl Widget {
 
     pub fn update_layout(&mut self, window: &mut Window) -> anyhow::Result<()> {
         if self.skin.layout(window)? {
-            self.background = crate::background::load(&self.skin)?;
+            self.rendering.background = crate::background::load(&self.skin)?;
             let (width, height) = self.window_dimensions();
             crate::raster::check_size(width.ceil() as u32, height.ceil() as u32)?;
             window.resize(size(px(width), px(height)));
@@ -221,7 +222,7 @@ impl Widget {
         }
         let mut root = div().size_full().relative().overflow_hidden();
         let mut first = 0;
-        if let Some((image, count)) = self.composites.base() {
+        if let Some((image, count)) = self.rendering.composites.base() {
             root = root.child(
                 img(image.clone())
                     .absolute()
@@ -234,7 +235,7 @@ impl Widget {
             first = count;
         } else {
             root = root.bg(paint(self.skin.fill));
-            if let Some(background) = &self.background {
+            if let Some(background) = &self.rendering.background {
                 root = root.child(img(background.image.clone()).absolute().top_0().left_0());
             }
             if let Some(skin_bevel) = self.skin.bevel {
@@ -256,7 +257,7 @@ impl Widget {
                 ));
             }
             if !state.children.is_empty() || meter.needs_texture() {
-                if let Some(texture) = self.composites.texture(index) {
+                if let Some(texture) = self.rendering.composites.texture(index) {
                     root = root.child(
                         img(texture.image.clone())
                             .absolute()
@@ -427,6 +428,7 @@ impl Widget {
                 );
                 if field {
                     let focus = self
+                        .input
                         .fields
                         .focus
                         .as_ref()
@@ -499,6 +501,7 @@ impl Render for Widget {
             eprintln!("Selection style: {error:#}");
         }
         if self
+            .input
             .tooltips
             .scale_changed(window.scale_factor() * self.presentation.zoom)
         {
@@ -510,7 +513,7 @@ impl Render for Widget {
         } else {
             self.prepare_zoom(window, cx);
         }
-        self.textures.sync(self.images(), window);
+        self.rendering.textures.sync(self.images(), window);
         let zoom = self.presentation.zoom;
         let regions = if selected {
             Vec::new()

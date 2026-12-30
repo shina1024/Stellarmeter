@@ -51,7 +51,7 @@ impl Widget {
 
     pub fn field_layout(&self) -> Option<&TextLayout> {
         let layer = self.skin.layers.get(self.skin.focused?)?;
-        self.fields.layouts.get(&layer.section.name)
+        self.input.fields.layouts.get(&layer.section.name)
     }
 
     pub fn field_command(
@@ -80,18 +80,18 @@ impl Widget {
             self.field_command("", TextEdit::Dismiss, window, cx);
             return;
         }
-        if self.fields.focus.as_ref().map(|f| f.index) == self.skin.focused {
+        if self.input.fields.focus.as_ref().map(|f| f.index) == self.skin.focused {
             return;
         }
-        self.fields.dragging = false;
-        if let Some(previous) = self.fields.focus.take()
+        self.input.fields.dragging = false;
+        if let Some(previous) = self.input.fields.focus.take()
             && previous.handle.is_focused(window)
         {
             window.blur(cx);
         }
         if let Some(index) = self.skin.focused {
             self.dismiss_editor(window, cx);
-            if self.editor.is_some() {
+            if self.input.editor.is_some() {
                 self.skin.focused = None;
                 return;
             }
@@ -106,7 +106,7 @@ impl Widget {
                 loop {
                     cx.background_executor().timer(wait).await;
                     let active = this.update_in(cx, |this, _, cx| {
-                        let Some(focus) = &mut this.fields.focus else {
+                        let Some(focus) = &mut this.input.fields.focus else {
                             return false;
                         };
                         if focus.index != index {
@@ -129,7 +129,7 @@ impl Widget {
             });
             window.activate_window();
             window.focus(&handle, cx);
-            self.fields.focus = Some(Focus {
+            self.input.fields.focus = Some(Focus {
                 index,
                 handle,
                 visible: true,
@@ -158,18 +158,24 @@ impl Widget {
                 let outer = [meter.x, meter.y, meter.w, meter.h];
                 let focused = self.skin.focused == Some(index);
                 if field.state.reveal
-                    && let Some(focus) = self.fields.focus.as_mut().filter(|f| f.index == index)
+                    && let Some(focus) = self
+                        .input
+                        .fields
+                        .focus
+                        .as_mut()
+                        .filter(|f| f.index == index)
                 {
                     focus.visible = true;
                     focus.restarted = Instant::now();
                 }
                 let caret_on = self
+                    .input
                     .fields
                     .focus
                     .as_ref()
                     .is_some_and(|f| f.index == index && f.visible);
                 field.focused_caret = focused.then_some(caret_on && !field.read_only);
-                if let Some(layout) = self.fields.layouts.get_mut(&layer.section.name)
+                if let Some(layout) = self.input.fields.layouts.get_mut(&layer.section.name)
                     && layout.revision == layer.revision
                     && layout.rect == rect
                     && layout.outer == outer
@@ -186,7 +192,8 @@ impl Widget {
                     layer.revision = layer.revision.wrapping_add(1);
                 }
                 layout.revision = layer.revision;
-                self.fields
+                self.input
+                    .fields
                     .layouts
                     .insert(layer.section.name.clone(), layout);
             }
@@ -195,7 +202,7 @@ impl Widget {
 
     pub fn field_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.skin.focused {
-            if let Some(focus) = &mut self.fields.focus {
+            if let Some(focus) = &mut self.input.fields.focus {
                 focus.visible = true;
                 focus.restarted = Instant::now();
             }

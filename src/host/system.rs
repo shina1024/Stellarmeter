@@ -97,7 +97,7 @@ fn refresh_visibility(cx: &mut App) {
             Some((
                 hwnd,
                 widget.presentation.on_desktop(),
-                widget.skin.force_visible,
+                widget.skin.schedule.force_visible,
             ))
         }) else {
             continue;

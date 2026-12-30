@@ -26,12 +26,12 @@ impl Widget {
                     cursor,
                     relative_to_skin,
                 } => {
-                    self.mouse_capture = None;
+                    self.input.mouse_capture = None;
                     let base = self.path.parent().unwrap_or_else(|| Path::new(""));
                     match crate::desktop::MouseCapture::new(overlay, &cursor, base) {
                         Ok(overlay) => {
                             let watched = Rc::clone(overlay.result());
-                            self.mouse_capture = Some(ActiveMouseCapture {
+                            self.input.mouse_capture = Some(ActiveMouseCapture {
                                 name,
                                 relative_to_skin,
                                 overlay,
@@ -43,11 +43,12 @@ impl Widget {
                 }
                 MouseCaptureCommand::Stop { name } => {
                     if self
+                        .input
                         .mouse_capture
                         .as_ref()
                         .is_some_and(|capture| capture.name.eq_ignore_ascii_case(&name))
                     {
-                        self.mouse_capture = None;
+                        self.input.mouse_capture = None;
                     }
                 }
             }
@@ -56,11 +57,12 @@ impl Widget {
 
     pub(crate) fn cancel_inactive_mouse_capture(&mut self) {
         if self
+            .input
             .mouse_capture
             .as_ref()
             .is_some_and(|capture| !self.skin.measures.mouse_measure_active(&capture.name))
         {
-            self.mouse_capture = None;
+            self.input.mouse_capture = None;
         }
     }
 
@@ -76,7 +78,7 @@ impl Widget {
                     .timer(Duration::from_millis(16))
                     .await;
                 let poll = this.update_in(cx, |widget, window, cx| {
-                    let Some(active) = widget.mouse_capture.as_ref() else {
+                    let Some(active) = widget.input.mouse_capture.as_ref() else {
                         return false;
                     };
                     if !Rc::ptr_eq(active.overlay.result(), &watched) {
@@ -85,7 +87,7 @@ impl Widget {
                     let Some(result) = watched.borrow_mut().take() else {
                         return true;
                     };
-                    let Some(active) = widget.mouse_capture.take() else {
+                    let Some(active) = widget.input.mouse_capture.take() else {
                         return false;
                     };
                     if let crate::desktop::CaptureResult::Click { button, x, y } = result

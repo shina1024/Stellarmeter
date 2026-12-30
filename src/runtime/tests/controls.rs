@@ -34,7 +34,7 @@ Text=%1/%2
     }
     assert_eq!(layer(&skin, "label").text, "two/one");
     let effects = skin.execute("!CommandMeasure Second Set", "label", morning())?;
-    assert_eq!(effects.clipboard.as_deref(), Some("one"));
+    assert!(matches!(effects.commands.as_slice(), [Effect::Clipboard(text)] if text == "one"));
     skin.execute("!CommandMeasure First Delete", "label", morning())?;
     let mut refreshed = load()?;
     refreshed.measures.restore_clipboard(&skin.measures);
@@ -66,18 +66,27 @@ Text=%1
 
     let effects = skin.execute("!SetUpdate 250", "label", morning())?;
     assert!(effects.restart_timer);
-    assert_eq!(skin.update, Some(Duration::from_millis(250)));
-    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+    assert_eq!(skin.schedule.interval, Some(Duration::from_millis(250)));
+    assert_eq!(
+        skin.schedule.invisible_update,
+        Some(Duration::from_millis(2000))
+    );
 
     let effects = skin.execute("!SetUpdate 0", "label", morning())?;
     assert!(effects.restart_timer);
-    assert_eq!(skin.update, Some(Duration::from_millis(16)));
-    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+    assert_eq!(skin.schedule.interval, Some(Duration::from_millis(16)));
+    assert_eq!(
+        skin.schedule.invisible_update,
+        Some(Duration::from_millis(2000))
+    );
 
     let effects = skin.execute("!SetUpdate -1", "label", morning())?;
     assert!(effects.restart_timer);
-    assert_eq!(skin.update, None);
-    assert_eq!(skin.invisible_update, Some(Duration::from_millis(2000)));
+    assert_eq!(skin.schedule.interval, None);
+    assert_eq!(
+        skin.schedule.invisible_update,
+        Some(Duration::from_millis(2000))
+    );
     Ok(())
 }
 
@@ -113,19 +122,19 @@ Text=%1
     );
 
     let effects = skin.execute("!ForceEnableVisibleMode", "label", morning())?;
-    let change = effects
-        .force_visible
-        .expect("expected force-visible visibility change");
+    let [Effect::Visibility(change)] = effects.commands.as_slice() else {
+        anyhow::bail!("missing visibility change")
+    };
     assert!(change.action && change.resume && change.shown);
-    assert!(skin.force_visible);
-    assert_eq!(skin.visibility, crate::skin::Visibility::Visible);
+    assert!(skin.schedule.force_visible);
+    assert_eq!(skin.schedule.visibility, crate::skin::Visibility::Visible);
     assert_eq!(skin.ini.variable("$skinvisible"), Some("1"));
     skin.window_event(WindowEvent::VisibilityChanged, morning())?;
     assert_eq!(skin.ini.variable("visibility"), Some("1"));
 
     let change = skin.set_visibility(crate::skin::Visibility::Hidden);
     assert!(!change.action && !change.resume && !change.shown);
-    assert_eq!(skin.visibility, crate::skin::Visibility::Visible);
+    assert_eq!(skin.schedule.visibility, crate::skin::Visibility::Visible);
     assert!(
         skin.tick_scheduled(morning(), start + Duration::from_millis(1000))?
             .is_some()
@@ -133,7 +142,7 @@ Text=%1
     assert_eq!(skin.measures.values["count"].value, 2.);
 
     let effects = skin.execute("!ForceEnableVisibleMode", "label", morning())?;
-    assert!(effects.force_visible.is_none());
+    assert!(effects.commands.is_empty());
     Ok(())
 }
 
@@ -155,7 +164,9 @@ LeftMouseUpAction=[!SetClip "#Greeting# world"]
     skin.tick(morning())?;
     let action = layer(&skin, "label").section.options["leftmouseupaction"].clone();
     let effects = skin.execute(&action, "label", morning())?;
-    assert_eq!(effects.clipboard.as_deref(), Some("hello world"));
+    assert!(
+        matches!(effects.commands.as_slice(), [Effect::Clipboard(text)] if text == "hello world")
+    );
     Ok(())
 }
 
@@ -177,7 +188,9 @@ Text=Label
         "label",
         morning(),
     )?;
-    let request = effects.wallpaper.expect("expected wallpaper request");
+    let [Effect::Wallpaper(request)] = effects.commands.as_slice() else {
+        anyhow::bail!("missing wallpaper")
+    };
     assert_eq!(
         request.file,
         std::path::PathBuf::from(r"C:\Images\wall.png")
@@ -198,12 +211,15 @@ fn log_bang_is_accepted_with_default_and_explicit_levels() -> Result<()> {
 fn skin_menu_bangs_emit_full_and_custom_menu_effects() -> Result<()> {
     let mut skin = example()?;
     let effects = skin.execute("!SkinMenu", "caption", morning())?;
-    assert_eq!(effects.context_menu, Some(crate::desktop::menu::Kind::Skin));
+    assert!(matches!(
+        effects.commands.as_slice(),
+        [Effect::SkinMenu(crate::desktop::menu::Kind::Skin)]
+    ));
     let effects = skin.execute("!SkinCustomMenu", "caption", morning())?;
-    assert_eq!(
-        effects.context_menu,
-        Some(crate::desktop::menu::Kind::Custom)
-    );
+    assert!(matches!(
+        effects.commands.as_slice(),
+        [Effect::SkinMenu(crate::desktop::menu::Kind::Custom)]
+    ));
     Ok(())
 }
 
@@ -211,9 +227,12 @@ fn skin_menu_bangs_emit_full_and_custom_menu_effects() -> Result<()> {
 fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
     let mut skin = example()?;
     let effects = skin.execute("!EditSkin", "caption", morning())?;
-    assert_eq!(effects.open.len(), 1);
+    assert_eq!(effects.commands.len(), 1);
     assert_eq!(
-        std::fs::canonicalize(&effects.open[0][0])?,
+        std::fs::canonicalize(match &effects.commands[0] {
+            Effect::Open(path) => &path[0],
+            _ => panic!("expected Open"),
+        })?,
         std::fs::canonicalize("examples/Day.ini")?
     );
 
@@ -238,9 +257,12 @@ fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
         r#"!Skin:Edit "Target" "target.INI""#,
     ] {
         let effects = skin.execute(action, "label", morning())?;
-        assert_eq!(effects.open.len(), 1);
+        assert_eq!(effects.commands.len(), 1);
         assert_eq!(
-            std::fs::canonicalize(&effects.open[0][0])?,
+            std::fs::canonicalize(match &effects.commands[0] {
+                Effect::Open(path) => &path[0],
+                _ => panic!("expected Open"),
+            })?,
             std::fs::canonicalize(target.join("Target.ini"))?
         );
     }
@@ -249,7 +271,7 @@ fn edit_skin_opens_current_and_resolved_config_files() -> Result<()> {
         "label",
         morning(),
     )?;
-    assert!(effects.open.is_empty());
+    assert!(effects.commands.is_empty());
     assert_eq!(skin.ini.variable("after"), Some("yes"));
     Ok(())
 }

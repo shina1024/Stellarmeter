@@ -1403,7 +1403,16 @@ mod tests {
              [Label]\nMeter=String\nW=200\nH=60\nText=[Api:CustomEcho(ready)]",
         )?;
         let path = directory.path().join(r"Skins\Test\Test.ini");
-        let mut widget = crate::Widget::load(path.clone(), Default::default())?;
+        let mut widget = crate::Widget::load(
+            path.clone(),
+            crate::cli::Flags {
+                permissions: stellarmeter_policy::Permissions {
+                    allow_plugins: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )?;
         widget.skin.ini.set_zoom_factor(1.5);
         widget.skin.ini.window_settings = Some(WindowSettings {
             zoom: 1.5,
@@ -1708,7 +1717,13 @@ mod tests {
              Text=Echo=[Api:CustomEcho(hello, \"two words\")] Old=[Old:OldCustom(value)] Missing=[Api:Missing()] Null=[Api:CustomNull()] Blocked=[Api:Update()]\n",
         )?;
         set_test_plugin_dir(PathBuf::from(env!("OUT_DIR")));
-        let mut skin = crate::skin::Skin::load(&path)?;
+        let mut skin = crate::skin::Skin::load_with(
+            &path,
+            stellarmeter_policy::Permissions {
+                allow_plugins: true,
+                ..Default::default()
+            },
+        )?;
         skin.tick(clock())?;
         let label = skin
             .layers
@@ -1791,7 +1806,13 @@ mod tests {
             windows::Win32::Foundation::HWND(0x1234usize as *mut c_void),
             &Ini::load(&path, None)?,
         );
-        let mut skin = crate::skin::Skin::load(&path)?;
+        let mut skin = crate::skin::Skin::load_with(
+            &path,
+            stellarmeter_policy::Permissions {
+                allow_plugins: true,
+                ..Default::default()
+            },
+        )?;
         skin.tick(clock())?;
         let label = skin
             .layers

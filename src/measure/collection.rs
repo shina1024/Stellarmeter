@@ -1,8 +1,14 @@
 mod audio;
+mod commands;
+mod inherit;
+pub(crate) use commands::{CommandContext, Outcome};
+mod media;
+mod playback;
+pub use media::MediaCommand;
 mod clipboard;
 mod dragdrop;
 mod files;
-pub use files::FileCommand;
+use files::FileCommand;
 mod ping;
 mod run;
 mod scripts;
@@ -21,6 +27,7 @@ use chrono::{DateTime, Local, Locale};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
+use stellarmeter_policy::Permissions;
 
 #[derive(Clone, Copy)]
 pub struct Clock {
@@ -43,7 +50,8 @@ pub struct Measures {
     plugins: HashMap<String, PluginHandle>,
     scripts: bool,
     last_clip: Option<String>,
-    pub background_files: bool,
+    allow_plugins: bool,
+    pub background_updates: bool,
     pub allow_writes: bool,
     pub allow_web: bool,
     pub allow_launch: bool,
@@ -80,13 +88,20 @@ impl Measure {
 }
 
 impl Measures {
+    #[cfg(test)]
     pub fn parse(ini: &Ini) -> Result<Self> {
-        let mut measures = Self::prepare(ini);
+        let mut measures = Self::prepare(
+            ini,
+            Permissions {
+                allow_plugins: true,
+                ..Permissions::default()
+            },
+        );
         measures.read_entries(ini, false)?;
         Ok(measures)
     }
 
-    pub(crate) fn prepare(ini: &Ini) -> Self {
+    pub(crate) fn prepare(ini: &Ini, permissions: Permissions) -> Self {
         let plugins = ini
             .sections
             .iter()
@@ -107,12 +122,13 @@ impl Measures {
         Self {
             entries: Vec::new(),
             plugins,
-            scripts: false,
+            scripts: permissions.allow_script,
+            allow_plugins: permissions.allow_plugins,
             last_clip: None,
-            background_files: false,
-            allow_writes: false,
-            allow_web: false,
-            allow_launch: false,
+            background_updates: false,
+            allow_writes: permissions.allow_write,
+            allow_web: permissions.allow_web,
+            allow_launch: permissions.allow_launch,
             values,
             counter: 0,
         }
@@ -139,8 +155,8 @@ impl Measures {
                 Section::new_with_custom(ini, name, &self.values, Some(&resolver))
             }
             .with_context(|| format!("[{name}]"))?;
-            let mut measure =
-                Measure::parse_in(&section.options, name).with_context(|| format!("[{name}]"))?;
+            let mut measure = Measure::parse_for(&section.options, name, self.allow_plugins)
+                .with_context(|| format!("[{name}]"))?;
             if let Source::UDisk(disks) = &mut measure.source
                 && let Some(parent) = disks.parent_name().map(str::to_owned)
             {
@@ -674,76 +690,27 @@ impl Measures {
                     None
                 };
                 let updated = section.update(ini, &self.values, Some(&resolver), |options| {
-                    Measure::parse_in(options, &section_name)
+                    Measure::parse_for(options, &section_name, self.allow_plugins)
                 })?;
                 commands.extend(resolver.take_commands());
                 (updated, dynamic)
             };
             if let Some(mut new) = updated {
-                new.events.inherit(&measure.events);
-                new.average.inherit(&mut measure.average);
-                match (&mut new.source, &mut measure.source) {
-                    (Source::Input(next), Source::Input(previous))
-                    | (Source::Clipboard(next), Source::Clipboard(previous)) => {
-                        *next = std::mem::take(previous)
-                    }
-                    (Source::AdvancedCPU(next), Source::AdvancedCPU(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::Audio(next), Source::Audio(previous)) => next.inherit(previous),
-                    (Source::AudioLevel(next), Source::AudioLevel(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::Cpu(next), Source::Cpu(previous)) => next.inherit(previous),
-                    (Source::Calc(next), Source::Calc(previous)) => next.inherit(previous),
-                    (Source::Loop(next), Source::Loop(previous))
-                        if new.invert == measure.invert =>
-                    {
-                        next.inherit(previous)
-                    }
-                    (Source::Script(next), Source::Script(previous)) => next.inherit(previous),
-                    (Source::Web(next), Source::Web(previous)) => next.inherit(previous),
-                    (Source::WebNowPlaying(next), Source::WebNowPlaying(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::Gpmdp(next), Source::Gpmdp(previous)) => next.inherit(previous),
-                    (Source::Ping(next), Source::Ping(previous)) => next.inherit(previous),
-                    (Source::PerfMon(next), Source::PerfMon(previous)) => next.inherit(previous),
-                    (Source::NowPlaying(next), Source::NowPlaying(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::Plugin(next), Source::Plugin(previous)) => {
-                        let resolver = MeasureResolver::split(
-                            &self.plugins,
-                            ini,
-                            &self.values,
-                            ScriptAccess {
-                                scripts: self.scripts,
-                                allow_writes: self.allow_writes,
-                                text_measure,
-                            },
-                            &*before,
-                            None,
-                            &*after,
-                        );
-                        next.inherit(previous, ini, &self.values, Some(&resolver));
-                        commands.extend(resolver.take_commands());
-                    }
-                    (Source::WifiStatus(next), Source::WifiStatus(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::UDisk(next), Source::UDisk(previous)) => next.inherit(previous),
-                    (Source::RunCommand(next), Source::RunCommand(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::Mouse(next), Source::Mouse(previous)) => next.inherit(previous),
-                    (Source::HotKey(next), Source::HotKey(previous)) => next.inherit(previous),
-                    (Source::CursorColor(next), Source::CursorColor(previous)) => {
-                        next.inherit(previous)
-                    }
-                    (Source::DragDrop(next), Source::DragDrop(previous)) => next.inherit(previous),
-                    _ => {}
-                }
+                let resolver = MeasureResolver::split(
+                    &self.plugins,
+                    ini,
+                    &self.values,
+                    ScriptAccess {
+                        scripts: self.scripts,
+                        allow_writes: self.allow_writes,
+                        text_measure,
+                    },
+                    &*before,
+                    None,
+                    &*after,
+                );
+                new.inherit(measure, &resolver);
+                commands.extend(resolver.take_commands());
                 let key = section_name.to_ascii_lowercase();
                 if let Source::NowPlaying(next) = &mut new.source {
                     if let Some(kind) = next.direct_kind() {
@@ -857,7 +824,7 @@ impl Measures {
                     file.enable_icon_export(ini, &section.options)
                         .with_context(|| format!("[{}] IconPath", section.name))?;
                 }
-                file.update(ini, self.background_files)
+                file.update(ini, self.background_updates)
                     .with_context(|| format!("[{}]", section.name))?;
                 if file.pending()
                     || file.parent().is_some_and(|name| {
@@ -871,6 +838,12 @@ impl Measures {
                     }
                     continue;
                 }
+            }
+            if self.background_updates
+                && let Source::NowPlaying(player) = &mut measure.source
+            {
+                player.due = true;
+                continue;
             }
             let pending_change = match &mut measure.source {
                 Source::CursorColor(color) => {
@@ -976,12 +949,6 @@ impl Measures {
             .insert(name.into(), measure.reading(number, 1., Some(value))?);
         Ok(())
     }
-    pub fn is_input(&self, name: &str) -> bool {
-        self.entries
-            .iter()
-            .any(|(s, m)| s.name == name && matches!(m.source, Source::Input(_)))
-    }
-
     pub fn contains(&self, name: &str) -> bool {
         self.entries
             .iter()
@@ -1113,71 +1080,6 @@ impl Measures {
             return Ok(Some(Vec::new()));
         };
         Ok(Some(vec![window.send_request(message, wparam, lparam)]))
-    }
-
-    pub fn nowplaying_command(&mut self, name: &str, action: &str) -> Result<bool> {
-        let allow_launch = self.allow_launch;
-        let Some((_, measure)) = self
-            .entries
-            .iter_mut()
-            .find(|(section, _)| section.name == name)
-        else {
-            return Ok(false);
-        };
-        if let Source::Gpmdp(player) = &mut measure.source {
-            player.command(action, self.allow_web)?;
-            return Ok(true);
-        }
-        if let Source::WebNowPlaying(player) = &mut measure.source {
-            player.command(action, self.allow_web)?;
-            return Ok(true);
-        }
-        if let Source::Itunes(itunes) = &mut measure.source {
-            itunes.command(action)?;
-            return Ok(true);
-        }
-        let Source::NowPlaying(nowplaying) = &mut measure.source else {
-            return Ok(false);
-        };
-        nowplaying.command(action, allow_launch)?;
-        Ok(true)
-    }
-
-    pub fn nowplaying_bang_command(&mut self, name: &str, action: &str) -> Result<bool> {
-        let allow_launch = self.allow_launch;
-        let Some((_, measure)) = self
-            .entries
-            .iter_mut()
-            .find(|(section, _)| section.name == name)
-        else {
-            return Ok(false);
-        };
-        let Source::NowPlaying(nowplaying) = &mut measure.source else {
-            crate::debug::push_log(
-                "Error",
-                name.to_owned(),
-                format!("Invalid bang for [{name}]"),
-            );
-            return Ok(true);
-        };
-        nowplaying.bang_command(action, allow_launch)?;
-        Ok(true)
-    }
-
-    pub fn nowplaying_bang_group(&mut self, group: &str, action: &str) -> Result<()> {
-        let target = crate::section::Target::Group(group.to_owned());
-        let names: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(section, measure)| {
-                section.matches(&target) && matches!(measure.source, Source::NowPlaying(_))
-            })
-            .map(|(section, _)| section.name.clone())
-            .collect();
-        for name in names {
-            self.nowplaying_bang_command(&name, action)?;
-        }
-        Ok(())
     }
 
     pub fn measure_bang_group_names(

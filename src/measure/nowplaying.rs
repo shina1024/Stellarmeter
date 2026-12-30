@@ -429,7 +429,7 @@ fn parse_bang_integer(raw: &str, allow_relative: bool) -> Option<(i32, bool)> {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     active: bool,
     state: i64,
     title: String,
@@ -450,6 +450,9 @@ struct Snapshot {
     track_key: String,
 }
 
+mod worker;
+pub(crate) use worker::{MediaJob, MediaResult};
+
 pub struct NowPlaying {
     name: String,
     player: Player,
@@ -459,6 +462,13 @@ pub struct NowPlaying {
     player_path: Option<PathBuf>,
     last_track: Option<String>,
     track_changed: bool,
+    pub(super) due: bool,
+    pub(super) job: Option<std::sync::Arc<MediaJob>>,
+    pub(super) background: bool,
+}
+
+#[derive(Default)]
+struct Backend {
     manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
     cover: Option<(String, String)>,
     cover_attempt: Option<Instant>,
@@ -482,9 +492,9 @@ impl NowPlaying {
             player_path,
             last_track: None,
             track_changed: false,
-            manager: None,
-            cover: None,
-            cover_attempt: None,
+            due: false,
+            job: None,
+            background: false,
         })
     }
 
@@ -492,9 +502,10 @@ impl NowPlaying {
         if self.player == previous.player {
             self.last_track = previous.last_track.take();
             self.track_changed = previous.track_changed;
-            self.manager = previous.manager.take();
-            self.cover = previous.cover.take();
-            self.cover_attempt = previous.cover_attempt.take();
+            if self.kind == previous.kind {
+                self.job = previous.job.take();
+                self.due = previous.due;
+            }
             self.parent_kind = previous.parent_kind;
         }
         previous.track_changed = false;
@@ -531,6 +542,19 @@ impl NowPlaying {
             PlayerKind::Windows => snapshot(now),
             _ => player_snapshot(player),
         };
+        self.read_snapshot(snapshot, allow_web, text)
+    }
+
+    pub(super) fn needs_cover(&self) -> bool {
+        self.kind == PlayerType::Cover
+    }
+
+    pub(super) fn read_snapshot(
+        &mut self,
+        snapshot: Snapshot,
+        allow_web: bool,
+        text: &mut Option<String>,
+    ) -> Result<(f64, f64)> {
         if !snapshot.active {
             self.last_track = None;
             return Ok(self.inactive(text));
@@ -561,7 +585,7 @@ impl NowPlaying {
                 Ok((0., 1.))
             }
             PlayerType::Cover => {
-                *text = Some(self.cover_path(&snapshot, player)?);
+                *text = Some(snapshot.cover);
                 Ok((0., 1.))
             }
             PlayerType::File => {
@@ -634,6 +658,21 @@ impl NowPlaying {
         let Some(player) = self.effective_kind() else {
             return Ok(());
         };
+        if self.background {
+            return worker::control(player, command, self.player_path.clone(), allow_launch);
+        }
+        Backend::default().execute(player, command, self.player_path.as_deref(), allow_launch)
+    }
+}
+
+impl Backend {
+    fn execute(
+        &mut self,
+        player: PlayerKind,
+        command: Command,
+        path: Option<&Path>,
+        allow_launch: bool,
+    ) -> Result<()> {
         if matches!(&command, Command::SetPosition { value, .. } if !value.is_finite()) {
             return Ok(());
         }
@@ -645,11 +684,11 @@ impl NowPlaying {
                 return Ok(());
             }
             if matches!(&command, Command::OpenPlayer) {
-                self.open_player(player, allow_launch)?;
+                Self::open_player(player, path, allow_launch)?;
             } else if player_is_open(player) {
                 dispatch_player_command(player, Command::ClosePlayer, allow_launch)?;
             } else {
-                self.open_player(player, allow_launch)?;
+                Self::open_player(player, path, allow_launch)?;
             }
             return Ok(());
         }
@@ -667,12 +706,12 @@ impl NowPlaying {
         Ok(())
     }
 
-    fn open_player(&self, player: PlayerKind, allow_launch: bool) -> Result<()> {
+    fn open_player(player: PlayerKind, path: Option<&Path>, allow_launch: bool) -> Result<()> {
         if !allow_launch {
             eprintln!("NowPlaying: OpenPlayer requires --allow-launch");
             return Ok(());
         }
-        if let Some(path) = &self.player_path {
+        if let Some(path) = path {
             ensure!(
                 crate::config::local_path(path),
                 "PlayerPath must be a local file"
@@ -783,7 +822,9 @@ impl NowPlaying {
         invalidate_snapshot();
         Ok(())
     }
+}
 
+impl NowPlaying {
     fn inactive(&self, text: &mut Option<String>) -> (f64, f64) {
         match self.kind {
             PlayerType::None => (0., 1.),
@@ -811,7 +852,9 @@ impl NowPlaying {
             | PlayerType::Status => (0., 1.),
         }
     }
+}
 
+impl Backend {
     fn cover_path(&mut self, snapshot: &Snapshot, player: PlayerKind) -> Result<String> {
         if snapshot.track_key.is_empty() {
             return Ok(String::new());
@@ -861,18 +904,19 @@ impl NowPlaying {
         self.cover = Some((snapshot.track_key.clone(), path.clone()));
         Ok(path)
     }
+}
 
+impl NowPlaying {
     fn lyrics(&self, snapshot: &Snapshot, allow_web: bool) -> String {
         if !allow_web || snapshot.track_key.is_empty() {
             return String::new();
         }
         lyrics_for(&snapshot.track_key, &snapshot.title, &snapshot.artist)
     }
+}
 
+impl Backend {
     fn session(&mut self) -> Option<GlobalSystemMediaTransportControlsSession> {
-        if self.effective_kind() != Some(PlayerKind::Windows) {
-            return None;
-        }
         let manager = if let Some(manager) = &self.manager {
             manager.clone()
         } else {

@@ -20,21 +20,27 @@ fn explicit_plugin_directory_loads_a_skin_without_a_rainmeter_header() {
     std::fs::write(&path, format!(
         "[Old]\nMeasure=Plugin\nPlugin=Plugins\\{dll}.dll\nLabel=old-import\n[Text]\nMeter=String\nMeasureName=Old"
     )).unwrap();
-    let check = |with_dir: bool| {
+    let check = |with_dir: bool, allowed: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_Stellarmeter"));
         command.env_remove("STELLARMETER_PLUGIN_DIR");
         if with_dir {
             command.env("STELLARMETER_PLUGIN_DIR", dir.path());
         }
+        if allowed {
+            command.arg("--allow-plugins");
+        }
         command.arg("--check").arg(&path).output().unwrap()
     };
-    let missing = check(false);
+    let missing = check(false, false);
     assert!(!missing.status.success());
     assert!(
         String::from_utf8_lossy(&missing.stdout).contains(dll),
         "{missing:?}"
     );
-    let found = check(true);
+    let blocked = check(true, false);
+    assert_eq!(blocked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains("--allow-plugins"));
+    let found = check(true, true);
     assert!(found.status.success(), "{found:?}");
 }
 
@@ -53,6 +59,7 @@ fn reports_each_unavailable_plugin_once_in_skin_order() {
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_Stellarmeter"))
         .env("STELLARMETER_PLUGIN_DIR", dir.path())
+        .arg("--allow-plugins")
         .arg("--check")
         .arg(path)
         .output()

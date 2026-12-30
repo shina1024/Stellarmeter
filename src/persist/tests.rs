@@ -28,8 +28,18 @@ Text=#Count# / #Local# / #Added#
     let mut skin = Skin::load(&path)?;
     let effects = skin.tick(clock)?;
     assert_eq!(fs::read_to_string(&state)?, original);
-    assert_eq!(effects.writes.len(), 4);
-    save(&skin.ini, effects.writes);
+    assert_eq!(effects.commands.len(), 4);
+    save(
+        &skin.ini,
+        effects
+            .commands
+            .into_iter()
+            .map(|e| match e {
+                crate::runtime::Effect::Write(change) => change,
+                _ => panic!("expected write"),
+            })
+            .collect(),
+    );
     assert_eq!(skin.layers[0].text, "old / off / #Added#");
     assert_eq!(
         fs::read_to_string(&state)?,

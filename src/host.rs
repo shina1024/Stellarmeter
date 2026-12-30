@@ -1,4 +1,5 @@
 mod dispatch;
+mod effects;
 mod lifecycle;
 mod system;
 
@@ -158,7 +159,7 @@ fn open_layout(
         }
     }
     if let Some(wallpaper) = wallpaper {
-        if !flags.allow_write {
+        if !flags.permissions.allow_write {
             eprintln!("Layout wallpaper blocked. Enable --allow-write for trusted skins.");
         } else if let Err(error) =
             crate::desktop::wallpaper::apply(&crate::desktop::wallpaper::Request {
@@ -365,9 +366,8 @@ impl Widget {
 
     fn load_in(path: PathBuf, flags: Flags, library: Option<&Path>) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        let mut skin =
-            Skin::prepare_window(&path, library).with_context(|| path.display().to_string())?;
-        skin.measures.background_files = true;
+        let skin = Skin::prepare_window(&path, library, flags.permissions)
+            .with_context(|| path.display().to_string())?;
         let background = background::load(&skin).with_context(|| path.display().to_string())?;
         let mut presentation = desktop::Presentation::new(flags);
         presentation.normal_stay_desktop =
@@ -380,25 +380,17 @@ impl Widget {
             path,
             flags,
             presentation,
-            selection_drag: None,
-            selection_pending: false,
+            input: Default::default(),
             focus: None,
-            tooltips: Default::default(),
-            mouse_capture: None,
-            file_drop: Default::default(),
-            background,
-            textures: Default::default(),
-            composites: Default::default(),
-            zoom: Default::default(),
+            rendering: crate::RenderState {
+                background,
+                ..Default::default()
+            },
             locale: system_locale(),
             timer: None,
             hotkeys: None,
             timers: Default::default(),
-            editor: None,
-            fields: Default::default(),
             jobs: Default::default(),
-            pings: Default::default(),
-            runs: Default::default(),
         })
     }
 
@@ -406,7 +398,7 @@ impl Widget {
         let size = self.window_size();
         self.skin.finish_loading()?;
         if size != self.window_size() {
-            self.background = background::load(&self.skin)?;
+            self.rendering.background = background::load(&self.skin)?;
             return Ok(true);
         }
         Ok(false)
@@ -506,10 +498,7 @@ impl Widget {
                         return self;
                     }
                 }
-                self.skin.measures.allow_scripts(self.flags.allow_script);
-                self.skin.measures.allow_writes = self.flags.allow_write;
-                self.skin.measures.allow_web = self.flags.allow_web;
-                self.skin.measures.allow_launch = self.flags.allow_launch;
+                self.skin.measures.warn_disabled_scripts();
                 let widget = cx.weak_entity();
                 window.on_window_should_close(cx, move |window, cx| {
                     if let Some(entity) = widget.upgrade() {
