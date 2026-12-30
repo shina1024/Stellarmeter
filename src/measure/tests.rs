@@ -282,6 +282,59 @@ Color=Foreground1
 }
 
 #[test]
+fn chameleon_rereads_variable_crop_without_dynamic_variables() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("half.png");
+    let mut image = image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]));
+    for x in 2..4 {
+        for y in 0..2 {
+            image.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
+        }
+    }
+    image.save(&path)?;
+    let ini = format!(
+        r#"
+[Variables]
+CropX=0
+[Sample]
+Measure=Plugin
+Plugin=Chameleon
+Type=File
+Path={}
+CropX=#CropX#
+CropW=2
+CropH=2
+[Background]
+Measure=Plugin
+Plugin=Chameleon
+Parent=Sample
+Color=Background1
+Format=Dec
+"#,
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let mut ini = Ini::parse(ini.as_bytes())?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    measures.update(&ini, clock, None)?;
+    assert_eq!(
+        measures.values["background"].text.as_deref(),
+        Some("255,0,0")
+    );
+    ini.section_mut("variables")
+        .insert("cropx".into(), "2".into());
+    measures.update(&ini, clock, None)?;
+    assert_eq!(
+        measures.values["background"].text.as_deref(),
+        Some("0,0,255")
+    );
+    Ok(())
+}
+
+#[test]
 fn syscolor_handles_raw_dwm_rgb_and_system_color_channels() -> Result<()> {
     let ini = Ini::parse(b"[RGB]\nMeasure=Plugin\nPlugin=SysColor\nColorType=DWM_COLOR\nDisplayType=RGB\n[Color]\nMeasure=Plugin\nPlugin=SysColor.dll\nColorType=Highlight\nHex=1\n[Part]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Green\n[Alpha]\nMeasure=Plugin\nPlugin=SysColor\nColorType=Highlight\nDisplayType=Alpha")?;
     let mut measures = Measures::parse(&ini)?;

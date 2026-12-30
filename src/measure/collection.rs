@@ -624,7 +624,7 @@ impl Measures {
                 continue;
             }
             let mut commands = Vec::new();
-            let updated = {
+            let (updated, dynamic) = {
                 let resolver = MeasureResolver::split(
                     &self.plugins,
                     ini,
@@ -638,11 +638,26 @@ impl Measures {
                     Some((section_name.as_str(), &*measure)),
                     &*after,
                 );
+                let dynamic = if matches!(
+                    &measure.source,
+                    Source::Chameleon(chameleon) if chameleon.is_parent()
+                ) && !section.dirty
+                    && !section.enabled("dynamicvariables")
+                {
+                    Some(crate::section::resolve_with_custom(
+                        ini,
+                        &section_name,
+                        &self.values,
+                        Some(&resolver),
+                    )?)
+                } else {
+                    None
+                };
                 let updated = section.update(ini, &self.values, Some(&resolver), |options| {
                     Measure::parse_in(options, &section_name)
                 })?;
                 commands.extend(resolver.take_commands());
-                updated
+                (updated, dynamic)
             };
             if let Some(mut new) = updated {
                 new.events.inherit(&measure.events);
@@ -711,6 +726,9 @@ impl Measures {
                 } else {
                     self.plugins.remove(&key);
                 }
+            }
+            if let Some(options) = dynamic {
+                measure.update_dynamic_options(&options);
             }
             let paused = section.enabled("paused");
             let disabled = section.enabled("disabled");

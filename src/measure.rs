@@ -528,6 +528,12 @@ impl Measure {
         self.reading(raw, total, text)
     }
 
+    fn update_dynamic_options(&mut self, opts: &Options) {
+        if let Source::Chameleon(chameleon) = &mut self.source {
+            chameleon.update_options(opts);
+        }
+    }
+
     fn web_reading(&mut self) -> Result<Reading> {
         let (value, text) = {
             let Source::Web(web) = &self.source else {

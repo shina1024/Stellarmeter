@@ -109,26 +109,12 @@ impl Chameleon {
         let channel = |key, default| crate::meter::color(opts, key, default).unwrap_or(default);
         let bg = channel("fallbackbg1", 0xffffffff);
         let fg = channel("fallbackfg1", 0x000000ff);
-        let integer = |key, fallback| {
-            opts.get(key)
-                .and_then(|value| crate::formula::number(value).ok())
-                .map_or(fallback, |v| v as i32)
-        };
+        let (crop, context) = crop_and_context(opts);
         Some(Self::Parent(Image {
             kind,
             source,
-            crop: [
-                integer("cropx", 0),
-                integer("cropy", 0),
-                integer("cropw", CROP_MAX),
-                integer("croph", CROP_MAX),
-            ],
-            context: [
-                integer("contextx", 0),
-                integer("contexty", 0),
-                integer("contextw", 0),
-                integer("contexth", 0),
-            ],
+            crop,
+            context,
             context_aware: boolean(opts, "contextawarecolors", true),
             icon: kind == Kind::File && boolean(opts, "forceicon", false),
             fallback: [
@@ -139,6 +125,16 @@ impl Chameleon {
             ],
             cached: None,
         }))
+    }
+
+    pub fn is_parent(&self) -> bool {
+        matches!(self, Self::Parent(_))
+    }
+
+    pub fn update_options(&mut self, opts: &Options) {
+        if let Self::Parent(image) = self {
+            image.update_options(opts);
+        }
     }
 
     pub fn read(
@@ -178,6 +174,28 @@ impl Chameleon {
             }
         }
     }
+}
+
+fn crop_and_context(opts: &Options) -> ([i32; 4], [i32; 4]) {
+    let integer = |key, fallback| {
+        opts.get(key)
+            .and_then(|value| crate::formula::number(value).ok())
+            .map_or(fallback, |v| v as i32)
+    };
+    (
+        [
+            integer("cropx", 0),
+            integer("cropy", 0),
+            integer("cropw", CROP_MAX),
+            integer("croph", CROP_MAX),
+        ],
+        [
+            integer("contextx", 0),
+            integer("contexty", 0),
+            integer("contextw", 0),
+            integer("contexth", 0),
+        ],
+    )
 }
 
 fn boolean(opts: &Options, key: &str, default: bool) -> bool {
@@ -460,6 +478,13 @@ fn desktop_wallpaper(monitor: &crate::displays::Monitor) -> Option<PathBuf> {
 }
 
 impl Image {
+    fn update_options(&mut self, opts: &Options) {
+        if let Source::File(path) = &mut self.source {
+            *path = opts.get("path").map_or("", String::as_str).to_owned();
+        }
+        (self.crop, self.context) = crop_and_context(opts);
+    }
+
     fn custom_crop(&self) -> bool {
         self.crop != [0, 0, CROP_MAX, CROP_MAX]
     }
