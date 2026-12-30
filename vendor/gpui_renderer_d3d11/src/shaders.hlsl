@@ -1359,6 +1359,8 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    nointerpolation int2 texel_offset: TEXCOORD2;
+    nointerpolation uint pixel_aligned: TEXCOORD3;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1377,11 +1379,16 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    output.pixel_aligned = all(sprite.bounds.size == float2(sprite.tile.bounds.size))
+        && all(sprite.bounds.origin == floor(sprite.bounds.origin));
+    output.texel_offset = sprite.tile.bounds.origin - int2(sprite.bounds.origin);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float4 color = input.pixel_aligned
+        ? t_sprite.Load(int3(int2(input.position.xy) + input.texel_offset, 0))
+        : t_sprite.Sample(s_sprite, input.tile_position);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }
