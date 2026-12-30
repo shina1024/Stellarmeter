@@ -1080,6 +1080,27 @@ impl Measures {
         Ok(true)
     }
 
+    pub fn nowplaying_bang_command(&mut self, name: &str, action: &str) -> Result<bool> {
+        let allow_launch = self.allow_launch;
+        let Some((_, measure)) = self
+            .entries
+            .iter_mut()
+            .find(|(section, _)| section.name == name)
+        else {
+            return Ok(false);
+        };
+        let Source::NowPlaying(nowplaying) = &mut measure.source else {
+            crate::debug::push_log(
+                "Error",
+                name.to_owned(),
+                format!("Invalid bang for [{name}]"),
+            );
+            return Ok(true);
+        };
+        nowplaying.bang_command(action, allow_launch)?;
+        Ok(true)
+    }
+
     pub(crate) fn window_blur(&self) -> super::Blur {
         self.entries
             .iter()

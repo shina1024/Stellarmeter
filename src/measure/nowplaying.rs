@@ -1,5 +1,5 @@
 use crate::{com::Com, formula::number, ini::Options};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, Local};
 use lofty::{file::TaggedFileExt, prelude::Accessor};
 use std::{
@@ -289,9 +289,9 @@ enum Command {
     Next,
     Previous,
     OpenPlayer,
-    SetPosition(String),
-    SetRating(String),
-    SetVolume(String),
+    SetPosition { value: f64, relative: bool },
+    SetRating(i32),
+    SetVolume { value: i32, relative: bool },
     SetShuffle(i32),
     SetRepeat(i32),
     ClosePlayer,
@@ -299,47 +299,133 @@ enum Command {
 }
 
 impl Command {
-    fn parse(raw: &str) -> Result<Self> {
-        let raw = raw.trim();
-        let (verb, argument) = raw.split_once(char::is_whitespace).unwrap_or((raw, ""));
-        let verb = verb.to_ascii_lowercase();
-        let argument = argument.trim();
-        Ok(match verb.as_str() {
-            "play" => Self::Play,
-            "pause" => Self::Pause,
-            "playpause" | "toggleplay" => Self::TogglePlay,
-            "stop" => Self::Stop,
-            "next" | "nexttrack" => Self::Next,
-            "previous" | "previoustrack" => Self::Previous,
-            "openplayer" => Self::OpenPlayer,
+    fn parse_measure(raw: &str) -> Option<Self> {
+        if raw.eq_ignore_ascii_case("Pause") {
+            return Some(Self::Pause);
+        }
+        if raw.eq_ignore_ascii_case("Play") {
+            return Some(Self::Play);
+        }
+        if raw.eq_ignore_ascii_case("PlayPause") {
+            return Some(Self::TogglePlay);
+        }
+        if raw.eq_ignore_ascii_case("Next") {
+            return Some(Self::Next);
+        }
+        if raw.eq_ignore_ascii_case("Previous") {
+            return Some(Self::Previous);
+        }
+        if raw.eq_ignore_ascii_case("Stop") {
+            return Some(Self::Stop);
+        }
+        if raw.eq_ignore_ascii_case("OpenPlayer") {
+            return Some(Self::OpenPlayer);
+        }
+        if raw.eq_ignore_ascii_case("ClosePlayer") {
+            return Some(Self::ClosePlayer);
+        }
+        if raw.eq_ignore_ascii_case("TogglePlayer") {
+            return Some(Self::TogglePlayer);
+        }
+        let (_, argument) = raw.split_once(' ')?;
+        if has_ascii_prefix(raw, "SetPosition") {
+            return Some(Self::SetPosition {
+                value: super::string::prefix(argument),
+                relative: argument.starts_with(['+', '-']),
+            });
+        }
+        if has_ascii_prefix(raw, "SetRating") {
+            return Some(Self::SetRating(super::string::read_int_prefix(argument)));
+        }
+        if has_ascii_prefix(raw, "SetVolume") {
+            return Some(Self::SetVolume {
+                value: super::string::read_int_prefix(argument),
+                relative: argument.starts_with(['+', '-']),
+            });
+        }
+        // Upstream compares only the first 9 characters of "SetShuffle".
+        if has_ascii_prefix(raw, "SetShuffl") {
+            return Some(Self::SetShuffle(super::string::read_int_prefix(argument)));
+        }
+        if has_ascii_prefix(raw, "SetRepeat") {
+            return Some(Self::SetRepeat(super::string::read_int_prefix(argument)));
+        }
+        None
+    }
+
+    fn parse_bang(raw: &str) -> Option<Self> {
+        let (verb, argument) = raw.split_once(' ').unwrap_or((raw, ""));
+        if argument.is_empty() {
+            return match verb.to_ascii_lowercase().as_str() {
+                "play" => Some(Self::Play),
+                "pause" => Some(Self::Pause),
+                "toggleplay" => Some(Self::TogglePlay),
+                "stop" => Some(Self::Stop),
+                "next" => Some(Self::Next),
+                "previous" => Some(Self::Previous),
+                "openplayer" => Some(Self::OpenPlayer),
+                "closeplayer" => Some(Self::ClosePlayer),
+                "toggleplayer" => Some(Self::TogglePlayer),
+                _ => None,
+            };
+        }
+        match verb.to_ascii_lowercase().as_str() {
             "setposition" => {
-                ensure!(!argument.is_empty(), "SetPosition requires a value");
-                Self::SetPosition(argument.to_owned())
+                let (value, relative) = parse_bang_number(argument, true)?;
+                Some(Self::SetPosition { value, relative })
             }
-            "setshuffle" => Self::SetShuffle(parse_switch(argument)?),
-            "setrepeat" => Self::SetRepeat(parse_switch(argument)?),
-            "setrating" => {
-                ensure!(!argument.is_empty(), "SetRating requires a value");
-                Self::SetRating(argument.to_owned())
-            }
+            "setrating" => Some(Self::SetRating(parse_bang_integer(argument, false)?.0)),
             "setvolume" => {
-                ensure!(!argument.is_empty(), "SetVolume requires a value");
-                Self::SetVolume(argument.to_owned())
+                let (value, relative) = parse_bang_integer(argument, true)?;
+                Some(Self::SetVolume { value, relative })
             }
-            "closeplayer" => Self::ClosePlayer,
-            "toggleplayer" => Self::TogglePlayer,
-            _ => bail!("unknown NowPlaying command {raw}"),
-        })
+            "setshuffle" => Some(Self::SetShuffle(parse_bang_integer(argument, false)?.0)),
+            "setrepeat" => Some(Self::SetRepeat(parse_bang_integer(argument, false)?.0)),
+            _ => None,
+        }
     }
 }
 
-fn parse_switch(raw: &str) -> Result<i32> {
-    let value = number(raw)?;
-    ensure!(
-        value == -1. || value == 0. || value == 1.,
-        "expected -1, 0 or 1"
-    );
-    Ok(value as i32)
+fn has_ascii_prefix(value: &str, prefix: &str) -> bool {
+    value
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|bytes| bytes.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+fn parse_bang_number(raw: &str, allow_relative: bool) -> Option<(f64, bool)> {
+    let raw = raw.trim_start_matches([' ', '\t', '\r', '\n']);
+    let negative = raw.starts_with('-');
+    let signed = negative || raw.starts_with('+');
+    let rest = if signed { &raw[1..] } else { raw };
+    if rest.starts_with(['+', '-']) {
+        return None;
+    }
+    let rest = rest.trim_matches([' ', '\t', '\r', '\n']);
+    if rest.is_empty() {
+        return None;
+    }
+    let value = if rest.starts_with('(') {
+        number(rest).ok()?
+    } else {
+        super::string::whole_number(rest)?
+    };
+    if !value.is_finite() {
+        return None;
+    }
+    Some((
+        if negative { -value } else { value },
+        allow_relative && signed,
+    ))
+}
+
+fn parse_bang_integer(raw: &str, allow_relative: bool) -> Option<(i32, bool)> {
+    let (value, relative) = parse_bang_number(raw, allow_relative)?;
+    let value = value.trunc();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
+        return None;
+    }
+    Some((value as i32, relative))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -526,10 +612,28 @@ impl NowPlaying {
     }
 
     pub fn command(&mut self, raw: &str, allow_launch: bool) -> Result<()> {
-        let command = Command::parse(raw)?;
+        let Some(command) = Command::parse_measure(raw) else {
+            crate::debug::push_log("Warning", "NowPlaying", "Invalid !CommandMeasure");
+            return Ok(());
+        };
+        self.execute_command(command, allow_launch)
+    }
+
+    pub fn bang_command(&mut self, raw: &str, allow_launch: bool) -> Result<()> {
+        let Some(command) = Command::parse_bang(raw) else {
+            crate::debug::push_log("Error", "NowPlaying", "Invalid numeric bang argument");
+            return Ok(());
+        };
+        self.execute_command(command, allow_launch)
+    }
+
+    fn execute_command(&mut self, command: Command, allow_launch: bool) -> Result<()> {
         let Some(player) = self.effective_kind() else {
             return Ok(());
         };
+        if matches!(&command, Command::SetPosition { value, .. } if !value.is_finite()) {
+            return Ok(());
+        }
         if matches!(&command, Command::OpenPlayer | Command::TogglePlayer) {
             if player == PlayerKind::Windows {
                 eprintln!(
@@ -655,13 +759,15 @@ impl NowPlaying {
                 }
             }
             Command::OpenPlayer => {}
-            Command::SetPosition(value) => set_position(&session, &value)?,
+            Command::SetPosition { value, relative } => set_position(&session, value, relative)?,
             Command::SetShuffle(mode) => set_shuffle(&session, mode)?,
             Command::SetRepeat(mode) => set_repeat(&session, mode)?,
-            Command::SetRating(_) => {
-                eprintln!("NowPlaying: SetRating is not supported for Windows media sessions")
+            Command::SetRating(rating) => {
+                if (0..=5).contains(&rating) {
+                    eprintln!("NowPlaying: SetRating is not supported for Windows media sessions");
+                }
             }
-            Command::SetVolume(_) => {
+            Command::SetVolume { .. } => {
                 eprintln!("NowPlaying: SetVolume is not supported for Windows media sessions")
             }
             Command::ClosePlayer => {
@@ -1239,9 +1345,9 @@ fn winamp_command(kind: PlayerKind, command: Command, _allow_launch: bool) -> Re
         Command::Stop => send_command(hwnd, WINAMP_STOP),
         Command::Next => send_command(hwnd, WINAMP_FASTFWD),
         Command::Previous => send_command(hwnd, WINAMP_REWIND),
-        Command::SetPosition(value) => winamp_set_position(hwnd, &value)?,
-        Command::SetRating(value) => winamp_set_rating(hwnd, &value)?,
-        Command::SetVolume(value) => winamp_set_volume(hwnd, &value)?,
+        Command::SetPosition { value, relative } => winamp_set_position(hwnd, value, relative),
+        Command::SetRating(value) => winamp_set_rating(hwnd, value),
+        Command::SetVolume { value, relative } => winamp_set_volume(hwnd, value, relative),
         Command::SetShuffle(mode) => {
             winamp_set_switch(hwnd, IPC_GET_SHUFFLE, IPC_SET_SHUFFLE, mode)
         }
@@ -1276,9 +1382,7 @@ fn winamp_position_seconds(hwnd: HWND) -> i64 {
     }
 }
 
-fn winamp_set_position(hwnd: HWND, raw: &str) -> Result<()> {
-    let value = number(raw).context("SetPosition")?;
-    let relative = raw.trim_start().starts_with(['+', '-']);
+fn winamp_set_position(hwnd: HWND, value: f64, relative: bool) {
     let duration = winamp_duration(hwnd) as f64;
     let mut position = (value * duration / 100.).trunc();
     if relative {
@@ -1287,29 +1391,23 @@ fn winamp_set_position(hwnd: HWND, raw: &str) -> Result<()> {
     let position = position.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
     let milliseconds = (i64::from(position) * 1000).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
     send_ipc(hwnd, milliseconds as isize, IPC_JUMPTOTIME);
-    Ok(())
 }
 
-fn winamp_set_rating(hwnd: HWND, raw: &str) -> Result<()> {
-    let rating = number(raw).context("SetRating")?.trunc() as i32;
+fn winamp_set_rating(hwnd: HWND, rating: i32) {
     if (0..=5).contains(&rating) {
         send_ipc(hwnd, rating as isize, IPC_SETRATING);
     }
-    Ok(())
 }
 
-fn winamp_set_volume(hwnd: HWND, raw: &str) -> Result<()> {
-    let value = number(raw).context("SetVolume")?.trunc() as i64;
-    let relative = raw.trim_start().starts_with(['+', '-']);
+fn winamp_set_volume(hwnd: HWND, value: i32, relative: bool) {
     let volume = if relative {
-        value + winamp_volume(hwnd)
+        i64::from(value) + winamp_volume(hwnd)
     } else {
-        value
+        i64::from(value)
     };
     let volume = volume.clamp(0, 100) as f32;
     let raw = (volume * 2.55_f32).ceil() as isize;
     send_ipc(hwnd, raw, IPC_SETVOLUME);
-    Ok(())
 }
 
 fn winamp_set_switch(hwnd: HWND, get: usize, set: usize, mode: i32) {
@@ -1317,12 +1415,9 @@ fn winamp_set_switch(hwnd: HWND, get: usize, set: usize, mode: i32) {
         return;
     }
     let current = send_ipc(hwnd, 0, get) != 0;
-    let next = match mode {
-        0 => false,
-        1 => true,
-        _ => !current,
-    };
-    send_ipc(hwnd, usize::from(next) as isize, set);
+    if let Some(next) = switch_value(mode, current) {
+        send_ipc(hwnd, usize::from(next) as isize, set);
+    }
 }
 
 fn winamp_playing_stream(hwnd: HWND) -> bool {
@@ -1629,16 +1724,12 @@ fn aimp_command(command: Command) -> Result<()> {
         Command::Previous => {
             send_aimp(hwnd, WM_AIMP_CALLFUNC, AIMP_PREV as isize);
         }
-        Command::SetPosition(raw) => {
-            let value = number(&raw).context("SetPosition")?;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetPosition { value, relative } => {
             let position = seek_target(snapshot.duration, snapshot.position, value, relative)
-                .trunc()
-                .clamp(0., f64::from(u16::MAX)) as usize;
-            aimp_status_set(hwnd, AIMP_STS_POS, position);
+                .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+            aimp_status_set(hwnd, position as usize, AIMP_STS_POS);
         }
-        Command::SetRating(raw) => {
-            let rating = number(&raw).context("SetRating")?.trunc() as i32;
+        Command::SetRating(rating) => {
             if (0..=5).contains(&rating)
                 && state != 0
                 && let Some(window) = find_window("Winamp v1.x", None)
@@ -1646,24 +1737,24 @@ fn aimp_command(command: Command) -> Result<()> {
                 send_ipc(window, rating as isize, IPC_SETRATING);
             }
         }
-        Command::SetVolume(raw) => {
-            let value = number(&raw).context("SetVolume")?.trunc() as i64;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetVolume { value, relative } => {
             let volume = if relative {
-                value + snapshot.volume
+                i64::from(value) + snapshot.volume
             } else {
-                value
+                i64::from(value)
             }
             .clamp(0, 100) as usize;
             aimp_status_set(hwnd, AIMP_STS_VOLUME, volume);
         }
         Command::SetShuffle(mode) => {
-            let next = switch_value(mode, snapshot.shuffle);
-            aimp_status_set(hwnd, AIMP_STS_SHUFFLE, usize::from(next));
+            if let Some(next) = switch_value(mode, snapshot.shuffle) {
+                aimp_status_set(hwnd, AIMP_STS_SHUFFLE, usize::from(next));
+            }
         }
         Command::SetRepeat(mode) => {
-            let next = switch_value(mode, snapshot.repeat);
-            aimp_status_set(hwnd, AIMP_STS_REPEAT, usize::from(next));
+            if let Some(next) = switch_value(mode, snapshot.repeat) {
+                aimp_status_set(hwnd, AIMP_STS_REPEAT, usize::from(next));
+            }
         }
         Command::ClosePlayer => {
             // SAFETY: the window handle comes from a live AIMP lookup.
@@ -1677,11 +1768,12 @@ fn aimp_command(command: Command) -> Result<()> {
     Ok(())
 }
 
-fn switch_value(mode: i32, current: bool) -> bool {
+fn switch_value(mode: i32, current: bool) -> Option<bool> {
     match mode {
-        0 => false,
-        1 => true,
-        _ => !current,
+        -1 => Some(!current),
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
     }
 }
 
@@ -2243,16 +2335,12 @@ fn cad_command(command: Command) -> Result<()> {
         Command::Previous => {
             send_cad(player, 0, CAD_PREVIOUS);
         }
-        Command::SetPosition(raw) => {
-            let value = number(&raw).context("SetPosition")?;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetPosition { value, relative } => {
             let position = seek_target(snapshot.duration, snapshot.position, value, relative)
-                .trunc()
                 .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
             send_cad(player, position as usize, CAD_SET_POSITION);
         }
-        Command::SetRating(raw) => {
-            let rating = number(&raw).context("SetRating")?.trunc() as i32;
+        Command::SetRating(rating) => {
             if (0..=5).contains(&rating) {
                 send_cad(player, (rating * 2) as usize, CAD_SET_RATING);
                 if let Ok(mut state) = cad_state().lock() {
@@ -2260,13 +2348,11 @@ fn cad_command(command: Command) -> Result<()> {
                 }
             }
         }
-        Command::SetVolume(raw) => {
-            let value = number(&raw).context("SetVolume")?.trunc() as i64;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetVolume { value, relative } => {
             let volume = if relative {
-                value + snapshot.volume
+                i64::from(value) + snapshot.volume
             } else {
-                value
+                i64::from(value)
             }
             .clamp(0, 100) as usize;
             send_cad(player, volume, CAD_SET_VOLUME);
@@ -2275,19 +2361,21 @@ fn cad_command(command: Command) -> Result<()> {
             }
         }
         Command::SetShuffle(mode) => {
-            let next = switch_value(mode, snapshot.shuffle);
-            send_cad(player, usize::from(next), CAD_SET_SHUFFLE);
-            let current = send_cad(player, 0, CAD_GET_SHUFFLE) != 0;
-            if let Ok(mut state) = cad_state().lock() {
-                state.snapshot.shuffle = current;
+            if let Some(next) = switch_value(mode, snapshot.shuffle) {
+                send_cad(player, usize::from(next), CAD_SET_SHUFFLE);
+                let current = send_cad(player, 0, CAD_GET_SHUFFLE) != 0;
+                if let Ok(mut state) = cad_state().lock() {
+                    state.snapshot.shuffle = current;
+                }
             }
         }
         Command::SetRepeat(mode) => {
-            let next = switch_value(mode, snapshot.repeat);
-            send_cad(player, usize::from(next), CAD_SET_REPEAT);
-            let current = send_cad(player, 0, CAD_GET_REPEAT) != 0;
-            if let Ok(mut state) = cad_state().lock() {
-                state.snapshot.repeat = current;
+            if let Some(next) = switch_value(mode, snapshot.repeat) {
+                send_cad(player, usize::from(next), CAD_SET_REPEAT);
+                let current = send_cad(player, 0, CAD_GET_REPEAT) != 0;
+                if let Ok(mut state) = cad_state().lock() {
+                    state.snapshot.repeat = current;
+                }
             }
         }
         Command::ClosePlayer => {
@@ -2828,48 +2916,47 @@ fn itunes_command(command: Command) -> Result<()> {
         Command::Previous => {
             let _ = dispatch_method(&app, "PreviousTrack");
         }
-        Command::SetPosition(raw) => {
-            let value = number(&raw).context("SetPosition")?;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetPosition { value, relative } => {
             let current = f64::from(dispatch_property_i32(&app, "PlayerPosition").unwrap_or(0));
             let duration = dispatch_property_dispatch(&app, "CurrentTrack")
                 .and_then(|track| dispatch_property_i32(&track, "Duration"))
                 .unwrap_or(0)
                 .max(0) as f64;
             let target = seek_target(duration, current, value, relative)
-                .trunc()
                 .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
             let _ = dispatch_put_i32(&app, "PlayerPosition", target);
         }
-        Command::SetRating(raw) => {
-            let rating = number(&raw).context("SetRating")?.trunc() as i32;
+        Command::SetRating(rating) => {
             if (0..=5).contains(&rating)
                 && let Some(track) = dispatch_property_dispatch(&app, "CurrentTrack")
             {
                 let _ = dispatch_put_i32(&track, "Rating", rating * 20);
             }
         }
-        Command::SetVolume(raw) => {
-            let value = number(&raw).context("SetVolume")?.trunc() as i64;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetVolume { value, relative } => {
             let current = i64::from(dispatch_property_i32(&app, "SoundVolume").unwrap_or(0));
-            let volume = if relative { value + current } else { value }.clamp(0, 100);
+            let volume = if relative {
+                i64::from(value) + current
+            } else {
+                i64::from(value)
+            }
+            .clamp(0, 100);
             let _ = dispatch_put_i32(&app, "SoundVolume", volume as i32);
         }
         Command::SetShuffle(mode) => {
             if let Some(playlist) = itunes_playlist_for_track(&app) {
                 let current = dispatch_property_bool(&playlist, "Shuffle").unwrap_or(false);
-                let _ = dispatch_put_bool(&playlist, "Shuffle", switch_value(mode, current));
+                if let Some(next) = switch_value(mode, current) {
+                    let _ = dispatch_put_bool(&playlist, "Shuffle", next);
+                }
             }
         }
         Command::SetRepeat(mode) => {
             if let Some(playlist) = itunes_playlist_for_track(&app) {
                 let current = dispatch_property_i32(&playlist, "SongRepeat").unwrap_or(0) != 0;
-                let _ = dispatch_put_i32(
-                    &playlist,
-                    "SongRepeat",
-                    i32::from(switch_value(mode, current)),
-                );
+                if let Some(next) = switch_value(mode, current) {
+                    let _ = dispatch_put_i32(&playlist, "SongRepeat", i32::from(next));
+                }
             }
         }
         Command::ClosePlayer => {
@@ -3133,29 +3220,27 @@ fn wmp_command(command: Command) -> Result<()> {
                 unsafe { controls.previous() }.ok();
             }
         }
-        Command::SetPosition(raw) => {
-            let value = number(&raw).context("SetPosition")?;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetPosition { value, relative } => {
             let current = controls
                 .as_ref()
                 .and_then(|controls| {
                     let mut position: f64 = 0.0;
                     // SAFETY: the controls interface is live and position points to writable storage.
                     unsafe { controls.currentPosition(&mut position) }.ok()?;
-                    Some(position.max(0.))
+                    Some(position.max(0.).trunc())
                 })
                 .unwrap_or(0.);
             let duration = wmp_current_media(&player)
                 .map(|media| wmp_media_duration(&media))
                 .unwrap_or(0.);
-            let target = seek_target(duration, current, value, relative).max(0.);
+            let target = seek_target(duration, current, value, relative)
+                .clamp(f64::from(i32::MIN), f64::from(i32::MAX));
             if let Some(controls) = &controls {
                 // SAFETY: the controls interface is live.
                 unsafe { controls.SetcurrentPosition(target) }.ok();
             }
         }
-        Command::SetRating(raw) => {
-            let rating = number(&raw).context("SetRating")?.trunc() as i32;
+        Command::SetRating(rating) => {
             if (0..=5).contains(&rating)
                 && wmp_play_state(&player).unwrap_or_default() != WMPPlayState(1)
                 && let Some(media) = wmp_current_media(&player)
@@ -3170,11 +3255,14 @@ fn wmp_command(command: Command) -> Result<()> {
                 .ok();
             }
         }
-        Command::SetVolume(raw) => {
-            let value = number(&raw).context("SetVolume")?.trunc() as i64;
-            let relative = raw.trim_start().starts_with(['+', '-']);
+        Command::SetVolume { value, relative } => {
             let current = wmp_snapshot().volume;
-            let volume = if relative { value + current } else { value }.clamp(0, 100) as i32;
+            let volume = if relative {
+                i64::from(value) + current
+            } else {
+                i64::from(value)
+            }
+            .clamp(0, 100) as i32;
             if let Some(settings) = &settings {
                 // SAFETY: the settings interface is live.
                 unsafe { settings.Setvolume(volume) }.ok();
@@ -3640,12 +3728,14 @@ fn format_time(seconds: i64, disable_leading_zero: bool) -> String {
     }
 }
 
-fn set_position(session: &GlobalSystemMediaTransportControlsSession, raw: &str) -> Result<()> {
-    let value = number(raw).context("SetPosition")?;
+fn set_position(
+    session: &GlobalSystemMediaTransportControlsSession,
+    value: f64,
+    relative: bool,
+) -> Result<()> {
     if !value.is_finite() || !smtc_can(session, |controls| controls.IsPlaybackPositionEnabled()) {
         return Ok(());
     }
-    let relative = raw.trim_start().starts_with(['+', '-']);
     let Ok(playback) = session.GetPlaybackInfo() else {
         return Ok(());
     };
@@ -3698,21 +3788,19 @@ fn set_shuffle(session: &GlobalSystemMediaTransportControlsSession, mode: i32) -
         .and_then(|playback| playback.IsShuffleActive().ok())
         .and_then(|value| value.Value().ok())
         .unwrap_or(false);
-    let next = match mode {
-        0 => false,
-        1 => true,
-        _ => !current,
+    let Some(next) = switch_value(mode, current) else {
+        return Ok(());
     };
     let _ = smtc_await(session.TryChangeShuffleActiveAsync(next)?)?;
     Ok(())
 }
 
 fn seek_target(duration: f64, current: f64, value: f64, relative: bool) -> f64 {
+    let mut position = (value * duration / 100.).trunc();
     if relative {
-        current + value * duration / 100.
-    } else {
-        value * duration / 100.
+        position += current.trunc();
     }
+    position
 }
 
 fn set_repeat(session: &GlobalSystemMediaTransportControlsSession, mode: i32) -> Result<()> {
@@ -3725,11 +3813,13 @@ fn set_repeat(session: &GlobalSystemMediaTransportControlsSession, mode: i32) ->
         .and_then(|playback| playback.AutoRepeatMode().ok())
         .and_then(|value| value.Value().ok())
         .unwrap_or(MediaPlaybackAutoRepeatMode::None);
-    let next = match mode {
-        0 => MediaPlaybackAutoRepeatMode::None,
-        1 => MediaPlaybackAutoRepeatMode::List,
-        _ if current == MediaPlaybackAutoRepeatMode::None => MediaPlaybackAutoRepeatMode::List,
-        _ => MediaPlaybackAutoRepeatMode::None,
+    let Some(next) = switch_value(mode, current != MediaPlaybackAutoRepeatMode::None) else {
+        return Ok(());
+    };
+    let next = if next {
+        MediaPlaybackAutoRepeatMode::List
+    } else {
+        MediaPlaybackAutoRepeatMode::None
     };
     let _ = smtc_await(session.TryChangeAutoRepeatModeAsync(next)?)?;
     Ok(())
@@ -3958,34 +4048,118 @@ mod tests {
     }
 
     #[test]
-    fn player_types_and_commands_are_case_insensitive() -> Result<()> {
+    fn player_types_and_commands_match_upstream_parsing() -> Result<()> {
         assert_eq!(PlayerType::parse("title"), PlayerType::Title);
         assert_eq!(PlayerType::parse("PROGRESS"), PlayerType::Progress);
         assert_eq!(PlayerType::parse(""), PlayerType::None);
         assert_eq!(PlayerType::parse("invalid"), PlayerType::None);
-        assert_eq!(Command::parse("toggleplay")?, Command::TogglePlay);
-        assert_eq!(Command::parse("NextTrack")?, Command::Next);
-        assert_eq!(Command::parse("OpenPlayer")?, Command::OpenPlayer);
-        assert_eq!(Command::parse("ClosePlayer")?, Command::ClosePlayer);
-        assert_eq!(Command::parse("TogglePlayer")?, Command::TogglePlayer);
         assert_eq!(
-            Command::parse("SetPosition +5")?,
-            Command::SetPosition("+5".into())
+            Command::parse_measure("playpause"),
+            Some(Command::TogglePlay)
+        );
+        assert_eq!(Command::parse_measure("Next"), Some(Command::Next));
+        assert_eq!(
+            Command::parse_measure("OpenPlayer"),
+            Some(Command::OpenPlayer)
         );
         assert_eq!(
-            Command::parse("SetRating 4")?,
-            Command::SetRating("4".into())
+            Command::parse_measure("ClosePlayer"),
+            Some(Command::ClosePlayer)
         );
         assert_eq!(
-            Command::parse("SetVolume +10")?,
-            Command::SetVolume("+10".into())
+            Command::parse_measure("TogglePlayer"),
+            Some(Command::TogglePlayer)
         );
-        assert_eq!(Command::parse("SetShuffle -1")?, Command::SetShuffle(-1));
-        assert_eq!(Command::parse("SetRepeat 1")?, Command::SetRepeat(1));
-        assert!(Command::parse("SetShuffle 2").is_err());
-        assert!(Command::parse("SetPosition").is_err());
-        assert!(Command::parse("SetRating").is_err());
-        assert!(Command::parse("SetVolume").is_err());
+        assert_eq!(Command::parse_measure("NextTrack"), None);
+        assert_eq!(Command::parse_measure("Play extra"), None);
+        assert_eq!(Command::parse_measure("Play "), None);
+        assert_eq!(
+            Command::parse_measure("SetPosition +5"),
+            Some(Command::SetPosition {
+                value: 5.,
+                relative: true
+            })
+        );
+        assert_eq!(
+            Command::parse_measure("SetPosition 50%"),
+            Some(Command::SetPosition {
+                value: 50.,
+                relative: false
+            })
+        );
+        assert_eq!(
+            Command::parse_measure("SetPosition  +5"),
+            Some(Command::SetPosition {
+                value: 5.,
+                relative: false
+            })
+        );
+        assert_eq!(
+            Command::parse_measure("SetPosition foo"),
+            Some(Command::SetPosition {
+                value: 0.,
+                relative: false
+            })
+        );
+        assert_eq!(
+            Command::parse_measure("SetRating 4.9"),
+            Some(Command::SetRating(4))
+        );
+        assert_eq!(
+            Command::parse_measure("SetVolume +10"),
+            Some(Command::SetVolume {
+                value: 10,
+                relative: true
+            })
+        );
+        assert_eq!(
+            Command::parse_measure("SetShuffle -1"),
+            Some(Command::SetShuffle(-1))
+        );
+        assert_eq!(
+            Command::parse_measure("SetShuffl 1"),
+            Some(Command::SetShuffle(1))
+        );
+        assert_eq!(
+            Command::parse_measure("SetShuffle 2"),
+            Some(Command::SetShuffle(2))
+        );
+        assert_eq!(
+            Command::parse_measure("SetRepeat 1"),
+            Some(Command::SetRepeat(1))
+        );
+        assert_eq!(Command::parse_measure("SetPosition"), None);
+        assert_eq!(Command::parse_measure("SetRating"), None);
+        assert_eq!(Command::parse_measure("SetVolume"), None);
+        assert_eq!(Command::parse_measure("SetShuffle"), None);
+        assert_eq!(Command::parse_measure("SetRepeat"), None);
+        assert_eq!(Command::parse_bang("toggleplay"), Some(Command::TogglePlay));
+        assert_eq!(
+            Command::parse_bang("setposition (2+3)"),
+            Some(Command::SetPosition {
+                value: 5.,
+                relative: false
+            })
+        );
+        assert_eq!(
+            Command::parse_bang("setposition - (2+3)"),
+            Some(Command::SetPosition {
+                value: -5.,
+                relative: true
+            })
+        );
+        assert_eq!(Command::parse_bang("setposition 50abc"), None);
+        assert_eq!(Command::parse_bang("setposition --5"), None);
+        assert_eq!(Command::parse_bang("setposition  "), None);
+        assert_eq!(Command::parse_bang("setposition +"), None);
+        assert_eq!(
+            Command::parse_bang("setrating 4.9"),
+            Some(Command::SetRating(4))
+        );
+        assert_eq!(
+            Command::parse_bang("setshuffle 2"),
+            Some(Command::SetShuffle(2))
+        );
         Ok(())
     }
 
@@ -3993,6 +4167,22 @@ mod tests {
     fn omitted_player_type_defaults_to_none() -> Result<()> {
         let opts = Options::from([("measure".into(), "NowPlaying".into())]);
         assert_eq!(NowPlaying::parse(&opts)?.kind, PlayerType::None);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_commands_are_ignored() -> Result<()> {
+        let opts = Options::from([
+            ("measure".into(), "NowPlaying".into()),
+            ("playername".into(), "Winamp".into()),
+            ("playertype".into(), "Title".into()),
+        ]);
+        let mut nowplaying = NowPlaying::parse(&opts)?;
+        nowplaying.command("Play extra", false)?;
+        nowplaying.command("SetPosition", false)?;
+        nowplaying.command("Unknown", false)?;
+        nowplaying.bang_command("setposition 50abc", false)?;
+        nowplaying.bang_command("setposition +", false)?;
         Ok(())
     }
 
@@ -4234,7 +4424,7 @@ mod tests {
             fake_state().lock().unwrap().commands.last(),
             Some(&WINAMP_PLAY)
         );
-        nowplaying.command("TogglePlay", false)?;
+        nowplaying.command("PlayPause", false)?;
         assert_eq!(
             fake_state().lock().unwrap().commands.last(),
             Some(&WINAMP_PAUSE)

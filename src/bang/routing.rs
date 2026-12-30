@@ -73,7 +73,6 @@ fn local_arity(name: &str) -> Option<usize> {
         | "nowplaying:play"
         | "nowplaying:pause"
         | "nowplaying:toggleplay"
-        | "nowplaying:playpause"
         | "nowplaying:stop"
         | "nowplaying:next"
         | "nowplaying:previous"

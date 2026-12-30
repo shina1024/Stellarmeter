@@ -253,6 +253,15 @@ impl Skin {
                     anyhow::bail!("unsupported command on [{name}]");
                 }
             }
+            Bang::NowPlaying(name, action) => {
+                if !self.measures.nowplaying_bang_command(&name, &action)? {
+                    crate::debug::push_log(
+                        "Error",
+                        "NowPlaying",
+                        format!("NowPlaying: [{name}] not found"),
+                    );
+                }
+            }
             Bang::CommandGroup(group, action) => {
                 let target = crate::section::Target::Group(group);
                 let names: Vec<_> = self

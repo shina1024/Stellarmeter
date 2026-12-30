@@ -45,6 +45,7 @@ pub enum Bang {
     SetWallpaper(String, Option<crate::desktop::wallpaper::Style>),
     Log(String, LogLevel),
     Command(String, String),
+    NowPlaying(String, String),
     CommandGroup(String, String),
     CommandGroupMember(String, String),
     Audio(String, crate::measure::AudioAction),
@@ -369,8 +370,8 @@ impl Bang {
         }
         if let Some(verb) = command.strip_prefix("nowplaying:") {
             let (target, action) = match verb {
-                "play" | "pause" | "toggleplay" | "playpause" | "stop" | "next" | "previous"
-                | "openplayer" | "closeplayer" | "toggleplayer" => {
+                "play" | "pause" | "toggleplay" | "stop" | "next" | "previous" | "openplayer"
+                | "closeplayer" | "toggleplayer" => {
                     (args.first().copied().unwrap_or(current), verb.to_owned())
                 }
                 "setposition" | "setrating" | "setvolume" | "setshuffle" | "setrepeat" => {
@@ -383,7 +384,7 @@ impl Bang {
                 }
                 _ => bail!("unknown NowPlaying bang"),
             };
-            return Ok(Self::Command(target.to_ascii_lowercase(), action));
+            return Ok(Self::NowPlaying(target.to_ascii_lowercase(), action));
         }
         if let Some(verb) = command.strip_prefix("mouse:") {
             let action = match verb {
@@ -1219,13 +1220,13 @@ mod tests {
     fn nowplaying_bangs_route_targets_and_numeric_arguments() -> Result<()> {
         let values = Readings::new();
         let ini = Ini::default();
-        let Bang::Command(name, action) =
+        let Bang::NowPlaying(name, action) =
             Bang::parse("!NowPlaying:TogglePlay Player", "current", &values, &ini)?
         else {
             bail!("expected now playing command")
         };
         assert_eq!((name.as_str(), action.as_str()), ("player", "toggleplay"));
-        let Bang::Command(name, action) = Bang::parse(
+        let Bang::NowPlaying(name, action) = Bang::parse(
             "!NowPlaying:SetPosition Player +5",
             "current",
             &values,
@@ -1249,9 +1250,10 @@ mod tests {
         };
         assert_eq!(config, r"Suite\Clock");
         assert!(
-            matches!(*inner, Bang::Command(name, action) if name == "player" && action == "setposition +5")
+            matches!(*inner, Bang::NowPlaying(name, action) if name == "player" && action == "setposition +5")
         );
         assert!(Bang::parse("!NowPlaying:SetPosition Player", "current", &values, &ini).is_err());
+        assert!(Bang::parse("!NowPlaying:PlayPause Player", "current", &values, &ini).is_err());
         Ok(())
     }
 
