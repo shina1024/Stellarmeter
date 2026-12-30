@@ -25,7 +25,7 @@ pub struct Times {
     cores: Option<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>>,
 }
 
-pub(super) fn count() -> Result<usize> {
+pub(crate) fn count() -> Result<usize> {
     // SAFETY: ALL_PROCESSOR_GROUPS is a valid group selector with no output pointers.
     let count = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
     ensure!(count > 0, "no active processors");

@@ -1,8 +1,8 @@
-use crate::{formula::number, ini::Options, meter::color};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{ini::Options, meter::color};
+use anyhow::{Result, bail};
 use std::time::{Duration, Instant};
 
-const DEFAULT_DELAY: u64 = 16;
+const DEFAULT_DELAY: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MouseCaptureCommand {
@@ -37,14 +37,10 @@ impl Mouse {
     pub fn parse(opts: &Options) -> Result<Self> {
         let relative_to_skin = crate::section::enabled_or(opts, "relativetoskin", true);
         let require_dragging = crate::section::enabled(opts, "requiredragging");
-        let delay = match opts.get("delay") {
-            Some(raw) => {
-                let millis = number(raw).context("invalid Delay")?;
-                ensure!((0.0..=u32::MAX as f64).contains(&millis), "invalid Delay");
-                Duration::from_millis(millis.trunc() as u64)
-            }
-            None => Duration::from_millis(DEFAULT_DELAY),
-        };
+        let delay = opts
+            .get("delay")
+            .map_or(DEFAULT_DELAY, |raw| super::string::read_uint(raw, 16));
+        let delay = Duration::from_millis(u64::from(delay));
         let capture_overlay_color = color(opts, "captureoverlaycolor", 0)?;
         let capture_overlay_cursor = opts
             .get("captureoverlaycursorname")
@@ -115,7 +111,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mouse_parses_defaults_overrides_and_rejects_invalid_delay() -> Result<()> {
+    fn mouse_parses_defaults_overrides_and_rainmeter_delay_fallbacks() -> Result<()> {
         let defaults = Mouse::parse(&Options::new())?;
         assert!(defaults.relative_to_skin);
         assert!(!defaults.require_dragging);
@@ -143,7 +139,12 @@ mod tests {
         assert!(!formula.relative_to_skin);
         assert!(!formula.ready());
 
-        assert!(Mouse::parse(&Options::from([("delay".into(), "-1".into())])).is_err());
+        let wrapped = Mouse::parse(&Options::from([("delay".into(), "-1".into())]))?;
+        assert_eq!(wrapped.delay, Duration::from_millis(u64::from(u32::MAX)));
+        let invalid = Mouse::parse(&Options::from([("delay".into(), "abc".into())]))?;
+        assert_eq!(invalid.delay, Duration::ZERO);
+        let overflow = Mouse::parse(&Options::from([("delay".into(), "4294967296".into())]))?;
+        assert_eq!(overflow.delay, Duration::from_millis(DEFAULT_DELAY.into()));
         assert!(
             Mouse::parse(&Options::from([(
                 "captureoverlaycolor".into(),

@@ -63,7 +63,7 @@ impl SpeedFan {
         };
         let number = opts
             .get("speedfannumber")
-            .and_then(|value| value.trim().parse::<u32>().ok())
+            .map(|value| crate::measure::string::read_uint(value, 0))
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or(0);
         Ok(Self {

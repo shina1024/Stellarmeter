@@ -1,4 +1,4 @@
-use crate::{formula::number, ini::Options};
+use crate::ini::Options;
 use anyhow::Result;
 use std::{mem::size_of, sync::Arc};
 use windows::{
@@ -45,12 +45,14 @@ impl Ping {
             .to_owned();
         let interval = opts
             .get("updaterate")
-            .map_or(Ok(32), |s| s.parse::<u32>())?
+            .map_or(32, |s| super::string::read_uint(s, 32))
             .max(1);
         let timeout = opts
             .get("timeout")
-            .map_or(Ok(30000), |s| s.parse::<u32>())?;
-        let timeout_value = opts.get("timeoutvalue").map_or(Ok(30000.), |s| number(s))?;
+            .map_or(30000, |s| super::string::read_uint(s, 30000));
+        let timeout_value = opts
+            .get("timeoutvalue")
+            .map_or(30000., |s| super::string::read_float(s, 30000.));
         Ok(Self {
             destination,
             timeout,

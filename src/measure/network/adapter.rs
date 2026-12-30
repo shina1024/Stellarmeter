@@ -60,10 +60,7 @@ impl Adapter {
             "gateway_address_v6" => Property::Address(super::addresses::Kind::Gateway6),
             _ => bail!("unsupported SysInfoType {key}"),
         };
-        let interface = match opts.get("sysinfodata").map(String::as_str) {
-            None | Some("0" | "-1") => Select::Best,
-            Some(s) => Select::parse(s),
-        };
+        let interface = Select::parse_adapter(opts.get("sysinfodata").map(String::as_str));
         Ok(Self {
             property,
             interface,

@@ -3,7 +3,7 @@ mod platform;
 pub(super) use field::Selection;
 
 use super::{folder::Totals, walk};
-use crate::{formula::number, ini::Options};
+use crate::ini::Options;
 use anyhow::{Result, bail};
 use std::{
     fs::Metadata,
@@ -118,7 +118,7 @@ impl Config {
     pub fn parse(opts: &Options) -> Result<Self> {
         let raw = |key: &str| opts.get(key).map_or("", String::as_str);
         let option = |key, default| crate::section::enabled_or(opts, key, default);
-        let recursive = match crate::formula::integer(raw("recursive"))? {
+        let recursive = match crate::measure::string::read_int(raw("recursive"), 0) {
             1 => Recursion::Totals,
             2 => Recursion::Files,
             _ => Recursion::None,
@@ -128,7 +128,7 @@ impl Config {
             "size" => Sort::Size,
             "type" => Sort::Extension,
             "date" => Sort::Date(date_type(raw("sortdatetype"))),
-            s => bail!("invalid FileView SortType={s}"),
+            _ => Sort::Name,
         };
         let exclude = !opts.contains_key("extensions");
         let extensions = raw(if exclude {
@@ -143,7 +143,7 @@ impl Config {
         .collect();
         let wildcard = raw("wildcardsearch");
         Ok(Self {
-            count: opts.get("count").map_or(Ok(1.), |s| number(s))?.max(1.) as usize,
+            count: crate::measure::string::read_int(raw("count"), 1).max(1) as usize,
             recursive,
             order,
             ascending: option("sortascending", true),

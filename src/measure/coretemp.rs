@@ -129,7 +129,7 @@ impl CoreTemp {
         };
         let index = opts
             .get("coretempindex")
-            .and_then(|value| value.trim().parse::<i32>().ok())
+            .map(|value| crate::measure::string::read_int(value, 0))
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or(0);
         Ok(Self { kind, index })

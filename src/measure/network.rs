@@ -187,13 +187,33 @@ fn wide(data: &[u16]) -> String {
 
 impl Select {
     fn parse(value: &str) -> Self {
-        match value {
-            "0" => Self::All,
-            s if s.eq_ignore_ascii_case("best") || s.is_empty() => Self::Best,
-            s => s
-                .parse()
-                .map(Self::Index)
-                .unwrap_or_else(|_| Self::Name(s.into())),
+        if !value.is_empty() && !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return if value.eq_ignore_ascii_case("best") {
+                Self::Best
+            } else {
+                Self::Name(value.into())
+            };
+        }
+        match super::string::read_uint(value, 0) {
+            0 => Self::All,
+            index => Self::Index(index),
+        }
+    }
+
+    fn parse_adapter(value: Option<&str>) -> Self {
+        let Some(value) = value else {
+            return Self::Best;
+        };
+        if !value.is_empty() && !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return if value.eq_ignore_ascii_case("best") {
+                Self::Best
+            } else {
+                Self::Name(value.into())
+            };
+        }
+        match super::string::read_int(value, 0) {
+            data if data <= 0 => Self::Best,
+            data => Self::Index(data as u32),
         }
     }
     fn matches(&self, row: &MIB_IF_ROW2, best: u32) -> bool {

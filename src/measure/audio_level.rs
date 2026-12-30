@@ -1,7 +1,7 @@
 use super::Readings;
 use super::audio::{create_enumerator, property_string, task_string};
-use crate::{com::Com, formula::number, ini::Options};
-use anyhow::{Context, Result};
+use crate::{com::Com, ini::Options};
+use anyhow::Result;
 use std::{
     ffi::c_void,
     ptr, slice,
@@ -261,10 +261,10 @@ impl AudioLevel {
         let port = Port::parse(opts.get("port").map(String::as_str));
         let channel = Channel::parse(opts.get("channel").map_or("", String::as_str));
         let kind = Kind::parse(opts.get("type").map_or("", String::as_str));
-        let fft_idx = parse_index(opts, "fftidx")?;
-        let band_idx = parse_index(opts, "bandidx")?;
+        let fft_idx = parse_index(opts, "fftidx", 0);
+        let band_idx = parse_index(opts, "bandidx", 0);
 
-        let fft_size_raw = parse_integer(opts, "fftsize", 0)?;
+        let fft_size_raw = parse_integer(opts, "fftsize", 0);
         let fft_size = if fft_size_raw < 0 || fft_size_raw % 2 != 0 {
             0
         } else {
@@ -276,35 +276,35 @@ impl AudioLevel {
         let fft_overlap = if fft_size == 0 {
             0
         } else {
-            let overlap = parse_integer(opts, "fftoverlap", 0)?;
+            let overlap = parse_integer(opts, "fftoverlap", 0);
             if overlap < 0 || overlap >= fft_size as i64 {
                 0
             } else {
                 overlap as usize
             }
         };
-        let bands_raw = parse_integer(opts, "bands", 0)?;
+        let bands_raw = parse_integer(opts, "bands", 0);
         let bands = usize::try_from(bands_raw)
             .ok()
             .filter(|value| *value <= MAX_BANDS)
             .unwrap_or(0);
-        let freq_min = parse_float(opts, "freqmin", 20.0)?.max(0.0);
-        let freq_max = parse_float(opts, "freqmax", 20_000.0)?.max(0.0);
+        let freq_min = parse_float(opts, "freqmin", 20.0).max(0.0);
+        let freq_max = parse_float(opts, "freqmax", 20_000.0).max(0.0);
         let env_rms = [
-            parse_millis(opts, "rmsattack", 300)?,
-            parse_millis(opts, "rmsdecay", 300)?,
+            parse_millis(opts, "rmsattack", 300),
+            parse_millis(opts, "rmsdecay", 300),
         ];
         let env_peak = [
-            parse_millis(opts, "peakattack", 50)?,
-            parse_millis(opts, "peakdecay", 2500)?,
+            parse_millis(opts, "peakattack", 50),
+            parse_millis(opts, "peakdecay", 2500),
         ];
         let env_fft = [
-            parse_millis(opts, "fftattack", 300)?,
-            parse_millis(opts, "fftdecay", 300)?,
+            parse_millis(opts, "fftattack", 300),
+            parse_millis(opts, "fftdecay", 300),
         ];
-        let gain_rms = parse_float(opts, "rmsgain", 1.0)?.max(0.0);
-        let gain_peak = parse_float(opts, "peakgain", 1.0)?.max(0.0);
-        let sensitivity = parse_float(opts, "sensitivity", 35.0)?.max(1.0);
+        let gain_rms = parse_float(opts, "rmsgain", 1.0).max(0.0);
+        let gain_peak = parse_float(opts, "peakgain", 1.0).max(0.0);
+        let sensitivity = parse_float(opts, "sensitivity", 35.0).max(1.0);
         let monitor_sessions = port == Port::Output
             && ["onaudiostartaction", "onaudioendaction"]
                 .iter()
@@ -430,26 +430,23 @@ impl AudioLevel {
     }
 }
 
-fn parse_float(opts: &Options, key: &str, default: f64) -> Result<f64> {
-    match opts.get(key) {
-        Some(raw) if raw.is_empty() || (raw.starts_with('#') && raw.ends_with('#')) => Ok(default),
-        Some(raw) => number(raw).with_context(|| format!("invalid {key}")),
-        None => Ok(default),
-    }
+fn parse_float(opts: &Options, key: &str, default: f64) -> f64 {
+    opts.get(key)
+        .map_or(default, |raw| super::string::read_float(raw, default))
 }
 
-fn parse_integer(opts: &Options, key: &str, default: i64) -> Result<i64> {
-    Ok(parse_float(opts, key, default as f64)?.trunc() as i64)
+fn parse_integer(opts: &Options, key: &str, default: i32) -> i64 {
+    opts.get(key).map_or(i64::from(default), |raw| {
+        i64::from(super::string::read_int(raw, default))
+    })
 }
 
-fn parse_index(opts: &Options, key: &str) -> Result<usize> {
-    let value = parse_integer(opts, key, 0)?;
-    Ok(usize::try_from(value).unwrap_or(0))
+fn parse_index(opts: &Options, key: &str, default: i32) -> usize {
+    usize::try_from(parse_integer(opts, key, default)).unwrap_or(0)
 }
 
-fn parse_millis(opts: &Options, key: &str, default: u32) -> Result<u32> {
-    let value = parse_float(opts, key, default as f64)?;
-    Ok(value.trunc().clamp(0.0, u32::MAX as f64) as u32)
+fn parse_millis(opts: &Options, key: &str, default: i32) -> u32 {
+    parse_integer(opts, key, default).max(0) as u32
 }
 
 fn evaluate(
@@ -1622,6 +1619,34 @@ mod tests {
         ]))?;
         assert_eq!(overlap.config.fft_size, 16);
         assert_eq!(overlap.config.fft_overlap, 0);
+
+        let invalid = AudioLevel::parse(&Options::from([
+            ("fftsize".into(), "abc".into()),
+            ("fftoverlap".into(), "abc".into()),
+            ("bands".into(), "abc".into()),
+            ("freqmin".into(), "abc".into()),
+            ("freqmax".into(), "1e400".into()),
+            ("rmsattack".into(), "abc".into()),
+            ("rmsdecay".into(), "2147483648".into()),
+            ("rmsgain".into(), "abc".into()),
+            ("peakgain".into(), "1e400".into()),
+            ("sensitivity".into(), "abc".into()),
+            ("fftidx".into(), "abc".into()),
+            ("bandidx".into(), "2147483648".into()),
+        ]))?;
+        assert_eq!(invalid.config.fft_size, 0);
+        assert_eq!(invalid.config.fft_overlap, 0);
+        assert_eq!(invalid.config.bands, 0);
+        assert_eq!(invalid.config.freq_min, 0.0);
+        assert_eq!(invalid.config.freq_max, 20_000.0);
+        assert_eq!(invalid.config.env_rms, [0, 300]);
+        assert_eq!(invalid.config.env_peak, [50, 2500]);
+        assert_eq!(invalid.config.env_fft, [300, 300]);
+        assert_eq!(invalid.config.gain_rms, 0.0);
+        assert_eq!(invalid.config.gain_peak, 1.0);
+        assert_eq!(invalid.config.sensitivity, 1.0);
+        assert_eq!(invalid.fft_idx, 0);
+        assert_eq!(invalid.band_idx, 0);
 
         for (name, expected) in [
             ("L", Channel::FrontLeft),

@@ -69,17 +69,16 @@ impl Config {
         };
         let intf_id = opts
             .get("wifiintfid")
-            .and_then(|value| value.trim().parse::<i32>().ok())
-            .unwrap_or(0);
+            .map_or(0, |value| crate::measure::string::read_int(value, 0));
         let list_style = opts
             .get("wifiliststyle")
-            .and_then(|value| value.trim().parse::<i32>().ok())
+            .map(|value| crate::measure::string::read_int(value, 0))
             .filter(|value| (0..=7).contains(value))
             .and_then(|value| u8::try_from(value).ok())
             .unwrap_or(0);
         let list_limit = opts
             .get("wifilistlimit")
-            .and_then(|value| value.trim().parse::<i32>().ok())
+            .map(|value| crate::measure::string::read_int(value, 5))
             .filter(|value| *value > 0)
             .and_then(|value| usize::try_from(value).ok())
             .unwrap_or(5);

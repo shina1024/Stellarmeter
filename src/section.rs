@@ -191,7 +191,7 @@ impl Schedule {
     pub fn parse_with_default(opts: &Options, default_divider: i32) -> Result<Self> {
         let divider = opts
             .get("updatedivider")
-            .map_or(Ok(default_divider), |v| update_divider(v))?;
+            .map_or(default_divider, |v| update_divider(v, default_divider));
         Ok(Self {
             divider,
             remaining: Some(0),
@@ -235,9 +235,9 @@ impl Schedule {
     }
 }
 
-fn update_divider(raw: &str) -> Result<i32> {
-    let divider = crate::formula::integer(raw)?;
-    Ok(if divider == 0 { 1 } else { divider })
+fn update_divider(raw: &str, default: i32) -> i32 {
+    let divider = crate::measure::string::read_int(raw, default);
+    if divider == 0 { 1 } else { divider }
 }
 
 fn default_update_divider(ini: &Ini) -> Result<i32> {
@@ -248,7 +248,7 @@ fn default_update_divider(ini: &Ini) -> Result<i32> {
     else {
         return Ok(1);
     };
-    update_divider(&ini.expand(raw, "rainmeter")?).context("DefaultUpdateDivider")
+    Ok(update_divider(&ini.expand(raw, "rainmeter")?, 1))
 }
 
 fn resolved(
@@ -352,7 +352,8 @@ pub(crate) fn resolve_with_custom(
 
 #[cfg(test)]
 mod tests {
-    use super::group_matches;
+    use super::{Schedule, group_matches, update_divider};
+    use crate::ini::Options;
 
     #[test]
     fn group_selectors_support_any_and_all_membership() {
@@ -365,5 +366,20 @@ mod tests {
         assert!(group_matches("First|Second", "First|"));
         assert!(!group_matches("", "First"));
         assert!(!group_matches("First", ""));
+    }
+
+    #[test]
+    fn update_divider_fallbacks_match_rainmeter_read_int() -> anyhow::Result<()> {
+        assert_eq!(update_divider("abc", 3), 1);
+        assert_eq!(update_divider("2147483648", 3), 3);
+        assert_eq!(update_divider("2.9", 3), 2);
+        assert_eq!(update_divider("0", 3), 1);
+        assert_eq!(update_divider("-1", 3), -1);
+        let schedule = Schedule::parse_with_default(
+            &Options::from([("updatedivider".into(), "2147483648".into())]),
+            4,
+        )?;
+        assert_eq!(schedule.divider, 4);
+        Ok(())
     }
 }

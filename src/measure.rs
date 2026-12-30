@@ -41,7 +41,7 @@ pub use run::{RunJob, RunResult};
 pub use script::Command as ScriptCommand;
 mod shared_memory;
 mod speedfan;
-mod string;
+pub(crate) mod string;
 pub(crate) use string::prefix as numeric_prefix;
 mod substitute;
 mod syscolor;
@@ -68,12 +68,11 @@ mod storage;
 pub(crate) mod udisk;
 mod web_now_playing;
 use crate::{
-    formula::number,
     ini::{Ini, Options},
     metrics::{Cpu, Sample},
     section::CustomResolver,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Local, Locale};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -277,9 +276,12 @@ impl Measure {
             "audiolevel" => Source::AudioLevel(audio_level::AudioLevel::parse(opts)?),
             "coretemp" => Source::CoreTemp(coretemp::CoreTemp::parse(opts)?),
             "cpu" => {
-                let n = opts.get("processor").map_or(Ok(0.), |s| number(s))?;
-                ensure!(n >= 0. && n.fract() == 0., "invalid Processor");
-                Source::Cpu(Cpu::new(n as usize))
+                let n = opts
+                    .get("processor")
+                    .map_or(0, |raw| string::read_int(raw, 0));
+                let count = crate::metrics::cpu_count().unwrap_or(0);
+                let index = usize::try_from(n).ok().filter(|n| *n <= count);
+                Source::Cpu(Cpu::new(index.unwrap_or(0)))
             }
             "string" => Source::Text(string::Text::parse(opts)?),
             "configactive" => Source::ConfigActive(config_active::ConfigActive::parse(opts)),
@@ -305,7 +307,7 @@ impl Measure {
                     )
                 }),
             },
-            "loop" => Source::Loop(looping::Loop::parse(opts)?),
+            "loop" => Source::Loop(looping::Loop::parse(opts)),
             "process" => Source::Process(
                 opts.get("processname")
                     .map_or("", String::as_str)

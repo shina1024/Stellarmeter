@@ -55,6 +55,164 @@ AverageSize=2
 }
 
 #[test]
+fn measure_numeric_options_match_rainmeter_read_int_uint_and_float_fallbacks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(&data)?;
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(data.join(name), name)?;
+    }
+    let path = dir.path().join("Numeric.ini");
+    std::fs::write(
+        &path,
+        r#"
+[LoopBad]
+Measure=Loop
+StartValue=abc
+EndValue=2147483648
+Increment=1.9
+LoopCount=(1+
+[LoopPartial]
+Measure=Loop
+StartValue=10
+EndValue=1
+Increment=-3.9
+[UptimeBad]
+Measure=Uptime
+SecondsValue=abc
+[UptimePartial]
+Measure=Uptime
+SecondsValue=12.9abc
+[UptimeOverflow]
+Measure=Uptime
+SecondsValue=1e400
+[ViewCountBad]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileCount
+Count=abc
+Recursive=abc
+[ViewCountPartial]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileCount
+Count=2.9
+[ViewCountOverflow]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileCount
+Count=2147483648
+[ViewIndexBad]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileName
+Count=3
+Index=abc
+ShowDotDot=0
+[ViewIndexPartial]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileName
+Count=3
+Index=2.9
+ShowDotDot=0
+[ViewIndexDefault]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileName
+Count=3
+ShowDotDot=0
+[ViewSortBad]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=FileName
+Count=3
+SortType=Bogus
+ShowDotDot=0
+[ViewTypeBad]
+Measure=FileView
+Path=#CURRENTPATH#Data
+Type=Bogus
+[DivBad]
+Measure=Calc
+Formula=Counter
+UpdateDivider=abc
+[DivOverflow]
+Measure=Calc
+Formula=Counter
+UpdateDivider=2147483648
+[DivPartial]
+Measure=Calc
+Formula=Counter
+UpdateDivider=2.9
+[CalcOverflow]
+Measure=Calc
+Formula=Random
+LowBound=100
+HighBound=2147483648
+UpdateRandom=0
+[SysBad]
+Measure=SysInfo
+SysInfoType=SCREEN_WIDTH
+SysInfoData=abc
+[SysDefault]
+Measure=SysInfo
+SysInfoType=SCREEN_WIDTH
+[SysOverflow]
+Measure=SysInfo
+SysInfoType=SCREEN_WIDTH
+SysInfoData=2147483648
+"#,
+    )?;
+    let ini = Ini::load(&path, None)?;
+    let mut measures = Measures::parse(&ini)?;
+    let clock = Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    };
+    for _ in 0..6 {
+        measures.update(&ini, clock, None)?;
+    }
+    let values = &measures.values;
+    assert_eq!(values["loopbad"].value, 5.);
+    assert_eq!(values["looppartial"].value, 7.);
+    assert_eq!(values["uptimebad"].value, 0.);
+    assert_eq!(values["uptimepartial"].value, 12.);
+    assert_eq!(values["uptimeoverflow"].value, 0.);
+    assert_eq!(values["viewcountbad"].value, 3.);
+    assert_eq!(values["viewcountpartial"].value, 3.);
+    assert_eq!(values["viewcountoverflow"].value, 3.);
+    assert_eq!(values["viewindexbad"].text.as_deref(), Some("b.txt"));
+    assert_eq!(values["viewindexpartial"].text.as_deref(), Some("b.txt"));
+    assert_eq!(values["viewindexdefault"].text.as_deref(), Some("a.txt"));
+    assert_eq!(values["viewsortbad"].text.as_deref(), Some("a.txt"));
+    assert_eq!(
+        values["viewtypebad"].text.as_deref(),
+        Some(format!("{}\\", data.display()).as_str())
+    );
+    assert_eq!(values["divbad"].value, 6.);
+    assert_eq!(values["divoverflow"].value, 6.);
+    assert_eq!(values["divpartial"].value, 5.);
+    assert_eq!(values["calcoverflow"].value, 100.);
+    assert_eq!(values["sysbad"].value, 0.);
+    assert_eq!(values["sysoverflow"].value, values["sysdefault"].value);
+
+    let ping = |value: &str| -> Result<f64> {
+        let mut ping = ping::Ping::parse(&Options::from([
+            ("destaddress".into(), String::new()),
+            ("timeoutvalue".into(), value.into()),
+            ("updaterate".into(), "abc".into()),
+            ("timeout".into(), "abc".into()),
+        ]))?;
+        ping.tick();
+        Ok(ping.job().expect("ping job").run().value)
+    };
+    assert_eq!(ping("abc")?, 0.);
+    assert_eq!(ping("1e400")?, 30000.);
+    Ok(())
+}
+
+#[test]
 fn chameleon_reads_cover_art_from_another_measure_and_shares_the_palette() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Cover.ini");

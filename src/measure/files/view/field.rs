@@ -1,6 +1,6 @@
 use super::{Entry, Listing, date_type, directory, platform};
-use crate::{formula::number, ini::Options, raster::system_image};
-use anyhow::{Result, bail};
+use crate::{ini::Options, raster::system_image};
+use anyhow::Result;
 
 #[derive(Clone, Copy)]
 enum Type {
@@ -39,12 +39,12 @@ impl Selection {
             "icon" => Type::Icon(system_image::size(raw("iconsize"))),
             "filepath" => Type::FilePath,
             "pathtofile" => Type::PathToFile,
-            other => bail!("unsupported FileView Type={other}"),
+            _ => Type::FolderPath,
         };
-        let index = opts.get("index").map_or(Ok(1.), |v| number(v))?;
+        let index = crate::measure::string::read_int(raw("index"), 1);
         Ok(Self {
             kind,
-            index: if index < 1. { 1 } else { (index as usize) - 1 },
+            index: if index < 1 { 1 } else { (index as usize) - 1 },
             absolute: crate::section::enabled(opts, "ignorecount"),
         })
     }

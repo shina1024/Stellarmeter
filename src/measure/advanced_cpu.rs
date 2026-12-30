@@ -134,8 +134,7 @@ impl AdvancedCPU {
             excludes: process_list(opts.get("cpuexclude")),
             top_process: opts
                 .get("topprocess")
-                .and_then(|value| value.trim().parse().ok())
-                .unwrap_or(0),
+                .map_or(0, |value| crate::measure::string::read_int(value, 0)),
             top_name: String::new(),
         })
     }

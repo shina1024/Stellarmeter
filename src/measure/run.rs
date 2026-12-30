@@ -1,5 +1,5 @@
 use crate::ini::Options;
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use std::{
     fs,
     os::windows::ffi::OsStrExt,
@@ -452,8 +452,7 @@ impl RunCommand {
         let start_in_folder = opts.get("startinfolder").cloned();
         let timeout = opts
             .get("timeout")
-            .map_or(Ok(-1), |value| value.parse::<i32>())
-            .context("invalid Timeout")?;
+            .map_or(-1, |value| crate::measure::string::read_int(value, -1));
         let state = match opts
             .get("state")
             .map(|value| value.to_ascii_lowercase())
@@ -463,7 +462,7 @@ impl RunCommand {
             Some("show") => WindowState::Show,
             Some("minimize") => WindowState::Minimize,
             Some("maximize") => WindowState::Maximize,
-            Some(other) => bail!("invalid State={other}"),
+            Some(_) => WindowState::Hide,
         };
         let output_type = match opts
             .get("outputtype")
@@ -473,7 +472,7 @@ impl RunCommand {
             None | Some("utf16") | Some("utf-16") => OutputType::Utf16,
             Some("utf8") | Some("utf-8") => OutputType::Utf8,
             Some("ansi") => OutputType::Ansi,
-            Some(other) => bail!("invalid OutputType={other}"),
+            Some(_) => OutputType::Utf16,
         };
         Ok(Self {
             program,
@@ -747,7 +746,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_defaults_aliases_and_rejects_invalid_options() -> Result<()> {
+    fn parses_defaults_aliases_and_rainmeter_fallbacks() -> Result<()> {
         let run = RunCommand::parse(&Options::from([("measure".into(), "RunCommand".into())]))?;
         assert!(run.program.contains("cmd") || run.program.contains("COMSPEC"));
         assert_eq!(run.timeout, -1);
@@ -765,11 +764,17 @@ mod tests {
         assert_eq!(run.state, WindowState::Minimize);
         assert_eq!(run.output_type, OutputType::Utf8);
 
-        assert!(RunCommand::parse(&Options::from([("state".into(), "invalid".into())])).is_err());
-        assert!(
-            RunCommand::parse(&Options::from([("outputtype".into(), "invalid".into())])).is_err()
-        );
-        assert!(RunCommand::parse(&Options::from([("timeout".into(), "soon".into())])).is_err());
+        let fallback = RunCommand::parse(&Options::from([
+            ("state".into(), "invalid".into()),
+            ("outputtype".into(), "invalid".into()),
+            ("timeout".into(), "soon".into()),
+        ]))?;
+        assert_eq!(fallback.state, WindowState::Hide);
+        assert_eq!(fallback.output_type, OutputType::Utf16);
+        assert_eq!(fallback.timeout, 0);
+        let overflow =
+            RunCommand::parse(&Options::from([("timeout".into(), "2147483648".into())]))?;
+        assert_eq!(overflow.timeout, -1);
         Ok(())
     }
 

@@ -1,5 +1,5 @@
-use crate::{formula::number, ini::Options};
-use anyhow::{Result, ensure};
+use super::string::read_int;
+use crate::ini::Options;
 
 #[derive(PartialEq)]
 struct Settings {
@@ -17,30 +17,23 @@ pub struct Loop {
 }
 
 impl Loop {
-    pub fn parse(opts: &Options) -> Result<Self> {
-        let integer = |key: &str, fallback| -> Result<i32> {
-            let Some(raw) = opts.get(key) else {
-                return Ok(fallback);
-            };
-            let value = number(raw)?.trunc();
-            ensure!(
-                (i32::MIN as f64..=i32::MAX as f64).contains(&value),
-                "invalid {key}"
-            );
-            Ok(value as i32)
+    pub fn parse(opts: &Options) -> Self {
+        let integer = |key: &str, fallback| {
+            opts.get(key)
+                .map_or(fallback, |raw| read_int(raw, fallback))
         };
         let settings = Settings {
-            start: integer("startvalue", 1)?,
-            end: integer("endvalue", 100)?,
-            increment: integer("increment", 1)?,
-            count: integer("loopcount", 0)?,
+            start: integer("startvalue", 1),
+            end: integer("endvalue", 100),
+            increment: integer("increment", 1),
+            count: integer("loopcount", 0),
         };
-        Ok(Self {
+        Self {
             current: settings.start,
             settings,
             completed: 0,
             first: true,
-        })
+        }
     }
 
     pub fn range(&self) -> (f64, f64) {
@@ -92,13 +85,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finite_loops_hold_the_exact_end_value_and_restart_on_reset() -> Result<()> {
+    fn finite_loops_hold_the_exact_end_value_and_restart_on_reset() {
         let mut counter = Loop::parse(&Options::from([
             ("startvalue".into(), "-3.8".into()),
             ("endvalue".into(), "4".into()),
             ("increment".into(), "(8/2)".into()),
             ("loopcount".into(), "2".into()),
-        ]))?;
+        ]));
         assert_eq!(counter.range(), (-3., 4.));
         assert_eq!(
             [(); 8].map(|_| counter.read()),
@@ -106,24 +99,34 @@ mod tests {
         );
         assert_eq!(counter.reset(), -3.);
         assert_eq!(counter.read(), -3.);
-        Ok(())
     }
 
     #[test]
-    fn decreasing_and_default_loops_use_the_lower_and_upper_bounds() -> Result<()> {
+    fn decreasing_and_default_loops_use_the_lower_and_upper_bounds() {
         let mut counter = Loop::parse(&Options::from([
             ("startvalue".into(), "10".into()),
             ("endvalue".into(), "1".into()),
             ("increment".into(), "-3".into()),
-        ]))?;
+        ]));
         assert_eq!(counter.range(), (1., 10.));
         assert_eq!([(); 6].map(|_| counter.read()), [10., 7., 4., 1., 10., 7.]);
-        let mut counter = Loop::parse(&Options::new())?;
+        let mut counter = Loop::parse(&Options::new());
         assert_eq!(counter.range(), (1., 100.));
         for n in 1..=100 {
             assert_eq!(counter.read(), n as f64);
         }
         assert_eq!(counter.read(), 1.);
-        Ok(())
+    }
+
+    #[test]
+    fn invalid_loop_numbers_use_rainmeter_fallbacks() {
+        let mut counter = Loop::parse(&Options::from([
+            ("startvalue".into(), "abc".into()),
+            ("endvalue".into(), "2147483648".into()),
+            ("increment".into(), "1.9".into()),
+            ("loopcount".into(), "(1+".into()),
+        ]));
+        assert_eq!(counter.range(), (0., 100.));
+        assert_eq!([(); 4].map(|_| counter.read()), [0., 1., 2., 3.]);
     }
 }

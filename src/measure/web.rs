@@ -105,7 +105,7 @@ pub struct Request {
     proxy: ProxySetting,
     flags: FetchFlags,
     code_page: u32,
-    debug: u8,
+    debug: i32,
     debug_file: Option<PathBuf>,
 }
 
@@ -376,18 +376,18 @@ fn captures(pattern: Option<&Pattern>, input: &str) -> Result<Vec<String>> {
     captures_with_debug(pattern, input, 0)
 }
 
-fn captures_with_debug(pattern: Option<&Pattern>, input: &str, debug: u8) -> Result<Vec<String>> {
+fn captures_with_debug(pattern: Option<&Pattern>, input: &str, debug: i32) -> Result<Vec<String>> {
     let Some(pattern) = pattern else {
         return Ok(vec![input.to_string()]);
     };
     let mut output = Vec::new();
     pattern.for_matches(input, |_, groups| {
         let mut bytes = 0;
-        for index in 0..groups.len().min(100) {
+        for index in 0..groups.len().min(150) {
             let text = groups.get(index)?.unwrap_or_default();
             bytes += text.len();
             ensure!(bytes <= LIMIT as usize * 3, "captured text too large");
-            if debug == 1 {
+            if debug != 0 {
                 let preview: String = text.chars().take(256).collect();
                 eprintln!("WebParser: Index {index:2}: {preview}");
             }
@@ -554,7 +554,7 @@ pub struct Web {
     active_download: Option<Arc<Request>>,
     downloaded_file: Option<DownloadedFile>,
     download_error: bool,
-    debug: u8,
+    debug: i32,
     log_substring_errors: bool,
     number_format: NumberFormat,
     pub value: String,
@@ -576,23 +576,17 @@ impl Web {
             .get("jsonpointer")
             .filter(|p| !p.is_empty() && pattern.is_none())
             .cloned();
-        let integer = |key: &str, default| -> Result<i32> {
-            let Some(raw) = opts.get(key).map(|s| s.trim()) else {
-                return Ok(default);
-            };
-            if raw.starts_with('(') {
-                crate::formula::integer(raw)
-            } else {
-                raw.parse().with_context(|| format!("invalid {key}"))
-            }
+        let integer = |key: &str, default| -> i32 {
+            opts.get(key)
+                .map_or(default, |raw| super::string::read_int(raw, default))
         };
-        let decode_references = match integer("decodecharacterreference", 0).unwrap_or_default() {
+        let decode_references = match integer("decodecharacterreference", 0) {
             mode @ 1..=3 => mode as u8,
             _ => 0,
         };
         let decode_code_points = crate::section::enabled(opts, "decodecodepoints");
-        let code_page = u32::try_from(integer("codepage", 0)?).context("invalid CodePage")?;
-        let debug = u8::try_from(integer("debug", 0)?).context("invalid Debug")?;
+        let code_page = integer("codepage", 0) as u32;
+        let debug = integer("debug", 0);
         let log_substring_errors = crate::section::enabled_or(opts, "logsubstringerrors", true);
         let flags = FetchFlags::parse(opts);
         let debug_file = (debug == 2).then(|| {
@@ -713,20 +707,16 @@ impl Web {
                 debug_file,
             }))
         };
-        let index = |key| -> Result<usize> {
-            Ok(if pointer.is_none() {
-                integer(key, 0)?.max(0) as usize
+        let index = |key| -> usize {
+            if pointer.is_none() {
+                integer(key, 0).max(0) as usize
             } else {
                 0
-            })
+            }
         };
-        let second = index("stringindex2")?;
-        let index = index("stringindex")?;
-        ensure!(
-            index < 100 && second < 100,
-            "StringIndex must be between 0 and 99"
-        );
-        let interval = (integer("updaterate", 600)? as u32).max(1);
+        let second = index("stringindex2");
+        let index = index("stringindex");
+        let interval = (integer("updaterate", 600) as u32).max(1);
         Ok(Self {
             input,
             pointer,
@@ -1671,13 +1661,18 @@ mod tests {
             panic!("expected captures");
         };
         assert_eq!(captures[1], "東京");
-        assert!(
-            Web::parse(&Options::from([
-                ("url".into(), "https://example.invalid/".into()),
-                ("codepage".into(), "invalid".into()),
-            ]))
-            .is_err()
-        );
+        let fallback = Web::parse(&Options::from([
+            ("url".into(), "https://example.invalid/".into()),
+            ("codepage".into(), "invalid".into()),
+            ("debug".into(), "-1".into()),
+            ("stringindex".into(), "150".into()),
+        ]))?;
+        let Input::Fetch(request) = &fallback.input else {
+            panic!("expected fetch request");
+        };
+        assert_eq!(request.code_page, 0);
+        assert_eq!(fallback.debug, -1);
+        assert_eq!(fallback.index, 150);
         Ok(())
     }
 

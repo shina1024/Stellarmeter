@@ -1,4 +1,4 @@
-use crate::{formula::number, ini::Options};
+use crate::ini::Options;
 use anyhow::{Context, Result, bail, ensure};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
@@ -135,8 +135,7 @@ impl Uptime {
         let seconds = opts
             .get("secondsvalue")
             .filter(|s| !s.is_empty())
-            .map(|raw| number(raw).map(|n| n.abs().trunc() as u64))
-            .transpose()?;
+            .map(|raw| super::string::read_float(raw, 0.).abs().trunc() as u64);
         let parts = parts(format)?;
         let add_days = !format.contains("%4")
             && (!opts.contains_key("adddaystohours")

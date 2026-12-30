@@ -58,11 +58,16 @@ impl SysInfo {
             | "work_area_left"
             | "work_area_width"
             | "work_area_height" => {
-                let number = opts
+                let data = opts
                     .get("sysinfodata")
-                    .filter(|n| !n.is_empty() && *n != "-1")
-                    .map(|n| n.parse::<usize>())
-                    .transpose()?;
+                    .map_or(-1, |raw| crate::measure::string::read_int(raw, -1));
+                let number = if data == -1 {
+                    None
+                } else if data > 0 {
+                    Some(data as usize)
+                } else {
+                    Some(usize::MAX)
+                };
                 Self::Display(kind, number)
             }
             "timezone_isdst"

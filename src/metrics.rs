@@ -5,7 +5,7 @@ mod cpu;
 mod power;
 mod process;
 pub(crate) use battery::Battery;
-pub(crate) use cpu::{Cpu, CpuInfo};
+pub(crate) use cpu::{Cpu, CpuInfo, count as cpu_count};
 
 #[derive(Default)]
 pub struct Sample {

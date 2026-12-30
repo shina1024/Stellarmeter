@@ -1,8 +1,5 @@
 use super::Readings;
-use crate::{
-    formula::{Formula, integer},
-    ini::Options,
-};
+use crate::{formula::Formula, ini::Options};
 use anyhow::{Result, bail};
 
 struct Random {
@@ -15,11 +12,8 @@ struct Random {
 impl Random {
     fn parse(opts: &Options) -> Self {
         let bound = |key: &str, default: i32| -> i32 {
-            match opts.get(key) {
-                None => default,
-                Some(raw) if raw.is_empty() => default,
-                Some(raw) => integer(raw).unwrap_or(default),
-            }
+            opts.get(key)
+                .map_or(default, |raw| super::string::read_int(raw, default))
         };
         let low = bound("lowbound", 0);
         let high = bound("highbound", 100);

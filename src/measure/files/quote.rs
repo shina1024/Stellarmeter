@@ -41,7 +41,7 @@ impl Quote {
         Self {
             recursive: opts
                 .get("subfolders")
-                .is_none_or(|v| crate::formula::integer(v).is_ok_and(|n| n == 1)),
+                .is_none_or(|v| crate::measure::string::read_int(v, 1) == 1),
             filters,
             separator: opts.get("separator").map_or("\n", String::as_str).into(),
         }

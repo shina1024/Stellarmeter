@@ -57,6 +57,7 @@ impl NumberFormat {
 
 unsafe extern "C" {
     fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
+    fn wcstol(s: *const u16, end: *mut *const u16, base: i32) -> i32;
     fn wcstoul(s: *const u16, end: *mut *const u16, base: i32) -> u32;
     fn _errno() -> *mut i32;
 }
@@ -151,6 +152,26 @@ pub(crate) fn read_float(value: &str, default: f64) -> f64 {
     read_float_value(value).unwrap_or(default)
 }
 
+pub(crate) fn read_int(value: &str, default: i32) -> i32 {
+    if value.is_empty() {
+        return default;
+    }
+    if value.starts_with('(') {
+        return crate::formula::number(value)
+            .map_or(default, |value| crate::formula::truncate_i64(value) as i32);
+    }
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
+    unsafe {
+        *_errno() = 0;
+        let number = wcstol(text.as_ptr(), std::ptr::null_mut(), 10);
+        if *_errno() != ERANGE {
+            return number;
+        }
+    }
+    default
+}
+
 pub(crate) fn read_uint(value: &str, default: u32) -> u32 {
     if value.is_empty() {
         return default;
@@ -215,5 +236,19 @@ mod tests {
         assert_eq!(read_uint("(2.9)", 7), 2);
         assert_eq!(read_uint("(-1)", 7), u32::MAX);
         assert_eq!(read_uint("(1+", 7), 7);
+    }
+
+    #[test]
+    fn signed_reading_matches_rainmeter_defaults_and_formulas() {
+        assert_eq!(read_int("", 7), 7);
+        assert_eq!(read_int("abc", 7), 0);
+        assert_eq!(read_int("3.9", 7), 3);
+        assert_eq!(read_int(" -3.9 ms", 7), -3);
+        assert_eq!(read_int("12abc", 7), 12);
+        assert_eq!(read_int("2147483647", 7), i32::MAX);
+        assert_eq!(read_int("-2147483648", 7), i32::MIN);
+        assert_eq!(read_int("2147483648", 7), 7);
+        assert_eq!(read_int("(-3.9)", 7), -3);
+        assert_eq!(read_int("(1+", 7), 7);
     }
 }
