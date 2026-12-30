@@ -12,7 +12,7 @@ use std::{
 
 pub type Options = HashMap<String, String>;
 
-const RAINMETER_VERSION: [u32; 4] = [5, 0, 2, 5423];
+const RAINMETER_VERSION: [u32; 4] = [5, 0, 3, 5430];
 
 fn app_version_parts(raw: &str) -> Option<Vec<u32>> {
     if raw.is_empty()

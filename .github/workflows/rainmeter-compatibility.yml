@@ -1,0 +1,63 @@
+name: Rainmeter compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 0 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve latest stable Rainmeter release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = gh api repos/rainmeter/rainmeter/releases/latest --jq .tag_name
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Rainmeter release' }
+          if ($tag -cnotmatch '^v(\d+\.\d+\.\d+\.\d+)$') {
+            throw "Unexpected Rainmeter release tag: $tag"
+          }
+          Write-Host "Testing Rainmeter $tag"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+
+      - name: Fetch bundled skins
+        uses: actions/checkout@v6
+        with:
+          repository: rainmeter/rainmeter
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          path: rainmeter
+          sparse-checkout: Build/Skins
+          persist-credentials: false
+
+      - run: cargo build --locked
+
+      - name: Initialize bundled skins
+        run: .\target\debug\Stellarmeter.exe --check rainmeter/Build/Skins
+
+      - name: Check latest AppVersion requirement
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $skin = Join-Path $env:RUNNER_TEMP 'AppVersion.ini'
+          @"
+          [Rainmeter]
+          AppVersion=$env:VERSION
+          [Label]
+          Meter=String
+          Text=Rainmeter
+          "@ | Set-Content -LiteralPath $skin
+          .\target\debug\Stellarmeter.exe --check $skin
