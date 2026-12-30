@@ -151,7 +151,14 @@ impl Layer {
                     changed = true;
                 }
             }
-            Kind::Svg(svg) => changed |= svg.update(&self.section.options, bounds)?,
+            Kind::Svg(svg) => {
+                if let Some((w, h)) = svg.update(&self.section.options)? {
+                    let [left, top, right, bottom] = self.meter.padding;
+                    self.meter.w = w + left + right;
+                    self.meter.h = h + top + bottom;
+                    changed = true;
+                }
+            }
             Kind::Solid | Kind::Shape(_) | Kind::Button(_) => {}
         }
         if changed {

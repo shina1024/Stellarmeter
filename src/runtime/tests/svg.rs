@@ -38,6 +38,33 @@ fn contains_color(skin: &Skin, name: &str, expected: [u8; 4]) -> bool {
 }
 
 #[test]
+fn missing_dynamic_svg_recovers_its_natural_size_and_clears_when_removed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("dynamic.svg");
+    let mut skin = init(&format!(
+        "[Rainmeter]\nSkinWidth=100\nSkinHeight=50\n[Icon]\nMeter=SVG\nDynamicVariables=1\nSVGImage={}\n[Background]\nMeter=SVG\nW=20\nH=10\nSolidColor=ff0000\nSVGImage=<svg><path></svg>",
+        file.display()
+    ))?;
+    assert_eq!(layer(&skin, "icon").bounds(), [0, 0, 0, 0]);
+    assert_eq!(layer(&skin, "background").bounds(), [0, 0, 20, 10]);
+    std::fs::write(
+        &file,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="7"><rect width="9" height="7" fill="red"/></svg>"#,
+    )?;
+    skin.execute("[!UpdateMeter Icon]", "icon", morning())?;
+    assert_eq!(layer(&skin, "icon").bounds(), [0, 0, 9, 7]);
+    assert_eq!(pixel(&skin, "icon"), [255, 0, 0, 255]);
+    std::fs::remove_file(&file)?;
+    skin.execute("[!UpdateMeter Icon]", "icon", morning())?;
+    assert_eq!(layer(&skin, "icon").bounds(), [0, 0, 0, 0]);
+    let Kind::Svg(svg) = &layer(&skin, "icon").meter.kind else {
+        unreachable!()
+    };
+    assert!(svg.image.is_none() && svg.document().is_none());
+    Ok(())
+}
+
+#[test]
 fn dynamic_svg_attribute_changes_reload_the_meter() -> Result<()> {
     let mut skin = init(
         r##"

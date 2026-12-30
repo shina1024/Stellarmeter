@@ -194,7 +194,12 @@ impl Meter {
         if dynamic_layout
             || matches!(
                 kind,
-                Kind::Solid | Kind::Shape(_) | Kind::Bar(_) | Kind::Image(_) | Kind::Rotator(_)
+                Kind::Solid
+                    | Kind::Shape(_)
+                    | Kind::Bar(_)
+                    | Kind::Image(_)
+                    | Kind::Rotator(_)
+                    | Kind::Svg(_)
             )
         {
             ensure!(

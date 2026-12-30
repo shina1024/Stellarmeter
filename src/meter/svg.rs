@@ -3,26 +3,15 @@ use crate::{ini::Options, raster};
 use anyhow::{Context, Result, ensure};
 use gpui::RenderImage;
 use image::RgbaImage;
-use std::{ops::Range, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{ops::Range, sync::Arc, time::SystemTime};
 use tiny_skia::{Pixmap, Transform};
 
 const MAX_SVG_BYTES: u64 = 16 * 1024 * 1024;
-
-enum Source {
-    Inline(String),
-    File(PathBuf),
-}
 
 struct Attribute {
     selector: String,
     name: String,
     value: String,
-}
-
-struct Rendered {
-    size: (f32, f32),
-    modified: Option<SystemTime>,
-    document: SvgDocument,
 }
 
 pub(crate) struct SvgDocument {
@@ -32,99 +21,69 @@ pub(crate) struct SvgDocument {
 }
 
 pub struct Svg {
-    source: Source,
-    attributes: Vec<Attribute>,
-    fit: Fit,
-    rendered: Option<Rendered>,
+    requested: (f32, f32),
+    modified: Option<SystemTime>,
+    document: Option<SvgDocument>,
     pub image: Option<Arc<RenderImage>>,
+}
+
+fn source(opts: &Options) -> &str {
+    opts.get("svgimage").map_or("", |value| value.trim())
+}
+
+fn modified(raw: &str) -> Option<SystemTime> {
+    if raw.is_empty() || raw.starts_with('<') {
+        return None;
+    }
+    std::fs::metadata(raw).ok()?.modified().ok()
 }
 
 impl Svg {
     pub fn parse(opts: &Options, width: &mut f32, height: &mut f32) -> Result<Self> {
         let fit = Fit::parse(opts)?;
-        let attributes = parse_attributes(opts)?;
-        let raw = opts.get("svgimage").map_or("", |value| value.trim());
-        if raw.is_empty() {
-            ensure!(
-                crate::section::enabled(opts, "dynamicvariables"),
-                "missing SVGImage"
-            );
-            *width = width.max(1.);
-            *height = height.max(1.);
-            return Ok(Self {
-                source: Source::Inline(String::new()),
-                attributes,
-                fit,
-                rendered: None,
-                image: None,
-            });
-        }
-        let source = if raw.starts_with('<') {
-            Source::Inline(raw.into())
-        } else {
-            Source::File(PathBuf::from(raw))
+        let raw = source(opts);
+        let mut svg = Self {
+            requested: (*width, *height),
+            modified: modified(raw),
+            document: None,
+            image: None,
         };
-        let (tree, modified, document) = load(&source, &attributes, fit)?;
-        let (w, h, pixels) = render_tree(
-            &tree,
-            (*width, *height),
-            &document,
-            super::fill::padding(opts)?,
-        )?;
-        *width = w;
-        *height = h;
-        Ok(Self {
-            source,
-            attributes,
-            fit,
-            rendered: Some(Rendered {
-                size: (w, h),
-                modified,
-                document,
-            }),
-            image: Some(raster::render(pixels)),
-        })
+        if !raw.is_empty() {
+            let padding = super::fill::padding(opts)?;
+            let loaded = load(raw, &parse_attributes(opts), fit).and_then(|(tree, document)| {
+                let (w, h, pixels) = render_tree(&tree, svg.requested, &document, padding)?;
+                Ok((document, w, h, pixels))
+            });
+            match loaded {
+                Ok((document, w, h, pixels)) => {
+                    *width = w;
+                    *height = h;
+                    svg.document = Some(document);
+                    svg.image = Some(raster::render(pixels));
+                }
+                Err(error) => crate::debug::push_log("Error", "SVG", format!("{error:#}")),
+            }
+        }
+        Ok(svg)
     }
 
     pub(crate) fn document(&self) -> Option<&SvgDocument> {
-        self.rendered.as_ref().map(|rendered| &rendered.document)
+        self.document.as_ref()
     }
 
-    pub fn update(&mut self, opts: &Options, size: (f32, f32)) -> Result<bool> {
-        let dynamic = crate::section::enabled(opts, "dynamicvariables");
-        if opts
-            .get("svgimage")
-            .is_none_or(|value| value.trim().is_empty())
+    pub fn update(&mut self, opts: &Options) -> Result<Option<(f32, f32)>> {
+        if !crate::section::enabled(opts, "dynamicvariables")
+            || self.modified == modified(source(opts))
         {
-            self.rendered = None;
-            return Ok(self.image.take().is_some());
+            return Ok(None);
         }
-        let modified = match &self.source {
-            Source::File(path) if dynamic => std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| metadata.modified().ok()),
-            _ => None,
-        };
-        if self.image.is_some()
-            && self.rendered.as_ref().is_some_and(|rendered| {
-                rendered.size == size && (!dynamic || rendered.modified == modified)
-            })
-        {
-            return Ok(false);
-        }
-        let (tree, modified, document) = load(&self.source, &self.attributes, self.fit)?;
-        let (w, h, pixels) = render_tree(&tree, size, &document, super::fill::padding(opts)?)?;
-        self.rendered = Some(Rendered {
-            size: (w, h),
-            modified,
-            document,
-        });
-        self.image = Some(raster::render(pixels));
-        Ok(true)
+        let (mut w, mut h) = self.requested;
+        *self = Self::parse(opts, &mut w, &mut h)?;
+        Ok(Some((w, h)))
     }
 }
 
-fn parse_attributes(opts: &Options) -> Result<Vec<Attribute>> {
+fn parse_attributes(opts: &Options) -> Vec<Attribute> {
     let mut attributes = Vec::new();
     for index in 1.. {
         let key = if index == 1 {
@@ -132,40 +91,44 @@ fn parse_attributes(opts: &Options) -> Result<Vec<Attribute>> {
         } else {
             format!("attribute{index}")
         };
-        let Some(raw) = opts.get(&key) else {
+        let Some(raw) = opts.get(&key).filter(|s| !s.trim().is_empty()) else {
             break;
         };
-        let (selector, rest) = raw
-            .split_once('|')
-            .with_context(|| format!("invalid {key}"))?;
-        let (name, value) = rest
-            .split_once('|')
-            .with_context(|| format!("invalid {key}"))?;
-        let selector = selector.trim();
-        let name = name.trim();
-        ensure!(!selector.is_empty() && !name.is_empty(), "invalid {key}");
+        let mut parts = raw.splitn(3, '|').map(str::trim);
+        let selector = parts.next().unwrap_or_default();
+        let name = parts.next().unwrap_or_default();
+        let value = parts.next();
+        if selector.is_empty()
+            || value.is_none()
+            || name == "xmlns"
+            || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            crate::debug::push_log("Error", "SVG", format!("Invalid parameters: {key}"));
+            continue;
+        }
         attributes.push(Attribute {
             selector: selector.into(),
             name: name.into(),
-            value: value.trim().into(),
+            value: value.unwrap_or_default().into(),
         });
     }
-    Ok(attributes)
+    attributes
 }
 
 fn load(
-    source: &Source,
+    source: &str,
     attributes: &[Attribute],
     fit: Fit,
-) -> Result<(resvg::usvg::Tree, Option<SystemTime>, SvgDocument)> {
-    let (raw, modified) = match source {
-        Source::Inline(raw) => (raw.clone(), None),
-        Source::File(path) => {
-            let metadata = std::fs::metadata(path).with_context(|| path.display().to_string())?;
-            ensure!(metadata.len() <= MAX_SVG_BYTES, "SVG file exceeds 16 MiB");
-            let raw = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
-            (raw, metadata.modified().ok())
-        }
+) -> Result<(resvg::usvg::Tree, SvgDocument)> {
+    let raw = if source.starts_with('<') {
+        source.to_owned()
+    } else {
+        let metadata = std::fs::metadata(source).with_context(|| source.to_owned())?;
+        ensure!(metadata.len() <= MAX_SVG_BYTES, "SVG file exceeds 16 MiB");
+        std::fs::read_to_string(source).with_context(|| source.to_owned())?
     };
     let raw = strip_unsupported(&apply_attributes(&raw, attributes)?)?;
     let href = resvg::usvg::ImageHrefResolver {
@@ -178,7 +141,6 @@ fn load(
     let intrinsic = intrinsic_size(&raw)?;
     Ok((
         tree,
-        modified,
         SvgDocument {
             xml: raw,
             intrinsic,
@@ -340,6 +302,11 @@ fn apply_attribute(source: &str, attribute: &Attribute) -> Result<String> {
             .collect()
     };
     if nodes.is_empty() {
+        crate::debug::push_log(
+            "Error",
+            "SVG",
+            format!("Unknown SVG selector: {}", attribute.selector),
+        );
         return Ok(source.to_owned());
     }
     let value = escape_attribute(&attribute.value);
@@ -394,6 +361,7 @@ fn escape_attribute(value: &str) -> String {
         match ch {
             '&' => output.push_str("&amp;"),
             '"' => output.push_str("&quot;"),
+            '\'' => output.push_str("&apos;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
             _ => output.push(ch),
@@ -580,22 +548,48 @@ mod tests {
     }
 
     #[test]
-    fn malformed_svg_and_attributes_are_reported() {
-        assert!(parse("<svg><rect></svg>", &[]).is_err());
-        assert!(
-            parse(
-                "<svg width=\"1\" height=\"1\"/>",
-                &[("attribute", "svg | opacity")]
-            )
-            .is_err()
-        );
-        assert!(
-            parse(
-                "<svg width=\"1\" height=\"1\"/>",
-                &[("attribute", "svg | width | 0")]
-            )
-            .is_err()
-        );
+    fn bad_attributes_are_skipped_and_empty_options_end_the_sequence() -> Result<()> {
+        let raw = r#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect id="a" width="2" height="2" fill="red"/></svg>"#;
+        let (svg, _, _) = parse(
+            raw,
+            &[
+                ("attribute", "broken"),
+                ("attribute2", "a | invalid name | 3"),
+                ("attribute3", "missing | fill | yellow"),
+                ("attribute4", "a | fill | blue"),
+                ("attribute5", ""),
+                ("attribute6", "a | fill | red"),
+            ],
+        )?;
+        assert_eq!(pixel(&svg, 0, 0), [0, 0, 255, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_delimiters_leave_existing_attributes_and_quoted_values_intact() -> Result<()> {
+        let raw = "<svg xmlns='http://www.w3.org/2000/svg' width='3' height='4'><rect id='old' width='3' height='4' fill='red'/></svg>";
+        let (svg, w, h) = parse(
+            raw,
+            &[
+                ("attribute", "svg | width"),
+                ("attribute2", "old | id | field's|name"),
+                ("attribute3", "old | fill | blue"),
+            ],
+        )?;
+        assert_eq!((w, h), (3., 4.));
+        assert!(svg.document().unwrap().xml.contains("field&apos;s|name"));
+        assert_eq!(pixel(&svg, 0, 0), [255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_svg_has_no_image_and_preserves_explicit_size() -> Result<()> {
+        for source in ["", "<svg><rect></svg>", "nonexistent-shape.svg"] {
+            let (svg, w, h) = parse(source, &[("w", "17")])?;
+            assert_eq!((w, h), (17., 0.));
+            assert!(svg.document().is_none() && svg.image.is_none());
+        }
+        Ok(())
     }
 
     #[test]
