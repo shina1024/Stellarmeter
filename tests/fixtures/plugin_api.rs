@@ -19,6 +19,9 @@ static STATE: Mutex<State> = Mutex::new(State {
     hwnd: 0,
     path: String::new(),
     other: String::new(),
+    dynamic: String::new(),
+    literal: String::new(),
+    dynamic_amount: 0.,
     settings: Vec::new(),
     probe: String::new(),
     initial: String::new(),
@@ -39,6 +42,9 @@ struct State {
     hwnd: isize,
     path: String,
     other: String,
+    dynamic: String,
+    literal: String,
+    dynamic_amount: f64,
     settings: Vec<u8>,
     probe: String,
     initial: String,
@@ -78,7 +84,7 @@ fn refresh(state: &mut State) {
         .collect::<Vec<_>>()
         .join(",");
     let text = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         state.label,
         state.amount,
         state.replaced,
@@ -90,7 +96,10 @@ fn refresh(state: &mut State) {
         state.reloads,
         state.counter,
         settings,
-        state.probe
+        state.probe,
+        state.dynamic,
+        state.literal,
+        state.dynamic_amount
     );
     let encoded: Vec<u16> = text.encode_utf16().collect();
     let count = encoded.len().min(state.buffer.len() - 1);
@@ -191,6 +200,27 @@ pub extern "system" fn Update(_data: *mut c_void) -> f64 {
     state.counter += 1;
     let counter = state.counter;
     let rm = state.rm as *mut c_void;
+    let read_string: extern "system" fn(*mut c_void, *const u16, *const u16, i32) -> *const u16 =
+        unsafe { std::mem::transmute(api(b"RmReadString\0")) };
+    let read_formula: extern "system" fn(*mut c_void, *const u16, f64) -> f64 =
+        unsafe { std::mem::transmute(api(b"RmReadFormula\0")) };
+    state.dynamic = wide_string(unsafe {
+        read_string(
+            rm,
+            wide("Dynamic").as_ptr(),
+            wide("missing").as_ptr(),
+            1,
+        )
+    });
+    state.literal = wide_string(unsafe {
+        read_string(
+            rm,
+            wide("Literal").as_ptr(),
+            wide("missing").as_ptr(),
+            0,
+        )
+    });
+    state.dynamic_amount = read_formula(rm, wide("DynamicAmount").as_ptr(), -1.);
     let skin = unsafe {
         let get: extern "system" fn(*mut c_void, i32) -> *mut c_void =
             std::mem::transmute(api(b"RmGet\0"));

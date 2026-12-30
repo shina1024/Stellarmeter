@@ -1049,6 +1049,21 @@ fn expand_value(value: &str, section_name: &str, ini: &Ini, values: &Readings) -
     section::expand_in(section_name, &expanded, values, ini)
 }
 
+fn read_option(
+    data: &SharedData,
+    section_name: &str,
+    option: &str,
+    replace_measures: bool,
+) -> Option<String> {
+    let options = data.ini.resolve_raw(section_name, true).ok()?;
+    let value = options.get(option)?;
+    Some(if replace_measures {
+        section::expand_in(section_name, value, &data.values, &data.ini)
+    } else {
+        value.clone()
+    })
+}
+
 unsafe extern "system" fn cb_read_string(
     host: *mut c_void,
     option: *const u16,
@@ -1067,10 +1082,8 @@ unsafe extern "system" fn cb_read_string(
         .data
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let mut value = data.options.get(&option).cloned().unwrap_or(default);
-    if replace != 0 {
-        value = expand_value(&value, &data.section_name, &data.ini, &data.values);
-    }
+    let value = read_option(&data, &data.section_name, &option, replace != 0)
+        .unwrap_or_else(|| default.clone());
     drop(data);
     wide_buffer(&value)
 }
@@ -1096,11 +1109,8 @@ unsafe extern "system" fn cb_read_string_from_section(
         .data
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let options = data.ini.resolve(&section_name).unwrap_or_default();
-    let mut value = options.get(&option).cloned().unwrap_or(default);
-    if replace != 0 {
-        value = expand_value(&value, &section_name, &data.ini, &data.values);
-    }
+    let value =
+        read_option(&data, &section_name, &option, replace != 0).unwrap_or_else(|| default.clone());
     drop(data);
     wide_buffer(&value)
 }
@@ -1120,9 +1130,8 @@ unsafe extern "system" fn cb_read_formula(
         .data
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    data.options
-        .get(&option)
-        .and_then(|value| number(value).ok())
+    read_option(&data, &data.section_name, &option, false)
+        .and_then(|value| number(&value).ok())
         .unwrap_or(default)
 }
 
@@ -1144,10 +1153,7 @@ unsafe extern "system" fn cb_read_formula_from_section(
         .data
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    data.ini
-        .resolve(&section_name)
-        .ok()
-        .and_then(|options| options.get(&option).cloned())
+    read_option(&data, &section_name, &option, false)
         .and_then(|value| number(&value).ok())
         .unwrap_or(default)
 }
@@ -1418,6 +1424,49 @@ mod tests {
     }
 
     #[test]
+    fn external_plugin_api_rereads_variables_without_dynamic_variables() -> Result<()> {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let (_directory, mut ini) = load(
+            "[Rainmeter]\nUpdate=100\n\
+             [Variables]\n\
+             Dynamic=first\n\
+             Literal=first\n\
+             DynamicAmount=2\n\
+             [Api]\n\
+             Measure=Plugin\n\
+             Plugin=plugin_api.dll\n\
+             Dynamic=#Dynamic#\n\
+             Literal=#Literal#\n\
+             DynamicAmount=#DynamicAmount#\n",
+        )?;
+        let mut measures = Measures::parse(&ini)?;
+        measures.update(&ini, clock(), None)?;
+        let text = measures.values["api"]
+            .text
+            .as_deref()
+            .context("plugin text")?;
+        assert_eq!(text.split('|').nth(12), Some("first"), "{text}");
+        assert_eq!(text.split('|').nth(13), Some("first"), "{text}");
+        assert_eq!(text.split('|').nth(14), Some("2"), "{text}");
+
+        ini.section_mut("variables")
+            .insert("dynamic".into(), "second".into());
+        ini.section_mut("variables")
+            .insert("literal".into(), "second".into());
+        ini.section_mut("variables")
+            .insert("dynamicamount".into(), "7".into());
+        measures.update(&ini, clock(), None)?;
+        let text = measures.values["api"]
+            .text
+            .as_deref()
+            .context("plugin text")?;
+        assert_eq!(text.split('|').nth(12), Some("second"), "{text}");
+        assert_eq!(text.split('|').nth(13), Some("second"), "{text}");
+        assert_eq!(text.split('|').nth(14), Some("7"), "{text}");
+        Ok(())
+    }
+
+    #[test]
     fn failed_plugin_load_is_local_and_can_recover_on_skin_reload() -> Result<()> {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let (directory, mut ini) = load(
@@ -1529,7 +1578,7 @@ mod tests {
             .text
             .as_deref()
             .context("plugin text")?;
-        assert!(api.ends_with("|0,1,2,3,4|"), "{api}");
+        assert_eq!(api.split('|').nth(10), Some("0,1,2,3,4"), "{api}");
         let old = measures.values["old"]
             .text
             .as_deref()
