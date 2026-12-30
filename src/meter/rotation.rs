@@ -55,7 +55,7 @@ impl Rotation {
             value = opts
                 .get("valueremainder")
                 .map_or(value, |raw| read_int(raw, value));
-            value as u32
+            value.max(0) as u32
         };
         Ok(Self {
             key,
@@ -193,7 +193,24 @@ mod tests {
         assert_eq!(rotation.sweep, 0.);
         assert_eq!(rotation.remainder, 60);
         let negative = Options::from([("valueremainder".into(), "-1".into())]);
-        assert_eq!(Rotation::parse(&negative)?.remainder, u32::MAX);
+        assert_eq!(Rotation::parse(&negative)?.remainder, 0);
+        assert_eq!(Rotation::parse_roundline(&negative)?.remainder, u32::MAX);
+        let values = Readings::from([(
+            "seconds".into(),
+            Reading {
+                value: 10.,
+                fraction: 0.25,
+                ..Reading::default()
+            },
+        )]);
+        assert_eq!(
+            Rotation::parse(&Options::from([("measurename".into(), "Seconds".into())]))?
+                .fraction(&values),
+            0.25
+        );
+        let mut opts = negative;
+        opts.insert("measurename".into(), "Seconds".into());
+        assert_eq!(Rotation::parse(&opts)?.fraction(&values), 0.25);
         Ok(())
     }
 
