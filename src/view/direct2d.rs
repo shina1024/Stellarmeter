@@ -874,6 +874,10 @@ mod tests {
 
     fn render_with_fields(meters: &str, prepare: impl FnOnce(&mut Skin)) -> Result<RgbaImage> {
         let ini = Ini::parse(format!("[Rainmeter]\nBackgroundMode=2\nSolidColor=132333\nSkinWidth=256\nSkinHeight=256\n{meters}").as_bytes())?;
+        render_fixture(ini, prepare)
+    }
+
+    fn render_fixture(ini: Ini, prepare: impl FnOnce(&mut Skin)) -> Result<RgbaImage> {
         let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
         skin.tick(crate::measure::Clock {
             now: chrono::Local::now(),
@@ -1577,6 +1581,31 @@ ClipString=1
                 }
             }
             assert!(ink > 40);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rainmeter_5_0_3_reference() -> Result<()> {
+        let fixture = include_str!("../../tests/fixtures/pixels/Reference.ini");
+        let image = render_fixture(Ini::parse(fixture.as_bytes())?, |_| {})?;
+        let reference = if let Some(path) = std::env::var_os("STELLARMETER_REFERENCE_RGBA") {
+            RgbaImage::from_raw(256, 256, std::fs::read(path)?)
+                .context("invalid Rainmeter capture")?
+        } else {
+            RgbaImage::from_fn(256, 256, |x, y| {
+                image::Rgba(match y {
+                    32..=95 => [134, 63, 52, 255],
+                    128..=191 => {
+                        let level = u8::try_from(x).unwrap();
+                        [level, level, level, 255]
+                    }
+                    _ => [19, 35, 51, 255],
+                })
+            })
+        };
+        for (x, y, expected) in reference.enumerate_pixels() {
+            assert_eq!(image[(x, y)], *expected, "pixel ({x}, {y})");
         }
         Ok(())
     }

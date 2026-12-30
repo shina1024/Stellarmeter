@@ -12,7 +12,34 @@ permissions:
   contents: read
 
 jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: .\target\debug\Stellarmeter.exe --check examples
+
+  pixels:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked view::direct2d::tests::rainmeter_ -- --nocapture
+
   compatibility:
+    name: Rainmeter ${{ matrix.release }}
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["v5.0.3.5430","latest"]' || '["v5.0.3.5430"]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -20,13 +47,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve latest stable Rainmeter release
+      - name: Resolve Rainmeter release
         id: release
         env:
+          RELEASE: ${{ matrix.release }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = gh api repos/rainmeter/rainmeter/releases/latest --jq .tag_name
-          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Rainmeter release' }
+          $tag = $env:RELEASE
+          if ($tag -eq 'latest') {
+            $tag = gh api repos/rainmeter/rainmeter/releases/latest --jq .tag_name
+            if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Rainmeter release' }
+          }
           if ($tag -cnotmatch '^v(\d+\.\d+\.\d+\.\d+)$') {
             throw "Unexpected Rainmeter release tag: $tag"
           }
@@ -48,7 +79,7 @@ jobs:
       - name: Initialize bundled skins
         run: .\target\debug\Stellarmeter.exe --check rainmeter/Build/Skins
 
-      - name: Check latest AppVersion requirement
+      - name: Check AppVersion requirement
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |

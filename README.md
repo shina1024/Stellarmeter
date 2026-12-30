@@ -22,6 +22,7 @@ cargo run -- examples/Clock.ini
 cargo run -- --manage "$env:USERPROFILE\Documents\Rainmeter\Skins"
 cargo run -- --desktop --click-through examples/Clock.ini examples/Day.ini
 cargo run -- --allow-script examples/Calendar.ini
+cargo run -- --allow-media examples/Media.ini
 ```
 
 - スキンをコピーするときは、画像やスクリプトを含む `@Resources` も元の配置のまま残してください。
@@ -38,9 +39,11 @@ cargo run -- --allow-script examples/Calendar.ini
 | `--allow-web` | WebParser の通信とダウンロード、Ping、歌詞取得、WebNowPlaying・GPMDP との通信 |
 | `--allow-script` | Lua スクリプトの実行 |
 | `--allow-write` | 設定やファイルの書き込み、壁紙の変更、ドラッグ＆ドロップによる移動・削除など |
+| `--allow-media` | Audio の音量・ミュート・出力先の変更、NowPlaying・iTunes などの再生操作。プレーヤー起動には `--allow-launch`、通信には `--allow-web` も必要です |
+| `--allow-plugins` | 外部プラグイン DLL の実行。組み込み実装だけで動く場合は不要です |
 | `--allow-clipboard` | PluginClipboard によるクリップボードのテキスト取得。履歴はスキンを閉じると破棄されます |
 
-**外部プラグイン DLL はプレビューや `--check` でも読み込まれ、ネイティブコードが実行されます。** DLL の入手元を確認してください。追加の検索先は環境変数 `STELLARMETER_PLUGIN_DIR` にローカルの絶対パスで指定できます。
+**`--allow-plugins` を指定すると、プレビューや `--check` でも DLL が同じプロセス内でネイティブコードを実行します。** 信頼できる DLL に限って許可してください。DLL の処理には他の許可設定は適用されません。追加の検索先は環境変数 `STELLARMETER_PLUGIN_DIR` にローカルの絶対パスで指定できます。
 
 ## 互換性と制約
 
@@ -112,14 +115,18 @@ cargo run -- --check examples/Clock.ini
 
 `--check` は INI の読み込み、初回更新、画像のデコード、Lua の構文を検査します。フォルダーを指定するとサブフォルダーも検索し、失敗したファイルと理由を表示します。全件成功で終了コード 0、失敗または対象なしで 1 を返します。
 
-プレビューと検査では Lua の実行、外部アプリの起動、WebParser の通信、スキンからのファイル書き込みを行いません。**検査に合格しても、実際の描画やマウス操作、すべてのオプションの互換性は確認できません。**
+プレビューと検査では組み込み機能による Lua の実行、外部アプリの起動、WebParser の通信、スキンからのファイル書き込み、音量・再生状態の変更を行いません。外部 DLL が必要な場合、既定の検査は理由を表示して失敗します。許可する場合は `cargo run -- --check --allow-plugins path/to/skin.ini` を使います。**検査に合格しても、実際の描画やマウス操作、すべてのオプションの互換性は確認できません。**
 
 ## 開発時の検証
 
 ```powershell
 cargo fmt --all --check
-cargo test --locked
-cargo clippy --locked --all-features --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
 ```
+
+PR と main への push では Rainmeter 5.0.3.5430 の同梱スキンと AppVersion を検査します。週次・手動実行では最新版の検査も独立して行います。描画テストは固定した期待値と比較します。
+
+実機で再比較するには Rainmeter 5.0.3.5430 を終了し、表示倍率 100% の Windows デスクトップで `pwsh -File tools/Compare-Rainmeter.ps1` を実行します。スクリプトは一時コピーで [検証用スキン](tests/fixtures/pixels/Reference.ini) を表示し、256×256 の全画素を Stellarmeter の Direct2D 描画と比較します。比較中はスキンに他のウィンドウを重ねないでください。
 
 [サンプルスキン](examples/) · [管理画面の設計](DESIGN.md) · [サードパーティーのライセンス](THIRD_PARTY_NOTICES.md)
