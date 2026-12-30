@@ -1,5 +1,5 @@
 use crate::ini::Options;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use windows::{
     Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL, LOCALE_STHOUSAND},
     core::PCWSTR,
@@ -29,12 +29,19 @@ impl NumberFormat {
             .get("numberconversionformat")
             .map_or("default", String::as_str);
         match mode.to_ascii_lowercase().as_str() {
-            "default" => Ok(Self::Default),
+            "default" | "" => Ok(Self::Default),
             "locale" => Ok(Self::Locale {
                 decimal: separator(LOCALE_SDECIMAL)?,
                 group: separator(LOCALE_STHOUSAND)?,
             }),
-            _ => bail!("invalid NumberConversionFormat {mode}"),
+            _ => {
+                crate::debug::push_log(
+                    "Error",
+                    "Measure",
+                    format!("Invalid NumberConversionFormat={mode}"),
+                );
+                Ok(Self::Default)
+            }
         }
     }
 
@@ -46,6 +53,10 @@ impl NumberFormat {
     }
 }
 
+unsafe extern "C" {
+    fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
+}
+
 fn separator(kind: u32) -> Result<String> {
     let mut buffer = [0u16; 16];
     // SAFETY: null selects the user locale, and the Win32 binding supplies the output slice length.
@@ -54,43 +65,51 @@ fn separator(kind: u32) -> Result<String> {
     Ok(String::from_utf16(&buffer[..len as usize - 1])?)
 }
 
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn wide_to_number(text: &[u16]) -> f64 {
+    // SAFETY: text is NUL-terminated and wcstod does not retain the pointer.
+    unsafe { wcstod(text.as_ptr(), std::ptr::null_mut()) }
+}
+
+fn is_space_like(character: u16) -> bool {
+    matches!(character, 0x20 | 0x00A0 | 0x202F)
+}
+
+fn matches_separator(text: &[u16], separator: &[u16]) -> bool {
+    !separator.is_empty()
+        && text.len() >= separator.len()
+        && text
+            .iter()
+            .zip(separator)
+            .all(|(left, right)| left == right || (is_space_like(*left) && is_space_like(*right)))
+}
+
 fn localized(value: &str, decimal: &str, group: &str) -> f64 {
-    let normalized = value.replace(group, "").replace(decimal, ".");
-    prefix(&normalized)
+    let text: Vec<u16> = value.encode_utf16().collect();
+    let decimal: Vec<u16> = decimal.encode_utf16().collect();
+    let group: Vec<u16> = group.encode_utf16().collect();
+    let mut buffer: Vec<u16> = Vec::with_capacity(64);
+    let mut index = 0;
+    while index < text.len() && buffer.len() < 63 {
+        if matches_separator(&text[index..], &decimal) {
+            buffer.push(b'.' as u16);
+            index += decimal.len();
+        } else if matches_separator(&text[index..], &group) {
+            index += group.len();
+        } else {
+            buffer.push(text[index]);
+            index += 1;
+        }
+    }
+    buffer.push(0);
+    wide_to_number(&buffer)
 }
 
 pub(crate) fn prefix(value: &str) -> f64 {
-    let value = value.trim_start();
-    let mut chars = value.as_bytes().iter().copied().peekable();
-    let signed = |token| matches!(token, Some(b'+' | b'-'));
-    if signed(chars.peek().copied()) {
-        chars.next();
-    }
-    while chars.peek().is_some_and(u8::is_ascii_digit) {
-        chars.next();
-    }
-    if chars.next_if_eq(&b'.').is_some() {
-        while chars.peek().is_some_and(u8::is_ascii_digit) {
-            chars.next();
-        }
-    }
-    let mut end = value.len() - chars.len();
-    if chars.next_if(|c| matches!(c, b'e' | b'E')).is_some() {
-        if signed(chars.peek().copied()) {
-            chars.next();
-        }
-        if chars.peek().is_some_and(u8::is_ascii_digit) {
-            while chars.peek().is_some_and(u8::is_ascii_digit) {
-                chars.next();
-            }
-            end = value.len() - chars.len();
-        }
-    }
-    value[..end]
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.)
+    wide_to_number(&wide(value))
 }
 
 #[cfg(test)]
@@ -105,5 +124,15 @@ mod tests {
         assert_eq!(prefix("(1+2)"), 0.);
         assert_eq!(prefix("夕方"), 0.);
         assert_eq!(localized("1.234,56 €", ",", "."), 1234.56);
+        assert_eq!(prefix("0x10"), 16.);
+        assert_eq!(prefix("0x1.8p1"), 3.);
+        assert_eq!(prefix("1e400"), f64::INFINITY);
+        assert_eq!(prefix("-infinity"), f64::NEG_INFINITY);
+        assert!(prefix("nan").is_nan());
+        let long = format!("{}5", "0".repeat(70));
+        assert_eq!(prefix(&long), 5.);
+        assert_eq!(localized(&long, ".", ","), 0.);
+        assert_eq!(localized("1,234.5", ".", ","), 1234.5);
+        assert_eq!(localized("1\u{00A0}234.5", ".", "\u{202F}"), 1234.5);
     }
 }

@@ -1764,7 +1764,7 @@ mod tests {
     }
 
     #[test]
-    fn number_conversion_format_uses_numeric_prefix_and_rejects_invalid_mode() -> Result<()> {
+    fn number_conversion_format_uses_numeric_prefix_and_defaults_invalid_mode() -> Result<()> {
         let mut web = Web::parse(&Options::from([("url".into(), "[Parent]".into())]))?;
         assert!(web.apply(Some(&[" -12.5 ms".into()])));
         assert_eq!(web.number(), -12.5);
@@ -1773,13 +1773,12 @@ mod tests {
             ("numberconversionformat".into(), "Locale".into()),
         ]))?;
         assert_eq!(locale.number(), 0.);
-        assert!(
-            Web::parse(&Options::from([
-                ("url".into(), "[Parent]".into()),
-                ("numberconversionformat".into(), "Bogus".into()),
-            ]))
-            .is_err()
-        );
+        let mut invalid = Web::parse(&Options::from([
+            ("url".into(), "[Parent]".into()),
+            ("numberconversionformat".into(), "Bogus".into()),
+        ]))?;
+        assert!(invalid.apply(Some(&["0x10".into()])));
+        assert_eq!(invalid.number(), 16.);
         Ok(())
     }
 
