@@ -372,9 +372,7 @@ impl NowPlaying {
     pub fn parse(opts: &Options) -> Result<Self> {
         let player = Player::parse(opts.get("playername").map(String::as_str));
         let kind = PlayerType::parse(opts.get("playertype").map_or("Title", String::as_str))?;
-        let disable_leading_zero = opts
-            .get("disableleadingzero")
-            .is_some_and(|value| value == "1");
+        let disable_leading_zero = crate::section::enabled(opts, "disableleadingzero");
         let player_path = opts
             .get("playerpath")
             .filter(|value| !value.trim().is_empty())

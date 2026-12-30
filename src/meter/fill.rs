@@ -128,7 +128,7 @@ fn parse_int4(value: &str, default: i32) -> [i32; 4] {
             }
             token.push(c);
         }
-        *channel = crate::formula::integer(token.trim()).unwrap_or(0);
+        *channel = crate::measure::string::parse_int(&token, 0);
     }
     parts
 }

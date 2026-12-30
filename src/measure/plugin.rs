@@ -5,7 +5,6 @@ use super::plugin_abi::{
     RMG_SKINZOOMSCALE, RMG_SKINZPOS,
 };
 use crate::{
-    formula::number,
     ini::{Ini, Options},
     measure::Readings,
     section::{self, CustomResolver},
@@ -1197,8 +1196,7 @@ unsafe extern "system" fn cb_read_formula(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     read_option(&data, &data.section_name, &option, false)
-        .and_then(|value| number(&value).ok())
-        .unwrap_or(default)
+        .map_or(default, |value| super::string::read_float(&value, default))
 }
 
 unsafe extern "system" fn cb_read_formula_from_section(
@@ -1220,8 +1218,7 @@ unsafe extern "system" fn cb_read_formula_from_section(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     read_option(&data, &section_name, &option, false)
-        .and_then(|value| number(&value).ok())
-        .unwrap_or(default)
+        .map_or(default, |value| super::string::read_float(&value, default))
 }
 
 unsafe extern "system" fn cb_replace_variables(host: *mut c_void, text: *const u16) -> *const u16 {
@@ -1443,6 +1440,8 @@ mod tests {
              Plugin=plugin_api.dll\n\
              Label=hello\n\
              Amount=((2+3)*4)\n\
+             PrefixAmount=2abc\n\
+             InvalidAmount=abc\n\
              DynamicVariables=1\n",
         )?;
         let mut measures = Measures::parse(&ini)?;
@@ -1459,6 +1458,8 @@ mod tests {
         let text = reading.text.as_deref().context("plugin text")?;
         assert!(text.contains("hello|20|world|api|3|"), "{text}");
         assert!(text.contains("sub\\file.txt|other-value|1|1"), "{text}");
+        assert_eq!(text.split('|').nth(15), Some("2"), "{text}");
+        assert_eq!(text.split('|').nth(16), Some("0"), "{text}");
         let messages = crate::debug::test_log_messages();
         assert!(
             messages.iter().any(|message| message == "formatted=42"),

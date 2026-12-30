@@ -168,17 +168,17 @@ impl Presentation {
 
     pub fn configure(&mut self, config: &crate::ini::Options) {
         let flag = |keys: &[&str], default: bool| {
-            keys.iter()
-                .find_map(|key| config.get(*key))
-                .and_then(|raw| crate::formula::number(raw).ok())
-                .map_or(default, |value| value != 0.)
+            crate::section::enabled_value(
+                keys.iter()
+                    .find_map(|key| config.get(*key))
+                    .map(String::as_str),
+                default,
+            )
         };
-        let integer = |keys: &[&str]| {
+        let integer = |keys: &[&str], default: i32| {
             keys.iter()
                 .find_map(|key| config.get(*key))
-                .and_then(|raw| crate::formula::number(raw).ok())
-                .filter(|value| value.is_finite())
-                .map(|value| value.trunc() as i32)
+                .map(|raw| crate::measure::string::read_int(raw, default))
         };
         self.draggable = flag(&["defaultdraggable", "draggable"], true);
         self.keep_on_screen = flag(&["defaultkeeponscreen", "keeponscreen"], true);
@@ -186,7 +186,7 @@ impl Presentation {
         self.auto_select_screen = flag(&["defaultautoselectscreen", "autoselectscreen"], false);
         self.through = self.forced_through || flag(&["defaultclickthrough", "clickthrough"], false);
         if !self.desktop
-            && let Some(level) = integer(&["defaultalwaysontop", "alwaysontop"])
+            && let Some(level) = integer(&["defaultalwaysontop", "alwaysontop"], 0)
         {
             self.z = level.clamp(-2, 2) as i8;
         }
@@ -206,18 +206,21 @@ impl Presentation {
             .then(|| Coordinates::anchor(x.unwrap_or("0"), y.unwrap_or("0")).ok())
             .flatten();
         self.on_hover = OnHover::parse(
-            integer(&[
-                "defaultonhover",
-                "onhover",
-                "defaulthideonmouseover",
-                "hideonmouseover",
-            ])
+            integer(
+                &[
+                    "defaultonhover",
+                    "onhover",
+                    "defaulthideonmouseover",
+                    "hideonmouseover",
+                ],
+                0,
+            )
             .unwrap_or(0),
         );
-        let alpha = integer(&["defaultalphavalue", "alphavalue"])
+        let alpha = integer(&["defaultalphavalue", "alphavalue"], 255)
             .unwrap_or(255)
             .clamp(0, 255) as u8;
-        let duration = integer(&["defaultfadeduration", "fadeduration"])
+        let duration = integer(&["defaultfadeduration", "fadeduration"], 250)
             .unwrap_or(250)
             .max(0) as u64;
         self.alpha = alpha;
@@ -235,43 +238,40 @@ impl Presentation {
     }
 
     pub fn apply_layout(&mut self, layout: &crate::ini::Options, skin: &crate::ini::Options) {
-        let flag = |key: &str| {
+        let flag = |key: &str, default: bool| {
             layout
                 .get(key)
-                .and_then(|raw| crate::formula::number(raw).ok())
-                .map(|value| value != 0.)
+                .map(|raw| crate::section::enabled_value(Some(raw), default))
         };
-        let integer = |key: &str| {
+        let integer = |key: &str, default: i32| {
             layout
                 .get(key)
-                .and_then(|raw| crate::formula::number(raw).ok())
-                .filter(|value| value.is_finite())
-                .map(|value| value.trunc() as i32)
+                .map(|raw| crate::measure::string::read_int(raw, default))
         };
-        self.zoom_override = integer("zoom").map(|value| value.clamp(10, 500) as u16);
-        if let Some(value) = flag("draggable") {
+        self.zoom_override = integer("zoom", 100).map(|value| value.clamp(10, 500) as u16);
+        if let Some(value) = flag("draggable", true) {
             self.draggable = value;
         }
-        if let Some(value) = flag("keeponscreen") {
+        if let Some(value) = flag("keeponscreen", true) {
             self.keep_on_screen = value;
         }
-        if let Some(value) = flag("snapedges") {
+        if let Some(value) = flag("snapedges", true) {
             self.snap_edges = value;
             self.snap_edges_override = Some(value);
         }
-        if let Some(value) = flag("autoselectscreen") {
+        if let Some(value) = flag("autoselectscreen", false) {
             self.auto_select_screen = value;
             self.auto_select_screen_override = Some(value);
         }
-        if let Some(value) = flag("clickthrough") {
+        if let Some(value) = flag("clickthrough", false) {
             self.through = self.forced_through || value;
         }
         if !self.desktop
-            && let Some(level) = integer("alwaysontop")
+            && let Some(level) = integer("alwaysontop", 0)
         {
             self.z = level.clamp(-2, 2) as i8;
         }
-        if let Some(value) = flag("saveposition") {
+        if let Some(value) = flag("saveposition", true) {
             self.save_position = value;
         }
         let raw = |layout_key: &str, default_key: &str, direct_key: &str| {
@@ -298,18 +298,17 @@ impl Presentation {
         if let Some(value) = layout
             .get("onhover")
             .or_else(|| layout.get("hideonmouseover"))
-            .and_then(|raw| crate::formula::number(raw).ok())
-            .filter(|value| value.is_finite())
+            .map(|raw| crate::measure::string::read_int(raw, 0))
         {
-            self.on_hover = OnHover::parse(value.trunc() as i32);
+            self.on_hover = OnHover::parse(value);
         }
-        if let Some(value) = integer("alphavalue") {
+        if let Some(value) = integer("alphavalue", 255) {
             self.alpha = value.clamp(0, 255) as u8;
         }
-        if let Some(value) = integer("fadeduration") {
+        if let Some(value) = integer("fadeduration", 250) {
             self.duration = Duration::from_millis(value.max(0) as u64);
         }
-        if let Some(hidden) = flag("starthidden") {
+        if let Some(hidden) = flag("starthidden", false) {
             self.visible = !hidden;
             self.displayed = !hidden;
         }

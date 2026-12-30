@@ -246,6 +246,13 @@ fn rejects_invalid_explicit_dimensions() {
 }
 
 #[test]
+fn meter_numbers_use_rainmeter_defaults_instead_of_failing_the_skin() -> Result<()> {
+    let skin = skin("[A]\nMeter=String\nText=AB\nX=(1+\nY= (1+1)\nW=2abc\nH=10\n")?;
+    assert_eq!(skin.layers[0].bounds(), [0, 2, 2, 10]);
+    Ok(())
+}
+
+#[test]
 fn drag_margins_inset_or_mirror_the_window_like_rainmeter() -> Result<()> {
     let full = skin("[A]\nMeter=String\nText=AB\nW=50\nH=30")?;
     assert_eq!(full.drag_margins, [0; 4]);

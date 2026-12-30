@@ -3,6 +3,13 @@ use crate::measure::Reading;
 use image::{Rgba, RgbaImage};
 
 #[test]
+fn invalid_preserve_aspect_ratio_falls_back_to_stretch() -> Result<()> {
+    let opts = Options::from([("preserveaspectratio".into(), "(1+".into())]);
+    assert!(matches!(Fit::parse(&opts)?, Fit::Fill));
+    Ok(())
+}
+
+#[test]
 fn measure_names_override_static_files_and_compose_numbered_templates() -> Result<()> {
     let values = Readings::from([
         (

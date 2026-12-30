@@ -623,12 +623,7 @@ fn allowed(name: &str, config: &Config) -> bool {
 }
 
 fn bool_option(opts: &Options, key: &str, default: bool) -> bool {
-    opts.get(key).map_or(default, |value| {
-        value
-            .trim()
-            .parse::<i32>()
-            .map_or(default, |number| number != 0)
-    })
+    crate::section::enabled_or(opts, key, default)
 }
 
 fn parse_block_list(value: &str) -> Vec<String> {

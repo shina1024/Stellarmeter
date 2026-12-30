@@ -1,5 +1,11 @@
-use crate::{formula::number, ini::Options, measure::Reading};
-use anyhow::{Result, bail, ensure};
+use crate::{
+    ini::Options,
+    measure::{
+        Reading,
+        string::{read_float, read_int, read_int_prefix},
+    },
+};
+use anyhow::{Result, ensure};
 
 pub struct NumericFormat {
     scale: f64,
@@ -22,22 +28,19 @@ impl NumericFormat {
 
     pub fn parse(opts: &Options) -> Result<Self> {
         let percent = crate::section::enabled(opts, "percentual");
-        let auto = opts
-            .get("autoscale")
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        let base = match auto.as_str() {
-            "" | "0" => None,
-            "1" | "1k" => Some(1024.),
-            "2" | "2k" => Some(1000.),
-            _ => bail!("invalid AutoScale"),
-        };
+        let auto = opts.get("autoscale").map_or("0", String::as_str);
+        let auto_value = read_int_prefix(auto);
+        let base = (auto_value != 0).then_some(if auto_value == 2 { 1000. } else { 1024. });
+        let minimum_kilo = base.is_some() && auto.contains(['k', 'K']);
         let raw = opts.get("scale").map_or("1", String::as_str);
-        let scale = if base.is_some() { 1. } else { number(raw)? };
-        ensure!(scale != 0., "Scale must be nonzero");
+        let scale = if base.is_some() {
+            1.
+        } else {
+            read_float(raw, 1.)
+        };
         let decimals = match opts
             .get("numofdecimals")
-            .map_or(Ok(-1), |s| crate::formula::integer(s))?
+            .map_or(-1, |raw| read_int(raw, -1))
         {
             -1 => usize::from(raw.contains('.') || (!percent && base.is_some())),
             value => usize::try_from(value)?,
@@ -46,7 +49,7 @@ impl NumericFormat {
         Ok(Self {
             scale,
             base,
-            minimum_kilo: auto.ends_with('k'),
+            minimum_kilo,
             percent,
             decimals,
         })
@@ -94,6 +97,11 @@ mod tests {
             ("2", 1_500_000., "1.5 M"),
             ("1k", 512., "0.5 k"),
             ("2k", 0., "0.0 k"),
+            ("2K", 1_500_000., "1.5 M"),
+            ("2.5", 1_500_000., "1.5 M"),
+            ("2.5k", 512., "0.5 k"),
+            ("3", 1_073_741_824., "1.0 G"),
+            ("abc", 123.25, "123"),
             ("0", 123.25, "123"),
         ] {
             let opts = Options::from([("autoscale".into(), auto.into())]);
@@ -103,6 +111,29 @@ mod tests {
             };
             assert_eq!(NumericFormat::parse(&opts)?.format(&reading)?, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn decimal_places_and_scale_use_rainmeter_read_int_and_parse_double() -> Result<()> {
+        let reading = |value| Reading {
+            value,
+            ..Default::default()
+        };
+        let invalid = Options::from([
+            ("scale".into(), "1.0".into()),
+            ("numofdecimals".into(), "abc".into()),
+        ]);
+        assert_eq!(NumericFormat::parse(&invalid)?.format(&reading(3.))?, "3");
+
+        let empty = Options::from([
+            ("scale".into(), "1.0".into()),
+            ("numofdecimals".into(), String::new()),
+        ]);
+        assert_eq!(NumericFormat::parse(&empty)?.format(&reading(3.))?, "3.0");
+
+        let prefix = Options::from([("scale".into(), "2abc".into())]);
+        assert_eq!(NumericFormat::parse(&prefix)?.format(&reading(3.))?, "2");
         Ok(())
     }
 }

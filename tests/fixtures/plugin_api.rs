@@ -13,6 +13,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     reloads: 0,
     label: String::new(),
     amount: 0.,
+    prefix_amount: 0.,
+    invalid_amount: 0.,
     replaced: String::new(),
     name: String::new(),
     version: 0,
@@ -36,6 +38,8 @@ struct State {
     reloads: i32,
     label: String,
     amount: f64,
+    prefix_amount: f64,
+    invalid_amount: f64,
     replaced: String,
     name: String,
     version: isize,
@@ -84,7 +88,7 @@ fn refresh(state: &mut State) {
         .collect::<Vec<_>>()
         .join(",");
     let text = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         state.label,
         state.amount,
         state.replaced,
@@ -99,7 +103,9 @@ fn refresh(state: &mut State) {
         state.probe,
         state.dynamic,
         state.literal,
-        state.dynamic_amount
+        state.dynamic_amount,
+        state.prefix_amount,
+        state.invalid_amount
     );
     let encoded: Vec<u16> = text.encode_utf16().collect();
     let count = encoded.len().min(state.buffer.len() - 1);
@@ -166,6 +172,8 @@ pub extern "system" fn Reload(_data: *mut c_void, rm: *mut c_void, max: *mut f64
             state.probe = state.initial.clone();
         }
         state.amount = read_formula(rm, wide("Amount").as_ptr(), -1.);
+        state.prefix_amount = read_formula(rm, wide("PrefixAmount").as_ptr(), -1.);
+        state.invalid_amount = read_formula(rm, wide("InvalidAmount").as_ptr(), -1.);
         state.replaced = wide_string(replace(rm, wide("[#Suffix]").as_ptr()));
         state.name = wide_string(get(rm, 0).cast());
         state.version = get(rm, 8) as isize;

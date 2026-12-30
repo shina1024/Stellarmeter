@@ -105,7 +105,13 @@ fn cursor_setting<'a>(opts: &'a Options, config: &'a Options, key: &str) -> Opti
 }
 
 fn cursor_enabled(opts: &Options, config: &Options, actions: &MouseActions, button: bool) -> bool {
-    if cursor_setting(opts, config, "mouseactioncursor").is_some_and(|s| s == "0") {
+    let skin_default = config
+        .get("mouseactioncursor")
+        .is_none_or(|raw| crate::measure::string::read_int(raw, 1) != 0);
+    let enabled = opts.get("mouseactioncursor").map_or(skin_default, |raw| {
+        crate::measure::string::read_int(raw, i32::from(u8::from(skin_default))) != 0
+    });
+    if !enabled {
         return false;
     }
     button || actions.has_enabled_button_action(opts)

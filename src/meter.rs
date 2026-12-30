@@ -17,7 +17,13 @@ mod numeric;
 mod svg;
 pub(crate) use svg::SvgDocument;
 pub mod tooltip;
-use crate::{formula::integer, ini::Options, measure::Readings};
+use crate::{
+    ini::Options,
+    measure::{
+        Readings,
+        string::{parse_int, read_int},
+    },
+};
 use anyhow::{Result, bail, ensure};
 mod fill;
 mod gradient;
@@ -99,7 +105,7 @@ fn coordinate(value: &str, previous: f32, extent: f32, absolute: f32) -> Result<
     let result = if pending_geometry(offset) {
         0
     } else {
-        integer(offset)?
+        parse_int(offset, 0)
     } as f32
         + origin;
     ensure!(result.is_finite(), "invalid coordinate {value}");
@@ -128,8 +134,8 @@ impl Meter {
 
     pub fn parse(opts: &Options, prev: Option<&Self>, values: &Readings) -> Result<Self> {
         let get = |key: &str| opts.get(key).map(String::as_str).unwrap_or("0");
-        let mut w = integer(get("w"))? as f32;
-        let mut h = integer(get("h"))? as f32;
+        let mut w = read_int(get("w"), 0) as f32;
+        let mut h = read_int(get("h"), 0) as f32;
         let matrix = matrix::parse(opts)?;
         let mut edit = None;
         let kind = match get("meter").to_ascii_lowercase().as_str() {
@@ -346,7 +352,7 @@ fn preview_label(
         return Ok(None);
     }
     let [left, top, right, bottom] = padding(opts)?.map(|value| value as f32);
-    let width = integer(opts.get("w").map(String::as_str).unwrap_or("0"))? as f32;
+    let width = read_int(opts.get("w").map(String::as_str).unwrap_or("0"), 0) as f32;
     let (w, h) = label.measured_size(&text, placeholder, width, accurate, measure)?;
     let mut size = old_size;
     if label.auto_width {

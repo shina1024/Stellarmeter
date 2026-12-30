@@ -38,7 +38,7 @@ impl Fit {
     pub(super) fn parse(opts: &Options) -> Result<Self> {
         let mode = opts
             .get("preserveaspectratio")
-            .map_or(Ok(0), |raw| crate::formula::integer(raw))?;
+            .map_or(0, |raw| crate::measure::string::read_int(raw, 0));
         Ok(match mode {
             0 => Self::Fill,
             2 => Self::Cover,

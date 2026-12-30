@@ -379,12 +379,7 @@ fn parse_bounds(raw: &str) -> Result<Bounds> {
 }
 
 fn bool_option(opts: &Options, key: &str, default: bool) -> bool {
-    opts.get(key).map_or(default, |value| {
-        value
-            .trim()
-            .parse::<i32>()
-            .map_or(default, |number| number != 0)
-    })
+    crate::section::enabled_or(opts, key, default)
 }
 
 fn copy_file(from: &Path, to: &Path, override_existing: bool) -> Result<()> {

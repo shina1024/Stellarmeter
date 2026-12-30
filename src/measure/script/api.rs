@@ -305,7 +305,7 @@ fn meter_coordinate(raw: &str, previous: i32, extent: i32, origin: i32) -> Resul
     } else {
         (raw, origin)
     };
-    Ok(crate::formula::integer(offset)?.saturating_add(base))
+    Ok(crate::measure::string::parse_int(offset, 0).saturating_add(base))
 }
 
 fn update_measures(
@@ -409,10 +409,10 @@ fn update_meters(
                 size = preview;
             }
             if let Some(raw) = options.get("w") {
-                size[0] = (crate::formula::number(raw)? as i32).saturating_add(padding[0]);
+                size[0] = crate::measure::string::read_int(raw, 0).saturating_add(padding[0]);
             }
             if let Some(raw) = options.get("h") {
-                size[1] = (crate::formula::number(raw)? as i32).saturating_add(padding[1]);
+                size[1] = crate::measure::string::read_int(raw, 0).saturating_add(padding[1]);
             }
         }
         let hidden = crate::section::enabled(&options, "hidden");

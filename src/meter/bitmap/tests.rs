@@ -101,3 +101,12 @@ fn invalid_frame_counts_are_errors() {
         assert!(sample(&[(key, value)], false).is_err());
     }
 }
+
+#[test]
+fn frame_count_uses_rainmeter_read_int_prefixes_and_defaults() -> Result<()> {
+    let (_, _, w, h) = sample(&[("bitmapframes", "2abc")], false)?;
+    assert_eq!((w, h), (40., 12.));
+    let (_, _, w, h) = sample(&[("bitmapframes", "2147483648")], false)?;
+    assert_eq!((w, h), (80., 12.));
+    Ok(())
+}

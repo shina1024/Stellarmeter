@@ -23,10 +23,13 @@ pub(crate) fn enabled(options: &Options, key: &str) -> bool {
 }
 
 pub(crate) fn enabled_or(options: &Options, key: &str, default: bool) -> bool {
-    options
-        .get(key)
-        .and_then(|s| crate::formula::integer(s).ok())
-        .map_or(default, |n| n != 0)
+    enabled_value(options.get(key).map(String::as_str), default)
+}
+
+pub(crate) fn enabled_value(raw: Option<&str>, default: bool) -> bool {
+    raw.map_or(default, |raw| {
+        crate::measure::string::read_int(raw, i32::from(u8::from(default))) != 0
+    })
 }
 
 impl Section {
@@ -297,13 +300,13 @@ fn resolved(
             }
         }
         let [left, top, right, bottom] = crate::meter::padding(&options)?;
-        let dimension = |key: &str, inset: i32| -> Result<i32> {
-            let n = options
+        let dimension = |key: &str, inset: i32| -> i32 {
+            options
                 .get(key)
-                .map_or(Ok(0), |s| crate::formula::integer(s))?;
-            Ok(n.saturating_add(inset))
+                .map_or(0, |raw| crate::measure::string::read_int(raw, 0))
+                .saturating_add(inset)
         };
-        Some([dimension("w", left + right)?, dimension("h", top + bottom)?])
+        Some([dimension("w", left + right), dimension("h", top + bottom)])
     } else {
         None
     };
@@ -352,7 +355,7 @@ pub(crate) fn resolve_with_custom(
 
 #[cfg(test)]
 mod tests {
-    use super::{Schedule, group_matches, update_divider};
+    use super::{Schedule, enabled_or, group_matches, update_divider};
     use crate::ini::Options;
 
     #[test]
@@ -381,5 +384,27 @@ mod tests {
         )?;
         assert_eq!(schedule.divider, 4);
         Ok(())
+    }
+
+    #[test]
+    fn enabled_or_matches_rainmeter_read_bool() {
+        let read = |raw: &str, default| {
+            enabled_or(
+                &Options::from([("flag".into(), raw.into())]),
+                "flag",
+                default,
+            )
+        };
+        assert!(read("", true));
+        assert!(!read("", false));
+        assert!(!read("True", true));
+        assert!(!read("abc", true));
+        assert!(read("1", false));
+        assert!(read("2abc", false));
+        assert!(read("(1+1)", false));
+        assert!(!read(" (1+1)", true));
+        assert!(read("2147483648", true));
+        assert!(!read("2147483648", false));
+        assert!(read("(-1)", false));
     }
 }

@@ -69,15 +69,6 @@ impl Default for ZoomSettings {
     }
 }
 
-fn read_int(raw: &str) -> Option<i32> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let value = crate::formula::number(raw).ok()?;
-    value.is_finite().then_some(value as i32)
-}
-
 impl ZoomSettings {
     #[cfg(test)]
     pub fn parse(bytes: &[u8]) -> Result<Self> {
@@ -89,14 +80,10 @@ impl ZoomSettings {
         else {
             return Ok(Self::default());
         };
-        let default_zoom = section
-            .get("defaultzoom")
-            .and_then(|raw| read_int(raw))
-            .map_or(100, |value| value.clamp(10, 500) as u16);
-        let force_default_zoom = section
-            .get("forcedefaultzoom")
-            .and_then(|raw| read_int(raw))
-            .is_some_and(|value| value != 0);
+        let default_zoom = section.get("defaultzoom").map_or(100, |raw| {
+            crate::measure::string::read_int(raw, 100).clamp(10, 500) as u16
+        });
+        let force_default_zoom = crate::section::enabled_or(section, "forcedefaultzoom", false);
         Ok(Self {
             default_zoom,
             force_default_zoom,
@@ -163,16 +150,10 @@ impl GlobalSettings {
         else {
             return Ok(Self::default());
         };
-        let flag = |key: &str, default: bool| {
-            section
-                .get(key)
-                .and_then(|raw| read_int(raw))
-                .map_or(default, |value| value != 0)
-        };
-        let default_zoom = section
-            .get("defaultzoom")
-            .and_then(|raw| read_int(raw))
-            .map_or(100, |value| value.clamp(10, 500) as u16);
+        let flag = |key: &str, default: bool| crate::section::enabled_or(section, key, default);
+        let default_zoom = section.get("defaultzoom").map_or(100, |raw| {
+            crate::measure::string::read_int(raw, 100).clamp(10, 500) as u16
+        });
         let selected_color = section
             .get("selectedcolor")
             .and_then(|raw| {
@@ -182,13 +163,12 @@ impl GlobalSettings {
             .unwrap_or(DEFAULT_SELECTED_COLOR);
         let ui_theme = section
             .get("uitheme")
-            .and_then(|raw| read_int(raw))
-            .map_or(0, |value| value.clamp(0, 2) as u8);
+            .map_or(0, |raw| crate::measure::string::read_int_prefix(raw))
+            .clamp(0, 2) as u8;
         let speed = |key: &str| {
             section
                 .get(key)
-                .and_then(|raw| crate::formula::number(raw).ok())
-                .unwrap_or(0.0)
+                .map_or(0.0, |raw| crate::measure::string::read_float(raw, 0.0))
         };
         Ok(Self {
             default_zoom,
@@ -196,7 +176,9 @@ impl GlobalSettings {
             selected_color,
             normal_stay_desktop: flag("normalstaydesktop", true),
             disable_dragging: flag("disabledragging", false),
-            hardware_acceleration: flag("hardwareacceleration", false),
+            hardware_acceleration: section
+                .get("hardwareacceleration")
+                .is_some_and(|raw| crate::measure::string::read_int_prefix(raw) != 0),
             config_editor: section.get("configeditor").cloned().unwrap_or_default(),
             disable_auto_update: flag("disableautoupdate", false)
                 || flag("disableversioncheck", false),
@@ -529,7 +511,15 @@ mod tests {
         assert_eq!(high.default_zoom, 500);
         assert!(high.force_default_zoom);
         let invalid = ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=nope\n")?;
-        assert_eq!(invalid, ZoomSettings::default());
+        assert_eq!(invalid.default_zoom, 10);
+        assert!(!invalid.force_default_zoom);
+        let empty = ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=\nForceDefaultZoom=True\n")?;
+        assert_eq!(empty.default_zoom, 100);
+        assert!(!empty.force_default_zoom);
+        let prefix =
+            ZoomSettings::parse(b"[Rainmeter]\nDefaultZoom=250abc\nForceDefaultZoom=2abc\n")?;
+        assert_eq!(prefix.default_zoom, 250);
+        assert!(prefix.force_default_zoom);
         assert_eq!(
             ZoomSettings::parse(b"[Other]\nDefaultZoom=150\n")?,
             ZoomSettings::default()

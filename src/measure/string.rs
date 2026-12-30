@@ -157,8 +157,7 @@ pub(crate) fn read_int(value: &str, default: i32) -> i32 {
         return default;
     }
     if value.starts_with('(') {
-        return crate::formula::number(value)
-            .map_or(default, |value| crate::formula::truncate_i64(value) as i32);
+        return crate::formula::number(value).map_or(default, double_to_i32);
     }
     let text = wide(value);
     // SAFETY: text is NUL-terminated and errno is a valid thread-local pointer.
@@ -170,6 +169,45 @@ pub(crate) fn read_int(value: &str, default: i32) -> i32 {
         }
     }
     default
+}
+
+pub(crate) fn parse_int(value: &str, default: i32) -> i32 {
+    let value = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    if value.is_empty() {
+        return default;
+    }
+    if value.starts_with('(') {
+        return crate::formula::number(value).map_or(default, double_to_i32);
+    }
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and end points to a valid output pointer.
+    unsafe {
+        *_errno() = 0;
+        let mut end = std::ptr::null();
+        let number = wcstol(text.as_ptr(), &mut end, 10);
+        if end != text.as_ptr() && *_errno() != ERANGE {
+            return number;
+        }
+    }
+    default
+}
+
+pub(crate) fn read_int_prefix(value: &str) -> i32 {
+    let text = wide(value);
+    // SAFETY: text is NUL-terminated and wcstol accepts a null end pointer.
+    unsafe { wcstol(text.as_ptr(), std::ptr::null_mut(), 10) }
+}
+
+pub(crate) fn read_int_from_float(value: &str, default: i32) -> i32 {
+    double_to_i32(read_float(value, f64::from(default)))
+}
+
+fn double_to_i32(value: f64) -> i32 {
+    if value.is_finite() && value >= f64::from(i32::MIN) && value < 2_147_483_648. {
+        value as i32
+    } else {
+        i32::MIN
+    }
 }
 
 pub(crate) fn read_uint(value: &str, default: u32) -> u32 {
@@ -250,5 +288,40 @@ mod tests {
         assert_eq!(read_int("2147483648", 7), 7);
         assert_eq!(read_int("(-3.9)", 7), -3);
         assert_eq!(read_int("(1+", 7), 7);
+    }
+
+    #[test]
+    fn integer_prefix_reading_matches_wcstol_without_formulas() {
+        assert_eq!(read_int_prefix(""), 0);
+        assert_eq!(read_int_prefix("abc"), 0);
+        assert_eq!(read_int_prefix("12abc"), 12);
+        assert_eq!(read_int_prefix(" -3.9"), -3);
+        assert_eq!(read_int_prefix("(1+1)"), 0);
+        assert_eq!(read_int_prefix("2147483648"), i32::MAX);
+        assert_eq!(read_int_prefix("-2147483649"), i32::MIN);
+    }
+
+    #[test]
+    fn parse_int_matches_rainmeter_parse_int_defaults() {
+        assert_eq!(parse_int("", 7), 7);
+        assert_eq!(parse_int("   ", 7), 7);
+        assert_eq!(parse_int("abc", 7), 7);
+        assert_eq!(parse_int("12abc", 7), 12);
+        assert_eq!(parse_int(" -3.9", 7), -3);
+        assert_eq!(parse_int("(1+1)", 7), 2);
+        assert_eq!(parse_int("  (1+1)", 7), 2);
+        assert_eq!(parse_int("(1+", 7), 7);
+        assert_eq!(parse_int("2147483648", 7), 7);
+    }
+
+    #[test]
+    fn plugin_api_integer_reads_match_read_float_truncation() {
+        assert_eq!(read_int_from_float("", 7), 7);
+        assert_eq!(read_int_from_float("abc", 7), 0);
+        assert_eq!(read_int_from_float("2abc", 7), 2);
+        assert_eq!(read_int_from_float(" (1+1)", 7), 0);
+        assert_eq!(read_int_from_float("(1+1)", 7), 2);
+        assert_eq!(read_int_from_float("(1+", 7), 7);
+        assert_eq!(read_int_from_float("2147483648", 7), i32::MIN);
     }
 }

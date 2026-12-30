@@ -1,7 +1,4 @@
-use crate::{
-    formula::{integer, number},
-    ini::Options,
-};
+use crate::{formula::number, ini::Options};
 use anyhow::Result;
 use chrono::{
     DateTime, Datelike, FixedOffset, Local, Locale, NaiveDate, NaiveDateTime, Timelike, Utc,
@@ -188,11 +185,7 @@ impl Time {
             match opts.get("timezone") {
                 Some(value) if !value.eq_ignore_ascii_case("local") => {
                     let hours = parse_double(value, 0.0);
-                    let daylight = match opts.get("daylightsavingtime") {
-                        None => true,
-                        Some(value) if value.is_empty() => true,
-                        Some(value) => integer(value).unwrap_or(1) != 0,
-                    };
+                    let daylight = crate::section::enabled_or(opts, "daylightsavingtime", true);
                     Some(timezone_delta(hours, daylight))
                 }
                 _ => None,

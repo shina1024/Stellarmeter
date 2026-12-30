@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{Align, strip::Strip};
-use crate::{formula::number, ini::Options, measure::Readings, raster};
+use crate::{ini::Options, measure::Readings, raster};
 use anyhow::{Context, Result, bail, ensure};
 use gpui::RenderImage;
 use image::{RgbaImage, imageops};
@@ -38,11 +38,11 @@ impl Bitmap {
             .to_ascii_lowercase();
         ensure!(values.contains_key(&key), "unknown measure {key}");
         let integer = |name: &str, fallback: i32| -> Result<i32> {
-            let value = opts
-                .get(name)
-                .map_or(Ok(f64::from(fallback)), |s| number(s))?;
-            ensure!(value.abs() <= 16384., "invalid {name}");
-            Ok(value as i32)
+            let value = opts.get(name).map_or(fallback, |raw| {
+                crate::measure::string::read_int(raw, fallback)
+            });
+            ensure!(value.abs() <= 16384, "invalid {name}");
+            Ok(value)
         };
         let count = integer("bitmapframes", 1)?;
         let transitions = integer("bitmaptransitionframes", 0)?;

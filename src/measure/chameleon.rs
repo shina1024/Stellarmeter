@@ -189,9 +189,9 @@ impl Chameleon {
 
 fn crop_and_context(opts: &Options) -> ([i32; 4], [i32; 4]) {
     let integer = |key, fallback| {
-        opts.get(key)
-            .and_then(|value| crate::formula::number(value).ok())
-            .map_or(fallback, |v| v as i32)
+        opts.get(key).map_or(fallback, |value| {
+            crate::measure::string::read_int_from_float(value, fallback)
+        })
     };
     (
         [
