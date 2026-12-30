@@ -55,6 +55,14 @@ pub(crate) fn test_log_messages() -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn test_log_entries() -> Vec<(String, String)> {
+    log_entries()
+        .into_iter()
+        .map(|entry| (entry.source, entry.message))
+        .collect()
+}
+
 fn rtl_row<T: Styled + FluentBuilder>(row: T) -> T {
     row.when(language::is_rtl(), |row| row.flex_row_reverse())
 }

@@ -211,6 +211,7 @@ fn format_size(value: i32) -> String {
 }
 
 pub struct Itunes {
+    name: String,
     command: Option<Command>,
     default_artwork: String,
     current_artwork: String,
@@ -219,8 +220,9 @@ pub struct Itunes {
 }
 
 impl Itunes {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, name: &str) -> Result<Self> {
         Ok(Self {
+            name: name.to_owned(),
             command: opts.get("command").and_then(|raw| parse_option(raw)),
             default_artwork: opts.get("defaultartwork").cloned().unwrap_or_default(),
             current_artwork: String::new(),
@@ -256,7 +258,7 @@ impl Itunes {
             parse_bang(action)
         };
         let Some(command) = command else {
-            crate::debug::push_log("Notice", "iTunes", "iTunes: Invalid Command");
+            crate::debug::push_log("Notice", self.name.clone(), "iTunes: Invalid Command");
             return Ok(());
         };
         let _com = Com::enter().ok();
@@ -530,18 +532,32 @@ mod tests {
             ("command".into(), "GetCurrentTrackArtwork".into()),
             ("defaultartwork".into(), "Images\\default.png".into()),
         ]);
-        let measure = Itunes::parse(&opts)?;
+        let measure = Itunes::parse(&opts, "iTunes")?;
         assert_eq!(
             measure.default_artwork_value("C:\\Skins\\Test\\"),
             "C:\\Skins\\Test\\Images\\default.png"
         );
         assert!(is_track_string(measure.command));
 
-        let other = Itunes::parse(&Options::from([(
-            "command".into(),
-            "GetSoundVolume".into(),
-        )]))?;
+        let other = Itunes::parse(
+            &Options::from([("command".into(), "GetSoundVolume".into())]),
+            "iTunes",
+        )?;
         assert_eq!(other.default_artwork_value("C:\\Skins\\Test\\"), "");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_command_logs_use_the_measure_name_as_source() -> Result<()> {
+        let mut itunes = Itunes::parse(&Options::default(), "itunes-source-test")?;
+        itunes.command("bogus")?;
+        assert!(
+            crate::debug::test_log_entries()
+                .iter()
+                .any(|(source, message)| {
+                    source == "itunes-source-test" && message == "iTunes: Invalid Command"
+                })
+        );
         Ok(())
     }
 }

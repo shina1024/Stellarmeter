@@ -176,7 +176,7 @@ enum PlayerType {
 }
 
 impl PlayerType {
-    fn parse(raw: &str) -> Self {
+    fn parse(raw: &str, source: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" => Self::None,
             "artist" => Self::Artist,
@@ -200,7 +200,7 @@ impl PlayerType {
             other => {
                 crate::debug::push_log(
                     "Error",
-                    "NowPlaying",
+                    source.to_owned(),
                     format!("PlayerType={other} is not valid"),
                 );
                 Self::None
@@ -451,6 +451,7 @@ struct Snapshot {
 }
 
 pub struct NowPlaying {
+    name: String,
     player: Player,
     parent_kind: Option<PlayerKind>,
     kind: PlayerType,
@@ -464,15 +465,16 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
-    pub fn parse(opts: &Options) -> Result<Self> {
+    pub fn parse(opts: &Options, name: &str) -> Result<Self> {
         let player = Player::parse(opts.get("playername").map(String::as_str));
-        let kind = PlayerType::parse(opts.get("playertype").map_or("", String::as_str));
+        let kind = PlayerType::parse(opts.get("playertype").map_or("", String::as_str), name);
         let disable_leading_zero = crate::section::enabled(opts, "disableleadingzero");
         let player_path = opts
             .get("playerpath")
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from);
         Ok(Self {
+            name: name.to_owned(),
             player,
             parent_kind: None,
             kind,
@@ -614,7 +616,7 @@ impl NowPlaying {
 
     pub fn command(&mut self, raw: &str, allow_launch: bool) -> Result<()> {
         let Some(command) = Command::parse_measure(raw) else {
-            crate::debug::push_log("Warning", "NowPlaying", "Invalid !CommandMeasure");
+            crate::debug::push_log("Warning", self.name.clone(), "Invalid !CommandMeasure");
             return Ok(());
         };
         self.execute_command(command, allow_launch)
@@ -622,7 +624,7 @@ impl NowPlaying {
 
     pub fn bang_command(&mut self, raw: &str, allow_launch: bool) -> Result<()> {
         let Some(command) = Command::parse_bang(raw) else {
-            crate::debug::push_log("Error", "NowPlaying", "Invalid numeric bang argument");
+            crate::debug::push_log("Error", self.name.clone(), "Invalid numeric bang argument");
             return Ok(());
         };
         self.execute_command(command, allow_launch)
@@ -4054,10 +4056,13 @@ mod tests {
 
     #[test]
     fn player_types_and_commands_match_upstream_parsing() -> Result<()> {
-        assert_eq!(PlayerType::parse("title"), PlayerType::Title);
-        assert_eq!(PlayerType::parse("PROGRESS"), PlayerType::Progress);
-        assert_eq!(PlayerType::parse(""), PlayerType::None);
-        assert_eq!(PlayerType::parse("invalid"), PlayerType::None);
+        assert_eq!(PlayerType::parse("title", "NowPlaying"), PlayerType::Title);
+        assert_eq!(
+            PlayerType::parse("PROGRESS", "NowPlaying"),
+            PlayerType::Progress
+        );
+        assert_eq!(PlayerType::parse("", "NowPlaying"), PlayerType::None);
+        assert_eq!(PlayerType::parse("invalid", "NowPlaying"), PlayerType::None);
         assert_eq!(
             Command::parse_measure("playpause"),
             Some(Command::TogglePlay)
@@ -4171,7 +4176,10 @@ mod tests {
     #[test]
     fn omitted_player_type_defaults_to_none() -> Result<()> {
         let opts = Options::from([("measure".into(), "NowPlaying".into())]);
-        assert_eq!(NowPlaying::parse(&opts)?.kind, PlayerType::None);
+        assert_eq!(
+            NowPlaying::parse(&opts, "NowPlaying")?.kind,
+            PlayerType::None
+        );
         Ok(())
     }
 
@@ -4182,12 +4190,38 @@ mod tests {
             ("playername".into(), "Winamp".into()),
             ("playertype".into(), "Title".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         nowplaying.command("Play extra", false)?;
         nowplaying.command("SetPosition", false)?;
         nowplaying.command("Unknown", false)?;
         nowplaying.bang_command("setposition 50abc", false)?;
         nowplaying.bang_command("setposition +", false)?;
+        Ok(())
+    }
+
+    #[test]
+    fn command_logs_use_the_measure_name_as_source() -> Result<()> {
+        let opts = Options::from([
+            ("measure".into(), "NowPlaying".into()),
+            ("playername".into(), "Winamp".into()),
+            ("playertype".into(), "invalid".into()),
+        ]);
+        let mut nowplaying = NowPlaying::parse(&opts, "nowplaying-source-test")?;
+        nowplaying.command("Unknown", false)?;
+        nowplaying.bang_command("setposition 50abc", false)?;
+        let entries = crate::debug::test_log_entries();
+        for message in [
+            "PlayerType=invalid is not valid",
+            "Invalid !CommandMeasure",
+            "Invalid numeric bang argument",
+        ] {
+            assert!(
+                entries
+                    .iter()
+                    .any(|(source, logged)| source == "nowplaying-source-test" && logged == message),
+                "missing {message}"
+            );
+        }
         Ok(())
     }
 
@@ -4199,7 +4233,7 @@ mod tests {
             ("playertype".into(), "Title".into()),
             ("playerpath".into(), r"C:\Tools\Winamp\winamp.exe".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         assert_eq!(
             nowplaying.player_path.as_deref(),
             Some(std::path::Path::new(r"C:\Tools\Winamp\winamp.exe"))
@@ -4226,7 +4260,7 @@ mod tests {
             ("playername".into(), "Windows".into()),
             ("playertype".into(), "Title".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         assert!(!nowplaying.take_track_changed());
         nowplaying.observe_track("first");
         assert!(nowplaying.take_track_changed());
@@ -4260,7 +4294,7 @@ mod tests {
             ("playername".into(), "[MeasurePlayer]".into()),
             ("playertype".into(), "Title".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         assert_eq!(nowplaying.effective_kind(), None);
         let parents = HashMap::from([("measureplayer".into(), PlayerKind::Winamp)]);
         nowplaying.resolve_parent(&parents);
@@ -4275,7 +4309,7 @@ mod tests {
             ("playername".into(), "[MissingParent]".into()),
             ("playertype".into(), "Duration".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         let mut text = Some("stale".into());
         assert_eq!(nowplaying.read(Local::now(), false, &mut text)?, (0., 1.));
         assert_eq!(text, None);
@@ -4415,7 +4449,7 @@ mod tests {
             ("playername".into(), "Winamp".into()),
             ("playertype".into(), "Title".into()),
         ]);
-        let mut nowplaying = NowPlaying::parse(&opts)?;
+        let mut nowplaying = NowPlaying::parse(&opts, "NowPlaying")?;
         let mut text = None;
         let (value, total) = nowplaying.read(Local::now(), false, &mut text)?;
         assert_eq!((value, total), (0., 1.));
@@ -4427,7 +4461,7 @@ mod tests {
             ("playername".into(), "Winamp".into()),
             ("playertype".into(), "Status".into()),
         ]);
-        let mut status = NowPlaying::parse(&status_opts)?;
+        let mut status = NowPlaying::parse(&status_opts, "NowPlaying")?;
         let mut text = None;
         assert_eq!(status.read(Local::now(), false, &mut text)?.0, 1.);
 

@@ -308,8 +308,8 @@ impl Measure {
             "windowmessage" => Source::WindowMessage(window::WindowMessage::parse(opts)?),
             "ping" => Source::Ping(ping::Ping::parse(opts)?),
             "perfmon" => Source::PerfMon(perfmon::PerfMon::parse(opts)?),
-            "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts)?),
-            "itunes" => Source::Itunes(itunes::Itunes::parse(opts)?),
+            "nowplaying" => Source::NowPlaying(nowplaying::NowPlaying::parse(opts, section_name)?),
+            "itunes" => Source::Itunes(itunes::Itunes::parse(opts, section_name)?),
             "plugin" => match plugin::Plugin::parse(opts, section_name)? {
                 Some(plugin) => Source::Plugin(plugin),
                 None => Source::plugin_fallback(opts).unwrap_or_else(|| {
