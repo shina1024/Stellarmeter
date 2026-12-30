@@ -4,8 +4,10 @@ pub(crate) use palette::Palette;
 use super::Readings;
 use crate::displays::Area;
 use crate::ini::{Ini, Options};
+use image::ImageDecoder;
 use std::{
     ffi::c_void,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::SystemTime,
@@ -205,17 +207,190 @@ fn monitor_for_skin(ini: &Ini, skin: Option<Area>) -> Option<&crate::displays::M
 }
 
 fn decode_file(path: &Path) -> Option<image::RgbaImage> {
+    if is_psd(path) {
+        return decode_psd(path);
+    }
     let format = image::ImageReader::open(path)
         .ok()
         .and_then(|reader| reader.with_guessed_format().ok())
         .and_then(|reader| reader.format());
-    if matches!(
-        format,
-        Some(image::ImageFormat::Ico | image::ImageFormat::Tiff | image::ImageFormat::WebP)
-    ) {
+    match format {
+        Some(image::ImageFormat::Hdr) => decode_hdr(path),
+        Some(
+            image::ImageFormat::Png
+            | image::ImageFormat::Jpeg
+            | image::ImageFormat::Gif
+            | image::ImageFormat::Bmp
+            | image::ImageFormat::Pnm
+            | image::ImageFormat::Tga,
+        ) => crate::raster::decode(path, false).ok(),
+        _ => None,
+    }
+}
+
+fn decode_hdr(path: &Path) -> Option<image::RgbaImage> {
+    let reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let decoder = image::codecs::hdr::HdrDecoder::new(reader).ok()?;
+    let (width, height) = decoder.dimensions();
+    crate::raster::check_size(width, height).ok()?;
+    let image = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .into_rgb32f();
+    let gamma = f64::from(1.0f32 / 2.2f32);
+    let convert = |value: f32| {
+        let value = (f64::from(value).max(0.).powf(gamma) as f32) * 255. + 0.5;
+        value.clamp(0., 255.) as u8
+    };
+    Some(image::RgbaImage::from_fn(width, height, |x, y| {
+        let [r, g, b] = image.get_pixel(x, y).0;
+        image::Rgba([convert(r), convert(g), convert(b), 255])
+    }))
+}
+
+fn is_psd(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && &magic == b"8BPS"
+}
+
+fn read_u16be(data: &[u8], pos: &mut usize) -> Option<u16> {
+    let bytes = data.get(*pos..pos.checked_add(2)?)?;
+    *pos += 2;
+    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+}
+
+fn read_u32be(data: &[u8], pos: &mut usize) -> Option<u32> {
+    let bytes = data.get(*pos..pos.checked_add(4)?)?;
+    *pos += 4;
+    Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn skip_bytes(data: &[u8], pos: &mut usize, count: usize) -> Option<()> {
+    *pos = pos.checked_add(count)?;
+    (*pos <= data.len()).then_some(())
+}
+
+fn psd_rle(
+    data: &[u8],
+    pos: &mut usize,
+    out: &mut [u8],
+    channel: usize,
+    pixels: usize,
+) -> Option<()> {
+    let mut count = 0;
+    while count < pixels {
+        let len = *data.get(*pos)?;
+        *pos += 1;
+        match len {
+            128 => {}
+            0..=127 => {
+                let len = usize::from(len) + 1;
+                if len > pixels - count {
+                    return None;
+                }
+                for _ in 0..len {
+                    out[count * 4 + channel] = *data.get(*pos)?;
+                    *pos += 1;
+                    count += 1;
+                }
+            }
+            _ => {
+                let len = 257 - usize::from(len);
+                if len > pixels - count {
+                    return None;
+                }
+                let value = *data.get(*pos)?;
+                *pos += 1;
+                for _ in 0..len {
+                    out[count * 4 + channel] = value;
+                    count += 1;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+fn decode_psd(path: &Path) -> Option<image::RgbaImage> {
+    let data = std::fs::read(path).ok()?;
+    let mut pos = 0;
+    if read_u32be(&data, &mut pos)? != 0x3842_5053 || read_u16be(&data, &mut pos)? != 1 {
         return None;
     }
-    crate::raster::decode(path, false).ok()
+    skip_bytes(&data, &mut pos, 6)?;
+    let channels = read_u16be(&data, &mut pos)?;
+    if channels > 16 {
+        return None;
+    }
+    let height = read_u32be(&data, &mut pos)?;
+    let width = read_u32be(&data, &mut pos)?;
+    let depth = read_u16be(&data, &mut pos)?;
+    if !matches!(depth, 8 | 16) || read_u16be(&data, &mut pos)? != 3 {
+        return None;
+    }
+    for _ in 0..3 {
+        let length = read_u32be(&data, &mut pos)? as usize;
+        skip_bytes(&data, &mut pos, length)?;
+    }
+    let compression = read_u16be(&data, &mut pos)?;
+    if compression > 1 {
+        return None;
+    }
+    crate::raster::check_size(width, height).ok()?;
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    let mut out = vec![0u8; pixels.checked_mul(4)?];
+    if compression == 1 {
+        let table = (height as usize)
+            .checked_mul(channels as usize)?
+            .checked_mul(2)?;
+        skip_bytes(&data, &mut pos, table)?;
+        for channel in 0..4 {
+            if channel >= channels as usize {
+                let value = if channel == 3 { 255 } else { 0 };
+                for pixel in 0..pixels {
+                    out[pixel * 4 + channel] = value;
+                }
+            } else {
+                psd_rle(&data, &mut pos, &mut out, channel, pixels)?;
+            }
+        }
+    } else {
+        for channel in 0..4 {
+            if channel >= channels as usize {
+                let value = if channel == 3 { 255 } else { 0 };
+                for pixel in 0..pixels {
+                    out[pixel * 4 + channel] = value;
+                }
+            } else if depth == 16 {
+                for pixel in 0..pixels {
+                    out[pixel * 4 + channel] = (read_u16be(&data, &mut pos)? >> 8) as u8;
+                }
+            } else {
+                let bytes = data.get(pos..pos.checked_add(pixels)?)?;
+                for (pixel, value) in bytes.iter().enumerate() {
+                    out[pixel * 4 + channel] = *value;
+                }
+                pos += pixels;
+            }
+        }
+    }
+    if channels >= 4 {
+        for pixel in 0..pixels {
+            let alpha = out[pixel * 4 + 3];
+            if alpha != 0 && alpha != 255 {
+                let a = f32::from(alpha) / 255.;
+                let ra = 1. / a;
+                let inv_a = 255. * (1. - ra);
+                for channel in 0..3 {
+                    out[pixel * 4 + channel] =
+                        (f32::from(out[pixel * 4 + channel]) * ra + inv_a) as u8;
+                }
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width, height, out)
 }
 
 fn shell_icon(path: &Path) -> Option<image::RgbaImage> {
@@ -402,7 +577,7 @@ impl Image {
         image: &image::RgbaImage,
         monitor: Option<Area>,
         skin: Option<Area>,
-    ) -> Option<[f64; 3]> {
+    ) -> Option<[f32; 3]> {
         let monitor = monitor?;
         let mut context = if self.custom_context() {
             let [x, y, w, h] = self.context.map(i64::from);
@@ -556,6 +731,72 @@ mod tests {
         assert!(decode_file(&path).is_none());
         let image = shell_icon(&path).context("missing shell icon")?;
         assert!(image.pixels().any(|pixel| pixel[3] > 0));
+        Ok(())
+    }
+
+    #[test]
+    fn hdr_uses_chameleon_gamma_conversion() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.hdr");
+        let mut data = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        data.extend_from_slice(&[128, 0, 0, 129, 64, 64, 64, 129]);
+        std::fs::write(&path, data)?;
+        let image = decode_file(&path).context("missing HDR image")?;
+        assert_eq!(image.dimensions(), (2, 1));
+        assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(1, 0).0, [186, 186, 186, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn psd_raw_and_rle_match_stb_image() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"8BPS");
+        raw.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+        raw.extend_from_slice(&3u16.to_be_bytes());
+        raw.extend_from_slice(&2u32.to_be_bytes());
+        raw.extend_from_slice(&2u32.to_be_bytes());
+        raw.extend_from_slice(&[0, 8, 0, 3]);
+        raw.extend_from_slice(&[0; 12]);
+        raw.extend_from_slice(&[0, 0]);
+        raw.extend_from_slice(&[10, 20, 30, 40]);
+        raw.extend_from_slice(&[50, 60, 70, 80]);
+        raw.extend_from_slice(&[90, 100, 110, 120]);
+        let raw_path = dir.path().join("raw.psd");
+        std::fs::write(&raw_path, &raw)?;
+        let image = decode_file(&raw_path).context("missing raw PSD")?;
+        assert_eq!(image.get_pixel(0, 0).0, [10, 50, 90, 255]);
+        assert_eq!(image.get_pixel(1, 1).0, [40, 80, 120, 255]);
+        let mislabeled = dir.path().join("raw.png");
+        std::fs::write(&mislabeled, raw)?;
+        assert!(decode_file(&mislabeled).is_some());
+
+        let mut rle = Vec::new();
+        rle.extend_from_slice(b"8BPS");
+        rle.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+        rle.extend_from_slice(&4u16.to_be_bytes());
+        rle.extend_from_slice(&2u32.to_be_bytes());
+        rle.extend_from_slice(&2u32.to_be_bytes());
+        rle.extend_from_slice(&[0, 8, 0, 3]);
+        rle.extend_from_slice(&[0; 12]);
+        rle.extend_from_slice(&[0, 1]);
+        rle.extend_from_slice(&[0; 16]);
+        for channel in [
+            [200, 200, 200, 200],
+            [200, 200, 200, 200],
+            [200, 200, 200, 200],
+            [0, 128, 255, 255],
+        ] {
+            rle.push(3);
+            rle.extend_from_slice(&channel);
+        }
+        let rle_path = dir.path().join("rle.psd");
+        std::fs::write(&rle_path, rle)?;
+        let image = decode_file(&rle_path).context("missing RLE PSD")?;
+        assert_eq!(image.get_pixel(0, 0).0, [200, 200, 200, 0]);
+        assert_eq!(image.get_pixel(1, 0).0, [145, 145, 145, 128]);
+        assert_eq!(image.get_pixel(0, 1).0, [200, 200, 200, 255]);
         Ok(())
     }
 }

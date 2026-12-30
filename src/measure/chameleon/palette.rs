@@ -1,6 +1,6 @@
 use image::RgbaImage;
 
-type Color = [f64; 3];
+type Color = [f32; 3];
 
 pub(crate) struct Palette {
     pub colors: [[u8; 3]; 9],
@@ -9,7 +9,7 @@ pub(crate) struct Palette {
 
 #[derive(Default, Copy, Clone)]
 struct Bin {
-    rgb: [u64; 3],
+    rgb: [f32; 3],
     pixels: u32,
     edges: u32,
 }
@@ -17,14 +17,15 @@ struct Bin {
 impl Bin {
     fn add(&mut self, rgb: [u8; 3], edges: u32) {
         for (total, channel) in self.rgb.iter_mut().zip(rgb) {
-            *total += u64::from(channel);
+            *total += f32::from(channel) / 255.;
         }
         self.pixels += 1;
         self.edges += edges;
     }
 
     fn color(&self) -> Color {
-        self.rgb.map(|c| c as f64 / f64::from(self.pixels) / 255.)
+        let count = self.pixels as f32;
+        self.rgb.map(|c| c / count)
     }
 }
 
@@ -33,18 +34,18 @@ fn yuv([r, g, b]: Color) -> Color {
     [y, 0.492 * (b - y), 0.877 * (r - y)]
 }
 
-fn distance(a: Color, b: Color) -> f64 {
+fn distance(a: Color, b: Color) -> f32 {
     yuv(a)
         .into_iter()
         .zip(yuv(b))
         .map(|(x, y)| (x - y).powi(2))
-        .sum::<f64>()
+        .sum::<f32>()
         / 3.
 }
 
-fn saturation(rgb: Color) -> f64 {
-    let max = rgb.into_iter().fold(0., f64::max);
-    let min = rgb.into_iter().fold(1., f64::min);
+fn saturation(rgb: Color) -> f32 {
+    let max = rgb.into_iter().fold(0., f32::max);
+    let min = rgb.into_iter().fold(1., f32::min);
     if max == 0. {
         0.
     } else {
@@ -52,13 +53,13 @@ fn saturation(rgb: Color) -> f64 {
     }
 }
 
-fn contrast(a: Color, b: Color) -> f64 {
+fn contrast(a: Color, b: Color) -> f32 {
     let luminance = |rgb: Color| {
         let [r, g, b] = rgb.map(|c| {
             if c <= 0.03928 {
                 c / 12.92
             } else {
-                ((c + 0.055) / 1.055).powf(2.4)
+                (((c + 0.055) / 1.055) as f64).powf(2.4) as f32
             }
         });
         0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
@@ -93,13 +94,13 @@ fn readable(fg: Color, bg: Color, bins: &[Bin; 64]) -> Color {
     }
 }
 
-const IMAGE: [[f64; 6]; 4] = [
+const IMAGE: [[f32; 6]; 4] = [
     [0.188, 1., -1., 0., 0., 0.],
     [0.234, -0.500, 0.568, 0., 0.260, 0.450],
     [1., 0.619, -0.830, 0.500, 0., 0.],
     [0.886, -0.629, 0.437, 0.483, 0.103, 0.112],
 ];
-const ICON: [[f64; 6]; 4] = [
+const ICON: [[f32; 6]; 4] = [
     [1., 0., 0., 0., 0., 0.],
     [2., 0., 5., 0., 10., 1.],
     [2., 0., 100., 10., 5., 1.],
@@ -181,18 +182,19 @@ impl Palette {
         if right <= left || bottom <= top {
             return None;
         }
-        let mut total = [0u64; 3];
-        let mut pixels = 0u64;
+        let mut total = [0f32; 3];
+        let mut pixels = 0u32;
         for y in top..bottom {
             for x in left..right {
                 let [r, g, b, _] = image.get_pixel(x as u32, y as u32).0;
-                total[0] += u64::from(r);
-                total[1] += u64::from(g);
-                total[2] += u64::from(b);
+                for (sum, channel) in total.iter_mut().zip([r, g, b]) {
+                    *sum += f32::from(channel) / 255.;
+                }
                 pixels += 1;
             }
         }
-        Some(total.map(|value| value as f64 / pixels as f64 / 255.))
+        let count = pixels as f32;
+        Some(total.map(|value| value / count))
     }
 
     pub fn apply_context_average(&mut self, average: Color) {
@@ -202,7 +204,7 @@ impl Palette {
             self.colors[2],
             self.colors[3],
         ];
-        let [bg1, bg2, fg1, fg2] = colors.map(|rgb| rgb.map(|channel| f64::from(channel) / 255.));
+        let [bg1, bg2, fg1, fg2] = colors.map(|rgb| rgb.map(|channel| f32::from(channel) / 255.));
         let bg1_dist = distance(average, bg1);
         let bg2_dist = distance(average, bg2);
         let fg1_dist = distance(average, fg1);
@@ -231,10 +233,8 @@ impl Palette {
     ) -> Option<Self> {
         let mut bins = [Bin::default(); 64];
         let mut total = Bin::default();
-        let mut pixel_count = 1.;
-        let mut edge_count = 1.;
-        let mut luminance_sum = [0f32; 3];
-        let mut luminance_count = 0u32;
+        let mut pixel_count = 1f32;
+        let mut edge_count = 1f32;
         for row in 0..height {
             let edge_line = row == 0 || row + 1 == height;
             for col in 0..width {
@@ -242,16 +242,12 @@ impl Palette {
                 if icon && a < 192 {
                     continue;
                 }
-                for (sum, channel) in luminance_sum.iter_mut().zip([r, g, b]) {
-                    *sum += f32::from(channel) / 255.;
-                }
-                luminance_count += 1;
                 let index = (r >> 6) << 4 | (g >> 6) << 2 | (b >> 6);
                 bins[index as usize].add([r, g, b], u32::from(edge_line));
                 total.add([r, g, b], 0);
             }
             if edge_line {
-                edge_count += f64::from(width);
+                edge_count += width as f32;
             } else {
                 // libChameleon counts the leftmost and rightmost pixels separately,
                 // including both increments when a one-pixel-wide image overlaps.
@@ -265,22 +261,18 @@ impl Palette {
                 }
                 edge_count += 2.;
             }
-            pixel_count += f64::from(width);
+            pixel_count += width as f32;
         }
         if total.pixels == 0 {
             return None;
         }
         let mean = total.color();
-        let luminance = {
-            let count = luminance_count as f32;
-            let [r, g, b] = luminance_sum.map(|sum| sum / count);
-            0.299f32 * r + 0.587f32 * g + 0.114f32 * b
-        };
+        let luminance = yuv(mean)[0];
         let mut chosen = [mean; 4];
         let mut used = [false; 64];
         let weights = if icon { ICON } else { IMAGE };
         for (slot, weights) in weights.iter().enumerate() {
-            let mut best = 0.;
+            let mut best = 0f32;
             let mut winner = None;
             for (i, bin) in bins.iter().enumerate() {
                 if used[i] || bin.pixels == 0 || (slot == 2 && bin.edges == 0) {
@@ -288,8 +280,8 @@ impl Palette {
                 }
                 let color = bin.color();
                 let features = [
-                    f64::from(bin.pixels) / pixel_count,
-                    f64::from(bin.edges) / edge_count,
+                    bin.pixels as f32 / pixel_count,
+                    bin.edges as f32 / edge_count,
                     distance(color, chosen[0]),
                     distance(color, chosen[1]),
                     saturation(color),
@@ -299,7 +291,7 @@ impl Palette {
                     .iter()
                     .zip(weights)
                     .map(|(a, b)| a * b)
-                    .sum::<f64>();
+                    .sum::<f32>();
                 if score > best {
                     best = score;
                     winner = Some(i);
@@ -524,7 +516,7 @@ mod tests {
     #[test]
     fn context_average_swaps_pairs_in_chameleon_order() {
         let colors = [[10, 10, 10], [80, 80, 80], [200, 200, 200], [140, 140, 140]];
-        let to_color = |rgb: [u8; 3]| rgb.map(|channel| f64::from(channel) / 255.);
+        let to_color = |rgb: [u8; 3]| rgb.map(|channel| f32::from(channel) / 255.);
         let palette = |rgb: [u8; 3]| {
             let mut palette = Palette {
                 colors: [

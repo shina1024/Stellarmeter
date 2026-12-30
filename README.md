@@ -88,7 +88,7 @@ cargo run -- --allow-script examples/Calendar.ini
 
 - **Lua** — Lua 5.1 を使用します。LuaJIT 固有の機能、`io.popen`、`os.execute`、`package`、`debug` は未対応です。ファイル操作は `#ROOTCONFIGPATH#` 配下に限ります。`ScriptFile` と `dofile` は各 1 MiB 以下、メモリは環境ごとに 16 MiB までです。命令数や実行時間の上限を超えると中断します。
 - **外部 DLL** — `Plugin` は読み込み時に確定し、`!SetOption` では切り替えられません。DLL の読み込みに失敗すると通常表示ではエラーを記録して他の更新を続けます。内蔵実装と外部 DLL の動作は一致しない場合があります。
-- **ConfigActive・Chameleon** — ConfigActive は現在のスキンと同じスキンフォルダにある Stellarmeter と Rainmeter のスキンを認識します。内蔵の Chameleon は Chameleon 1.6.5 の色選択・256×256 縮小・フォールバック色に合わせ、デスクトップ壁紙はモニターごとの壁紙を取得して `CropX/Y/W/H` を反映します。画像デコーダで扱えない形式や実行ファイルはシェルのジャンボアイコンを使います。Windows 11 24H2 以降では本体と同じ壁紙ファイル読み込み経路と `ContextAwareColors` の判定に従います。Windows 11 24H2 より前の `ContextAwareColors` は画面キャプチャではなく壁紙画像から領域平均を求めます。JPEG はデコード実装の違いで色が 1 段階程度ずれることがあります。
+- **ConfigActive・Chameleon** — ConfigActive は現在のスキンと同じスキンフォルダにある Stellarmeter と Rainmeter のスキンを認識します。内蔵の Chameleon は Chameleon 1.6.5 の色選択・256×256 縮小・フォールバック色に合わせ、デスクトップ壁紙はモニターごとの壁紙を取得して `CropX/Y/W/H` を反映します。PNG・JPEG・BMP・GIF・TGA・PNM・HDR・PSD を読み込み、それ以外の画像形式や実行ファイルはシェルのジャンボアイコンを使います。Windows 11 24H2 以降では本体と同じ壁紙ファイル読み込み経路と `ContextAwareColors` の判定に従います。Windows 11 24H2 より前の `ContextAwareColors` は画面キャプチャではなく壁紙画像から領域平均を求めます。JPEG はデコード実装の違いで色が 1 段階程度ずれることがあります。
 - **メディア連携** — Windows／Spotify（SMTC）ではファイル名、年、評価、音量を取得できず、評価・音量の変更やプレーヤーの起動・終了もできません。iTunes は今回の互換性評価の対象外です。
 
 #### ファイル・通信・実行上限
