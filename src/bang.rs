@@ -119,8 +119,8 @@ fn execute_body(input: &str) -> Option<&str> {
 fn bracket_commands<'a>(input: &'a str, source: Option<&str>) -> Result<Vec<&'a str>> {
     let mut rest = input.trim();
     let mut actions = Vec::new();
-    while !rest.is_empty() {
-        ensure!(rest.starts_with('['), "expected '[' before {rest}");
+    while let Some(start) = rest.find('[') {
+        rest = &rest[start..];
         let mut depth = 0;
         let mut quoted = false;
         let Some(end) = rest.char_indices().find_map(|(idx, ch)| {
@@ -137,10 +137,9 @@ fn bracket_commands<'a>(input: &'a str, source: Option<&str>) -> Result<Vec<&'a 
             }
             None
         }) else {
-            let Some(source) = source else {
-                bail!("missing ']' or closing quote");
-            };
-            crate::debug::push_log("Warning", source, "Ignoring incomplete trailing action");
+            if let Some(source) = source {
+                crate::debug::push_log("Warning", source, "Ignoring incomplete trailing action");
+            }
             break;
         };
         let action = rest[1..end].trim();
@@ -774,7 +773,11 @@ mod tests {
             bail!("expected option")
         };
         assert!(empty.is_empty());
-        assert!(split("[!Redraw][!SetVariable n 5").is_err());
+        assert_eq!(split("[!Redraw][!SetVariable n 5")?, vec!["!Redraw"]);
+        assert_eq!(
+            split("[!Redraw] ignored [!SetVariable n 5][!Broken")?,
+            vec!["!Redraw", "!SetVariable n 5"]
+        );
         Ok(())
     }
 

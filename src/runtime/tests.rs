@@ -220,6 +220,20 @@ fn audio_bang_without_a_measure_does_not_abort_later_bangs() -> Result<()> {
 }
 
 #[test]
+fn malformed_multi_bang_text_does_not_abort_valid_actions() -> Result<()> {
+    let mut skin = example()?;
+    skin.execute(
+        "[!SetVariable Before yes] ignored [!SetVariable After yes][!SetVariable Incomplete 1",
+        "amount",
+        morning(),
+    )?;
+    assert_eq!(skin.ini.variable("before"), Some("yes"));
+    assert_eq!(skin.ini.variable("after"), Some("yes"));
+    assert_eq!(skin.ini.variable("incomplete"), None);
+    Ok(())
+}
+
+#[test]
 fn changed_option_precedes_style_until_cleared() -> Result<()> {
     let mut skin = example()?;
     skin.execute(
