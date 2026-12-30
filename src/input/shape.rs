@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Bounds, HitboxBehavior, MouseExitEvent, canvas, point, size};
+use gpui::{Bounds, HitboxBehavior, canvas, point, size};
 use std::rc::Rc;
 
 pub(crate) struct Area {
@@ -9,34 +9,6 @@ pub(crate) struct Area {
     pub cursor: CursorStyle,
 }
 
-impl Widget {
-    fn shape_hover(
-        &mut self,
-        index: usize,
-        inside: bool,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if cx.has_active_drag() {
-            return;
-        }
-        let Some(layer) = self.skin.layers.get_mut(index) else {
-            return;
-        };
-        if layer.shape_hovered == inside {
-            return;
-        }
-        layer.shape_hovered = inside;
-        let event = if inside {
-            "mouseoveraction"
-        } else {
-            "mouseleaveaction"
-        };
-        self.dispatch(Some(index), event, at, window, cx);
-    }
-}
-
 pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
     let Area {
         index,
@@ -44,14 +16,6 @@ pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
         scale,
         cursor,
     } = area;
-    let over = cx.listener(
-        move |this, &(inside, at): &(bool, Point<Pixels>), window, cx| {
-            this.shape_hover(index, inside, at, window, cx);
-        },
-    );
-    let leave = cx.listener(move |this, e: &MouseExitEvent, window, cx| {
-        this.shape_hover(index, false, e.position, window, cx);
-    });
     let down = cx.listener(move |this, e: &MouseDownEvent, window, cx| {
         this.mouse_down(Some(index), e, window, cx)
     });
@@ -77,21 +41,6 @@ pub(crate) fn bind(area: Area, cx: &mut Context<Widget>) -> impl IntoElement {
                 window.set_cursor_style(cursor, hitbox);
             }
             let boxes = Rc::new(boxes);
-            let moved = boxes.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.bubble() {
-                    over(
-                        &(moved.iter().any(|b| b.is_hovered(window)), e.position),
-                        window,
-                        cx,
-                    );
-                }
-            });
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.bubble() {
-                    leave(e, window, cx);
-                }
-            });
             let press = boxes.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                 if phase.bubble() && press.iter().any(|b| b.is_hovered(window)) {

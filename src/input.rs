@@ -253,6 +253,43 @@ impl Widget {
         self.dispatch(index, scroll_action(e), e.position, window, cx);
     }
 
+    fn hover_at(
+        &mut self,
+        position: Point<Pixels>,
+        exited: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.has_active_drag() || self.presentation.selected || self.closing {
+            return;
+        }
+        let local = self.logical_point(position);
+        let (x, y) = (f32::from(local.x).floor(), f32::from(local.y).floor());
+        let at = (!exited && x >= 0. && y >= 0. && x < self.skin.width && y < self.skin.height)
+            .then_some((x, y));
+        for index in (0..self.skin.layers.len()).rev() {
+            if mouse::hover_changed(&mut self.skin, index, at, false) {
+                self.dispatch(Some(index), "mouseleaveaction", position, window, cx);
+            }
+        }
+        if self.skin.hovered != at.is_some() {
+            self.skin.hovered = at.is_some();
+            let action = if self.skin.hovered {
+                "mouseoveraction"
+            } else {
+                "mouseleaveaction"
+            };
+            self.dispatch(None, action, position, window, cx);
+        }
+        if at.is_some() {
+            for index in (0..self.skin.layers.len()).rev() {
+                if mouse::hover_changed(&mut self.skin, index, at, true) {
+                    self.dispatch(Some(index), "mouseoveraction", position, window, cx);
+                }
+            }
+        }
+    }
+
     fn mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if cx.has_active_drag() {
             return;
@@ -803,23 +840,15 @@ pub fn bind(
                     this.button_event(index, ButtonEvent::Cancel, event.position, window, cx);
                 }),
             )
-        })
-        .on_hover(cx.listener(move |this, inside: &bool, window, cx| {
-            if let Some(index) = button_index {
+            .on_hover(cx.listener(move |this, inside: &bool, window, cx| {
                 let event = if *inside {
                     ButtonEvent::Move
                 } else {
                     ButtonEvent::Leave
                 };
                 this.button_event(index, event, window.mouse_position(), window, cx);
-            }
-            let event = if *inside {
-                "mouseoveraction"
-            } else {
-                "mouseleaveaction"
-            };
-            this.dispatch(index, event, window.mouse_position(), window, cx);
-        }))
+            }))
+        })
         .on_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
             if this.selection_mouse_down(e, cx) {
                 return;
@@ -853,12 +882,19 @@ pub fn bind(
     element
 }
 
-pub fn bind_mouse_measure(
+pub fn bind_pointer_events(
     element: gpui::Stateful<Div>,
+    has_mouse: bool,
     cx: &mut Context<Widget>,
 ) -> gpui::Stateful<Div> {
-    let moved = cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-        this.mouse_move(e, window, cx);
+    let moved = cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
+        this.hover_at(e.position, false, window, cx);
+        if has_mouse {
+            this.mouse_move(e, window, cx);
+        }
+    });
+    let exited = cx.listener(|this, e: &gpui::MouseExitEvent, window, cx| {
+        this.hover_at(e.position, true, window, cx);
     });
     let down = cx.listener(|this, e: &MouseDownEvent, window, cx| {
         let button = button_name(e.button);
@@ -892,6 +928,14 @@ pub fn bind_mouse_measure(
                         moved(e, window, cx);
                     }
                 });
+                window.on_mouse_event(move |e: &gpui::MouseExitEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        exited(e, window, cx);
+                    }
+                });
+                if !has_mouse {
+                    return;
+                }
                 window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         down(e, window, cx);

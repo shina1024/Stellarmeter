@@ -40,6 +40,7 @@ pub struct VisibilityChange {
 pub struct Skin {
     pub initialized: bool,
     pub focused: Option<usize>,
+    pub(crate) hovered: bool,
     pub update: Option<Duration>,
     pub invisible_update: Option<Duration>,
     pub visibility: Visibility,
@@ -148,6 +149,7 @@ impl Skin {
             frame,
             initialized: false,
             focused: None,
+            hovered: false,
             update,
             invisible_update,
             visibility: Visibility::Unknown,

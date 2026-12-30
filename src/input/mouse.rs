@@ -16,6 +16,35 @@ use windows::{
 
 static CURSOR_FILES: OnceLock<Mutex<HashMap<PathBuf, isize>>> = OnceLock::new();
 
+pub(super) fn hover_changed(
+    skin: &mut crate::skin::Skin,
+    index: usize,
+    position: Option<(f32, f32)>,
+    entering: bool,
+) -> bool {
+    let Some(layer) = skin.layers.get(index) else {
+        return false;
+    };
+    if layer.hovered == entering {
+        return false;
+    }
+    if entering
+        && !layer.mouse_actions.has_action(
+            &layer.section.options,
+            &["mouseoveraction", "mouseleaveaction"],
+            false,
+        )
+    {
+        return false;
+    }
+    let inside = position.is_some_and(|(x, y)| skin.hit_test(index, x, y));
+    if inside != entering {
+        return false;
+    }
+    skin.layers[index].hovered = entering;
+    true
+}
+
 pub(super) fn action_at<'a>(
     skin: &'a crate::skin::Skin,
     event: &str,
@@ -221,6 +250,49 @@ pub fn expand_mouse(
 mod tests {
     use super::*;
     use gpui::{point, px};
+
+    #[test]
+    fn hover_tracks_overlaps_leave_only_meters_and_visibility_changes() -> anyhow::Result<()> {
+        let ini = crate::ini::Ini::parse(
+            br#"
+[Rainmeter]
+SkinWidth=200
+SkinHeight=120
+[Back]
+Meter=Image
+W=130
+H=90
+MouseLeaveAction=out
+[Front]
+Meter=Shape
+Shape=Ellipse 70,50,30 | StrokeWidth 0
+MouseOverAction=in
+MouseLeaveAction=out
+[Other]
+Meter=Image
+W=150
+H=100
+LeftMouseUpAction=click
+"#,
+        )?;
+        let mut skin = crate::skin::Skin::from_ini(ini, Path::new("."))?;
+        let center = Some((70., 50.));
+        assert!(hover_changed(&mut skin, 1, center, true));
+        assert!(hover_changed(&mut skin, 0, center, true));
+        assert!(!hover_changed(&mut skin, 2, center, true));
+        assert!(!hover_changed(&mut skin, 1, center, true));
+        assert!(!hover_changed(&mut skin, 1, center, false));
+        let corner = Some((42., 22.));
+        assert!(hover_changed(&mut skin, 1, corner, false));
+        assert!(!hover_changed(&mut skin, 0, corner, false));
+        skin.layers[0].hidden = true;
+        assert!(hover_changed(&mut skin, 0, corner, false));
+        assert!(!hover_changed(&mut skin, 0, corner, true));
+        assert!(hover_changed(&mut skin, 1, center, true));
+        assert!(hover_changed(&mut skin, 1, None, false));
+        assert!(!hover_changed(&mut skin, 1, None, false));
+        Ok(())
+    }
 
     #[test]
     fn overlapping_meters_resolve_each_enabled_action_independently() -> anyhow::Result<()> {

@@ -536,7 +536,7 @@ impl Render for Widget {
         let has_mouse = self.skin.measures.has_mouse_measure();
         let has_dragdrop = self.skin.measures.has_dragdrop_measure();
         let mut root = if interactive {
-            let bound = input::bind(
+            input::bind(
                 root,
                 None,
                 false,
@@ -547,15 +547,21 @@ impl Render for Widget {
                     false,
                 ),
                 cx,
-            );
-            if has_mouse {
-                input::bind_mouse_measure(bound, cx)
-            } else {
-                bound
-            }
+            )
         } else {
             input::bind_context(root, cx)
         };
+        if has_mouse
+            || self.skin.hovered
+            || input::interactive(&self.skin.config)
+            || self
+                .skin
+                .layers
+                .iter()
+                .any(|layer| layer.hovered || input::interactive(&layer.section.options))
+        {
+            root = input::bind_pointer_events(root, has_mouse, cx);
+        }
         if has_dragdrop {
             root = input::bind_file_drop(root, cx);
         }
