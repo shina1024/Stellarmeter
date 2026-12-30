@@ -95,7 +95,7 @@ fn invalid_frame_counts_are_errors() {
         ("bitmapframes", "0"),
         ("bitmapframes", "500"),
         ("bitmaptransitionframes", "-1"),
-        ("bitmaptransitionframes", "2"),
+        ("bitmaptransitionframes", "10"),
         ("bitmapdigits", "999999"),
     ] {
         assert!(sample(&[(key, value)], false).is_err());
@@ -108,5 +108,70 @@ fn frame_count_uses_rainmeter_read_int_prefixes_and_defaults() -> Result<()> {
     assert_eq!((w, h), (40., 12.));
     let (_, _, w, h) = sample(&[("bitmapframes", "2147483648")], false)?;
     assert_eq!((w, h), (80., 12.));
+    Ok(())
+}
+
+#[test]
+fn transition_frames_floor_and_extended_digits_follow_rainmeter() -> Result<()> {
+    let (mut bitmap, mut values, _, _) = sample(&[("bitmaptransitionframes", "2")], false)?;
+    values.get_mut("test").unwrap().fraction = 0.5;
+    bitmap.update(&values)?;
+    assert_eq!(index(&bitmap, 0), 3);
+
+    let (bitmap, _, w, h) = sample(
+        &[("bitmaptransitionframes", "1"), ("bitmapextend", "1")],
+        false,
+    )?;
+    assert_eq!((w, h), (8., 12.));
+    assert_eq!(bitmap.frames(25.), [0, 0]);
+    assert_eq!(bitmap.frames(100.), [0, 0, 8]);
+
+    let (bitmap, _, w, _) = sample(
+        &[
+            ("bitmapextend", "1"),
+            ("bitmapdigits", "-1"),
+            ("bitmapalign", "Diagonal"),
+        ],
+        false,
+    )?;
+    assert_eq!(w, 8.);
+    assert_eq!(bitmap.frames(25.), [5, 2]);
+    assert_eq!(bitmap.align, Align::Left);
+    Ok(())
+}
+
+#[test]
+fn bitmap_digits_are_not_capped_at_1024() -> Result<()> {
+    let (_, _, w, _) = sample(&[("bitmapextend", "1"), ("bitmapdigits", "1500")], false)?;
+    assert_eq!(w, 12000.);
+    Ok(())
+}
+
+#[test]
+fn bitmap_strips_ignore_crop_and_rotate_like_rainmeter() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("strip.png");
+    RgbaImage::new(20, 12).save(&path)?;
+    let name = path.to_string_lossy().into_owned();
+    let opts = Options::from([
+        ("measurename".into(), "Test".into()),
+        ("bitmapimage".into(), name.clone()),
+        ("bitmapframes".into(), "2".into()),
+        ("imagecrop".into(), "0,0,10,12".into()),
+    ]);
+    let readings = Readings::from([("test".into(), Reading::default())]);
+    let (mut w, mut h) = (0., 0.);
+    Bitmap::parse(&opts, &readings, &mut w, &mut h)?;
+    assert_eq!((w, h), (10., 12.));
+
+    let opts = Options::from([
+        ("measurename".into(), "Test".into()),
+        ("bitmapimage".into(), name),
+        ("bitmapframes".into(), "2".into()),
+        ("imagerotate".into(), "90".into()),
+    ]);
+    let (mut w, mut h) = (0., 0.);
+    Bitmap::parse(&opts, &readings, &mut w, &mut h)?;
+    assert_eq!((w, h), (10., 12.));
     Ok(())
 }

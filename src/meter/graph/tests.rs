@@ -72,7 +72,11 @@ fn histogram_truncates_after_scaling_in_double_precision() -> Result<()> {
 
 #[test]
 fn graph_peaks_use_clipped_miters_unless_bevel_is_requested() -> Result<()> {
-    for (join, expected) in [("Miter", -1.55), ("MiterOrBevel", 0.45)] {
+    for (join, expected) in [
+        ("Miter", -1.55),
+        ("MiterOrBevel", 0.45),
+        ("Diagonal", -1.55),
+    ] {
         let (mut lines, mut values) = graph(
             false,
             &format!("LineJoin={join}\nMiterLimit=2\nLineWidth=2"),
@@ -132,11 +136,22 @@ fn scaled_line_peaks_leave_window_and_styles_preserve_recent_samples() -> Result
 }
 
 #[test]
-fn rejects_unknown_sources_and_unsupported_orientation() {
+fn rejects_unknown_measures() {
     assert!(graph(false, "LineCount=3").is_err());
-    assert!(graph(true, "GraphStart=Middle").is_err());
-    assert!(graph(false, "GraphOrientation=Diagonal").is_err());
-    assert!(graph(false, "TransformStroke=Diagonal").is_err());
+}
+
+#[test]
+fn invalid_enums_fall_back_to_rainmeter_defaults() -> Result<()> {
+    for raw in [
+        "GraphStart=Middle\nGraphOrientation=Diagonal\nTransformStroke=Diagonal\nLineJoin=Diagonal",
+        "GraphStart=\nGraphOrientation=\nTransformStroke=\nLineJoin=",
+    ] {
+        let (lines, _) = graph(false, raw)?;
+        assert!(!lines.left);
+        assert!(!lines.horizontal);
+        assert!(!lines.fixed_stroke());
+    }
+    Ok(())
 }
 
 #[test]

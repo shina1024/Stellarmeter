@@ -132,7 +132,9 @@ impl Layer {
                 graph.update_with(values, bounds, matrix, origin)?;
                 changed = true;
             }
-            Kind::Roundline(line) => changed |= line.update(values, bounds)?,
+            Kind::Roundline(line) => {
+                changed |= line.update(values, (self.meter.w, self.meter.h))?
+            }
             Kind::Rotator(hand) => changed |= hand.update(values, (self.meter.w, self.meter.h))?,
             Kind::Bitmap(bitmap) => changed |= bitmap.update(values)?,
             Kind::String(_) => changed |= self.sync_text(values)?,

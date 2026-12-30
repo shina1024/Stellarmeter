@@ -21,6 +21,7 @@ pub struct Roundline {
     shifted_start: (f64, f64),
     shifted_length: (f64, f64),
     width: f32,
+    padding: [f32; 4],
     solid: bool,
     anti_alias: bool,
     color: Fill,
@@ -39,7 +40,7 @@ pub(crate) struct RoundlinePath {
 }
 
 impl Roundline {
-    pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
+    pub fn parse(opts: &Options, _values: &Readings) -> Result<Self> {
         let read = |key: &str, default: f64| -> Result<f64> {
             let n = opts
                 .get(key)
@@ -55,7 +56,8 @@ impl Roundline {
                 Ok(0.)
             }
         };
-        let rotation = Rotation::parse_roundline(opts, values)?;
+        let rotation = Rotation::parse_roundline(opts)?;
+        let padding = super::padding(opts)?.map(|value| value as f32);
         Ok(Self {
             rotation,
             control_angle: crate::section::enabled_or(opts, "controlangle", true),
@@ -68,6 +70,7 @@ impl Roundline {
                 shift("controllength", "lengthshift")?,
             ),
             width: read("linewidth", 1.)? as f32,
+            padding,
             solid: enabled("solid"),
             anti_alias: enabled("antialias"),
             color: Fill::solid(color(opts, "linecolor", 0x000000ff)?),
@@ -109,7 +112,7 @@ impl Roundline {
         }
         let path = self.path_at(fraction);
         let (a, b) = (path.from, path.to);
-        let origin = point(w / 2., h / 2.);
+        let origin = point(w / 2. - self.padding[0], h / 2. - self.padding[1]);
         let mut drawing = Drawing {
             anti_alias: self.anti_alias,
             ..Drawing::default()

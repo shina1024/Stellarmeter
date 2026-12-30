@@ -6,7 +6,7 @@ use crate::{
     },
     raster,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use gpui::RenderImage;
 use image::RgbaImage;
 use std::{
@@ -33,27 +33,19 @@ fn option(opts: &Options, name: &str, default: f64) -> Result<f64> {
 }
 
 impl Rotation {
-    pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
-        Self::parse_with(opts, values, false, TAU)
+    pub fn parse(opts: &Options) -> Result<Self> {
+        Self::parse_with(opts, false, TAU)
     }
 
-    pub fn parse_roundline(opts: &Options, values: &Readings) -> Result<Self> {
-        Self::parse_with(opts, values, true, 62_832. / 10_000.)
+    pub fn parse_roundline(opts: &Options) -> Result<Self> {
+        Self::parse_with(opts, true, 62_832. / 10_000.)
     }
 
-    fn parse_with(
-        opts: &Options,
-        values: &Readings,
-        unsigned_remainder: bool,
-        default_sweep: f64,
-    ) -> Result<Self> {
+    fn parse_with(opts: &Options, unsigned_remainder: bool, default_sweep: f64) -> Result<Self> {
         let key = opts
             .get("measurename")
             .filter(|name| !name.is_empty())
             .map(|name| name.to_ascii_lowercase());
-        if let Some(name) = &key {
-            ensure!(values.contains_key(name), "unknown measure {name}");
-        }
         let remainder = if unsigned_remainder {
             let value = opts.get("valuereminder").map_or(0, |raw| read_uint(raw, 0));
             opts.get("valueremainder")
@@ -63,7 +55,7 @@ impl Rotation {
             value = opts
                 .get("valueremainder")
                 .map_or(value, |raw| read_int(raw, value));
-            value.max(0) as u32
+            value as u32
         };
         Ok(Self {
             key,
@@ -74,8 +66,13 @@ impl Rotation {
     }
 
     pub fn fraction(&self, values: &Readings) -> f64 {
-        let Some(key) = &self.key else { return 1. };
-        let reading = &values[key];
+        self.fraction_or(values, 1.)
+    }
+
+    fn fraction_or(&self, values: &Readings, missing: f64) -> f64 {
+        let Some(reading) = self.key.as_ref().and_then(|key| values.get(key)) else {
+            return missing;
+        };
         if self.remainder != 0 {
             let period = f64::from(self.remainder);
             (reading.value.trunc() % period) / period
@@ -86,7 +83,7 @@ impl Rotation {
 }
 
 pub struct Rotator {
-    pub(crate) pixels: RgbaImage,
+    pub(crate) pixels: Option<RgbaImage>,
     pub(crate) pivot: (f64, f64),
     rotation: Rotation,
     pub(crate) angle: Option<f64>,
@@ -95,13 +92,14 @@ pub struct Rotator {
 }
 
 impl Rotator {
-    pub fn parse(opts: &Options, values: &Readings) -> Result<Self> {
-        let name = opts
+    pub fn parse(opts: &Options, _values: &Readings) -> Result<Self> {
+        let pixels = opts
             .get("imagename")
-            .context("Rotator requires ImageName")?;
-        let pixels = raster::load(&super::picture::path(opts, name), opts)?;
-        let rotation = Rotation::parse(opts, values)?;
-        ensure!(rotation.key.is_some(), "Rotator requires MeasureName");
+            .filter(|name| !name.is_empty())
+            .map(|name| super::picture::load_optional(&super::picture::path(opts, name), opts))
+            .transpose()?
+            .flatten();
+        let rotation = Rotation::parse(opts)?;
         Ok(Self {
             pixels,
             pivot: (option(opts, "offsetx", 0.)?, option(opts, "offsety", 0.)?),
@@ -113,13 +111,17 @@ impl Rotator {
     }
 
     pub fn update(&mut self, readings: &Readings, (w, h): (f32, f32)) -> Result<bool> {
-        let angle = self.rotation.start + self.rotation.sweep * self.rotation.fraction(readings);
+        let Some(pixels) = &self.pixels else {
+            return Ok(false);
+        };
+        let angle =
+            self.rotation.start + self.rotation.sweep * self.rotation.fraction_or(readings, 0.);
         if self.angle == Some(angle) {
             return Ok(false);
         }
         let target = (f64::from(w) / 2., f64::from(h) / 2.);
         self.frame = Some(raster::rotation_frame(
-            &self.pixels,
+            pixels,
             self.pivot,
             target,
             angle.rem_euclid(TAU),
@@ -131,9 +133,10 @@ impl Rotator {
 
     pub(crate) fn fallback(&self) -> Option<(&Arc<RenderImage>, (f32, f32))> {
         let frame = self.frame.as_ref()?;
+        let pixels = self.pixels.as_ref()?;
         let image = self
             .image
-            .get_or_init(|| raster::render(frame.render(&self.pixels)));
+            .get_or_init(|| raster::render(frame.render(pixels)));
         Some((image, frame.offset))
     }
 }
@@ -185,10 +188,45 @@ mod tests {
             ("valuereminder".into(), "60".into()),
             ("valueremainder".into(), String::new()),
         ]);
-        let rotation = Rotation::parse(&opts, &Readings::new())?;
+        let rotation = Rotation::parse(&opts)?;
         assert_eq!(rotation.start, 2.);
         assert_eq!(rotation.sweep, 0.);
         assert_eq!(rotation.remainder, 60);
+        let negative = Options::from([("valueremainder".into(), "-1".into())]);
+        assert_eq!(Rotation::parse(&negative)?.remainder, u32::MAX);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_measure_and_image_use_rainmeter_defaults() -> Result<()> {
+        let readings = Readings::new();
+        let opts = Options::from([
+            ("measurename".into(), "Missing".into()),
+            ("startangle".into(), "1".into()),
+            ("rotationangle".into(), "2".into()),
+        ]);
+        assert_eq!(Rotation::parse(&opts)?.fraction(&readings), 1.);
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("hand.png");
+        RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255])).save(&path)?;
+        let mut opts = opts;
+        opts.insert("imagename".into(), path.to_string_lossy().into_owned());
+        let mut hand = Rotator::parse(&opts, &readings)?;
+        assert!(hand.update(&readings, (40., 30.))?);
+        assert_eq!(hand.angle, Some(1.));
+
+        let missing = Options::from([(
+            "imagename".into(),
+            dir.path()
+                .join("missing.png")
+                .to_string_lossy()
+                .into_owned(),
+        )]);
+        let mut hand = Rotator::parse(&missing, &readings)?;
+        assert!(hand.pixels.is_none());
+        assert!(!hand.update(&readings, (40., 30.))?);
+        assert!(hand.fallback().is_none());
         Ok(())
     }
 }

@@ -1,28 +1,35 @@
-use crate::{formula::number, ini::Options, meter::color};
-use anyhow::{Result, ensure};
+use crate::{
+    ini::Options,
+    measure::string::{read_float, read_int},
+    meter::color,
+};
+use anyhow::Result;
 use image::RgbaImage;
 
 pub(super) fn matrix(opts: &Options) -> Result<Option<[[f32; 4]; 5]>> {
     let mut tint = color(opts, "imagetint", u32::MAX)?.to_be_bytes();
+    let default_alpha = i32::from(tint[3]);
     if let Some(value) = opts.get("imagealpha") {
-        tint[3] = number(value)?.clamp(0., 255.) as u8;
+        tint[3] = read_int(value, default_alpha).clamp(0, 255) as u8;
     }
     let mut matrix = [[0f32; 4]; 5];
     let mut custom = false;
     for (i, row) in matrix.iter_mut().enumerate() {
-        if let Some(value) = opts.get(&format!("colormatrix{}", i + 1)) {
-            let parts = value
-                .split(';')
-                .map(|s| number(s.trim()))
-                .collect::<Result<Vec<_>>>()?;
-            ensure!(
-                parts.len() == 5 && parts.iter().all(|v| v.is_finite()),
-                "ColorMatrix{} requires five values",
-                i + 1
-            );
-            for (slot, item) in row.iter_mut().zip(parts) {
-                *slot = item as f32;
-            }
+        let parsed = opts
+            .get(&format!("colormatrix{}", i + 1))
+            .and_then(|value| {
+                let mut parts = value.split(';');
+                let mut values = [0f32; 5];
+                for slot in &mut values {
+                    let part = parts.next()?;
+                    *slot = read_float(part.trim(), 0.) as f32;
+                }
+                let trailing = parts.next();
+                (trailing.is_none() || (trailing == Some("") && parts.next().is_none()))
+                    .then_some(values)
+            });
+        if let Some(parsed) = parsed {
+            *row = [parsed[0], parsed[1], parsed[2], parsed[3]];
             custom = true;
         } else if i < 4 {
             row[i] = f32::from(tint[i]) / 255.;
@@ -112,8 +119,31 @@ mod tests {
         ]);
         adjust(&mut data, &options)?;
         assert_eq!(data[(0, 0)].0, [50, 116, 150, 200]);
+        let mut invalid = RgbaImage::from_pixel(1, 1, Rgba([150, 65, 50, 200]));
         options.insert("colormatrix2".into(), "1;1".into());
-        assert!(adjust(&mut data, &options).is_err());
+        adjust(&mut invalid, &options)?;
+        assert_eq!(invalid[(0, 0)].0, [50, 116, 150, 200]);
+        Ok(())
+    }
+
+    #[test]
+    fn image_alpha_and_matrix_rows_use_rainmeter_prefix_and_fallback_reads() -> Result<()> {
+        let read = |raw: &str| matrix(&Options::from([("imagealpha".into(), raw.into())]));
+        assert_eq!(read("abc")?.unwrap()[3][3], 0.);
+        assert!((read("150abc")?.unwrap()[3][3] - 150. / 255.).abs() < 1e-6);
+        assert!(read("")?.is_none());
+
+        let prefix = matrix(&Options::from([(
+            "colormatrix1".into(),
+            "0;0;1abc;0;0;".into(),
+        )]))?;
+        assert_eq!(prefix.unwrap()[0], [0., 0., 1., 0.]);
+
+        let fallback = matrix(&Options::from([
+            ("imagetint".into(), "FF0000".into()),
+            ("colormatrix1".into(), "0;0;1".into()),
+        ]))?;
+        assert_eq!(fallback.unwrap()[0], [1., 0., 0., 0.]);
         Ok(())
     }
 }

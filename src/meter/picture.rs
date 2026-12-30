@@ -20,14 +20,16 @@ pub(crate) enum ImageSource {
 pub struct Picture {
     bindings: Vec<String>,
     requested: (f32, f32),
+    padding: [f32; 4],
     loaded: Option<(PathBuf, Option<SystemTime>, Option<SystemTime>)>,
     mask: Option<(PathBuf, Options)>,
     pub image: Option<Arc<RenderImage>>,
     pub(crate) source: Option<ImageSource>,
     pub fit: Fit,
+    stretch: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
     Fill,
     Contain,
@@ -79,7 +81,7 @@ fn filename(opts: &Options, bindings: &[String], values: &Readings) -> Result<St
     }
 }
 
-fn load_optional(path: &Path, opts: &Options) -> Result<Option<image::RgbaImage>> {
+pub(super) fn load_optional(path: &Path, opts: &Options) -> Result<Option<image::RgbaImage>> {
     match raster::load(path, opts) {
         Ok(image) => Ok(Some(image)),
         Err(error)
@@ -104,6 +106,7 @@ impl Picture {
         height: &mut f32,
     ) -> Result<Self> {
         let fit = Fit::parse(opts)?;
+        let padding = super::padding(opts)?.map(|value| value as f32);
         let mask = opts
             .get("maskimagename")
             .filter(|s| !s.is_empty())
@@ -119,10 +122,12 @@ impl Picture {
         let mut picture = Self {
             bindings: bindings(opts, values)?,
             requested: (*width, *height),
+            padding,
             loaded: None,
             image: None,
             source: None,
-            fit: if mask.is_some() { Fit::Fill } else { fit },
+            fit,
+            stretch: fit == Fit::Fill,
             mask,
         };
         if picture.bindings.is_empty() && !crate::section::enabled(opts, "dynamicvariables") {
@@ -145,10 +150,7 @@ impl Picture {
         if name.is_empty() {
             self.loaded = None;
             self.source = None;
-            return Ok(self
-                .image
-                .take()
-                .map(|_| (self.requested.0.max(1.), self.requested.1.max(1.))));
+            return Ok(self.image.take().map(|_| self.requested));
         }
         let path = path(opts, &name);
         let modified = |path: &PathBuf| {
@@ -203,6 +205,7 @@ impl Picture {
         let (width, height) = (natural.width() as f32, natural.height() as f32);
         let (mut w, mut h) = self.requested;
         let tile = mask.is_none() && crate::section::enabled(opts, "tile");
+        let both_defined = w > 0. && h > 0.;
         match (w > 0., h > 0.) {
             (true, true) => {}
             (false, false) => (w, h) = (width, height),
@@ -210,22 +213,33 @@ impl Picture {
                 h = if tile {
                     height
                 } else {
-                    (w * height / width).round().max(1.)
+                    ((w + self.padding[0] + self.padding[2]) * height / width).trunc()
                 }
             }
             (false, true) => {
                 w = if tile {
                     width
                 } else {
-                    (h * width / height).round().max(1.)
+                    ((h + self.padding[1] + self.padding[3]) * width / height).trunc()
                 }
             }
         }
+        self.fit = if mask.is_some() || !both_defined {
+            Fit::Fill
+        } else {
+            Fit::parse(opts)?
+        };
         ensure!(
-            w.is_finite() && h.is_finite() && w <= 16384. && h <= 16384.,
+            w.is_finite() && h.is_finite() && w >= 0. && h >= 0. && w <= 16384. && h <= 16384.,
             "invalid meter size"
         );
         let (tw, th) = (w.ceil() as u32, h.ceil() as u32);
+        if tw == 0 || th == 0 {
+            self.source = None;
+            self.loaded = Some(key);
+            self.image = None;
+            return Ok(Some((w, h)));
+        }
         let mut source = None;
         if let Some(mask) = mask {
             let result = raster::mask(&pixels, &mask, tw, th)?;
@@ -238,7 +252,7 @@ impl Picture {
             let result = raster::tile(&pixels, tw, th)?;
             source = Some(ImageSource::Tiled(raster::render(pixels)));
             pixels = result;
-        } else if self.fit == Fit::Fill && opts.contains_key("scalemargins") {
+        } else if self.stretch && opts.contains_key("scalemargins") {
             let margins = edges(opts, "scalemargins")?.map(|value| value.max(0) as u32);
             let result = raster::stretch(&pixels, tw, th, margins)?;
             source = Some(ImageSource::Margins(raster::render(pixels), margins));

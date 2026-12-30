@@ -591,7 +591,7 @@ impl Canvas<'_> {
                 )?;
             }
             Kind::Rotator(hand) => {
-                if let Some(angle) = hand.angle {
+                if let (Some(angle), Some(pixels)) = (hand.angle, hand.pixels.as_ref()) {
                     let mut rotation = Matrix3x2::identity();
                     unsafe {
                         D2D1MakeRotateMatrix(
@@ -606,9 +606,9 @@ impl Canvas<'_> {
                                 * matrix;
                         self.target.SetTransform(&transform);
                     }
-                    let (w, h) = hand.pixels.dimensions();
+                    let (w, h) = pixels.dimensions();
                     self.draw_bitmap(
-                        &self.rgba_bitmap(&hand.pixels)?,
+                        &self.rgba_bitmap(pixels)?,
                         [0., 0., w as f32, h as f32],
                         D2D_RECT_F {
                             left: 0.,

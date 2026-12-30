@@ -1,30 +1,42 @@
 use super::check_size;
-use crate::{formula::number, ini::Options, meter::components};
-use anyhow::{Result, bail, ensure};
+use crate::{
+    ini::Options,
+    measure::string::{read_float, read_int},
+    meter::components,
+};
+use anyhow::Result;
 use image::{Rgba, RgbaImage, imageops};
 
 pub(super) fn crop(pixels: RgbaImage, opts: &Options) -> Result<RgbaImage> {
-    let Some(value) = opts.get("imagecrop") else {
+    let Some(value) = opts.get("imagecrop").filter(|value| !value.is_empty()) else {
         return Ok(pixels);
     };
-    let parts = components(value).map(number).collect::<Result<Vec<_>>>()?;
-    ensure!(
-        (4..=5).contains(&parts.len()),
-        "expected X,Y,W,H[,Origin] in ImageCrop"
-    );
-    let (w, h) = (parts[2] as u32, parts[3] as u32);
+    let mut values = components(value);
+    let (Some(x), Some(y), Some(width), Some(height)) =
+        (values.next(), values.next(), values.next(), values.next())
+    else {
+        return Ok(pixels);
+    };
+    let x = read_int(x, 0);
+    let y = read_int(y, 0);
+    let width = read_int(width, 0);
+    let height = read_int(height, 0);
+    let mode = values.next().map_or(1, |value| read_int(value, 0));
+    if width < 0 || height < 0 {
+        return Ok(pixels);
+    }
+    let (w, h) = (width as u32, height as u32);
     check_size(w, h)?;
     let (sw, sh) = pixels.dimensions();
-    let (ox, oy) = match parts.get(4).copied().unwrap_or(1.) as i32 {
-        1 => (0, 0),
+    let (ox, oy) = match mode {
         2 => (sw, 0),
         3 => (sw, sh),
         4 => (0, sh),
         5 => (sw / 2, sh / 2),
-        mode => bail!("invalid ImageCrop origin {mode}"),
+        _ => (0, 0),
     };
-    let x = (parts[0] + f64::from(ox)) as i32;
-    let y = (parts[1] + f64::from(oy)) as i32;
+    let x = x.saturating_add(ox as i32);
+    let y = y.saturating_add(oy as i32);
     Ok(RgbaImage::from_fn(w, h, |u, v| {
         let sx = i64::from(x) + i64::from(u);
         let sy = i64::from(y) + i64::from(v);
@@ -42,14 +54,19 @@ pub(super) fn transform(mut pixels: RgbaImage, opts: &Options) -> Result<RgbaIma
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        None | Some("none") => [false, false],
         Some("horizontal") => [true, false],
         Some("vertical") => [false, true],
         Some("both") => [true, true],
-        Some(mode) => bail!("invalid ImageFlip {mode}"),
+        _ => [false, false],
     };
-    let angle = opts.get("imagerotate").map_or(Ok(0.), |raw| number(raw))?;
-    let degrees = angle.rem_euclid(360.);
+    let angle = opts
+        .get("imagerotate")
+        .map_or(0., |raw| read_float(raw, 0.));
+    let degrees = if angle.is_finite() {
+        angle.rem_euclid(360.)
+    } else {
+        0.
+    };
     let grey = crate::section::enabled(opts, "greyscale");
     let tint = super::color::matrix(opts)?;
     let arbitrary = degrees % 90. != 0.;
@@ -257,10 +274,43 @@ mod tests {
         let blank = crop(matrix(), &opts)?;
         assert_eq!(blank[(0, 0)].0, [0; 4]);
         assert_eq!(blank[(1, 0)], matrix()[(0, 0)]);
-        for raw in ["0,1", "0,0,0,4", "0,0,4,5,8", "0,0,25000,1"] {
+        let original = matrix();
+        for raw in ["0,1", "10"] {
+            let opts = Options::from([("imagecrop".into(), raw.into())]);
+            assert_eq!(crop(matrix(), &opts)?.dimensions(), original.dimensions());
+        }
+        for raw in ["0,0,4,5,8", "0,0,2,2,-1"] {
+            let opts = Options::from([("imagecrop".into(), raw.into())]);
+            let fallback = crop(matrix(), &opts)?;
+            assert_eq!(fallback[(0, 0)], matrix()[(0, 0)]);
+        }
+        let opts = Options::from([("imagecrop".into(), "0,0,4,5,8".into())]);
+        assert_eq!(crop(matrix(), &opts)?.dimensions(), (4, 5));
+        for raw in ["0,0,0,4", "0,0,25000,1"] {
             let opts = Options::from([("imagecrop".into(), raw.into())]);
             assert!(crop(matrix(), &opts).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_flip_and_rotation_options_use_rainmeter_fallbacks() -> Result<()> {
+        let original = matrix();
+        let flipped = transform(
+            original.clone(),
+            &Options::from([("imageflip".into(), "Diagonal".into())]),
+        )?;
+        assert_eq!(flipped, original);
+        let invalid = transform(
+            original.clone(),
+            &Options::from([("imagerotate".into(), "abc".into())]),
+        )?;
+        assert_eq!(invalid, original);
+        let prefix = transform(
+            original,
+            &Options::from([("imagerotate".into(), "90abc".into())]),
+        )?;
+        assert_eq!(prefix.dimensions(), (4, 6));
         Ok(())
     }
 

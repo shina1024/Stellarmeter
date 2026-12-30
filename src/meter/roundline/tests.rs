@@ -124,3 +124,40 @@ fn optional_binding_and_shift_controls_recompute_only_for_changes() -> Result<()
     assert_eq!(hand.drawing.width, 84.);
     Ok(())
 }
+
+#[test]
+fn padding_centers_roundline_using_full_meter_dimensions() -> Result<()> {
+    use crate::ini::Ini;
+    let ini = Ini::parse(
+        b"[Rainmeter]\nUpdate=-1\n[Ring]\nMeter=Roundline\nW=100\nH=100\nPadding=10,0,0,0\n\
+          Solid=1\nLineStart=0\nLineLength=10\nRotationAngle=6.283185307179586",
+    )?;
+    let mut skin = Skin::from_ini(ini, std::path::Path::new("."))?;
+    skin.tick(Clock {
+        now: Local::now(),
+        locale: Locale::en_US,
+    })?;
+    let line = skin
+        .layers
+        .iter()
+        .find_map(|layer| match &layer.meter.kind {
+            Kind::Roundline(line) => Some(line),
+            _ => None,
+        })
+        .unwrap();
+    let vertices = &line.drawing.meshes[0].geometry.vertices;
+    let (min_x, max_x, min_y, max_y) = vertices.iter().fold(
+        (f32::MAX, f32::MIN, f32::MAX, f32::MIN),
+        |(min_x, max_x, min_y, max_y), vertex| {
+            (
+                min_x.min(vertex.x),
+                max_x.max(vertex.x),
+                min_y.min(vertex.y),
+                max_y.max(vertex.y),
+            )
+        },
+    );
+    assert!(((min_x + max_x) / 2. - 45.).abs() < 0.1, "{min_x} {max_x}");
+    assert!(((min_y + max_y) / 2. - 50.).abs() < 0.1, "{min_y} {max_y}");
+    Ok(())
+}

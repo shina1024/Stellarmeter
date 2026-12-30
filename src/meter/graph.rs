@@ -9,7 +9,7 @@ use crate::{
     },
     vector::Drawing,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use lyon::tessellation::{LineJoin, StrokeOptions};
 use std::{collections::VecDeque, sync::Arc};
 use tiny_skia::Transform;
@@ -46,13 +46,9 @@ pub struct Graph {
     pub drawing: Arc<Drawing>,
 }
 
-fn pair(opts: &Options, name: &str, yes: &str, no: &str) -> Result<bool> {
-    match opts.get(name) {
-        Some(v) if v.eq_ignore_ascii_case(yes) => Ok(true),
-        None => Ok(false),
-        Some(v) if v.eq_ignore_ascii_case(no) => Ok(false),
-        Some(v) => bail!("invalid {name} {v}"),
-    }
+fn pair(opts: &Options, name: &str, yes: &str) -> bool {
+    opts.get(name)
+        .is_some_and(|value| value.eq_ignore_ascii_case(yes))
 }
 
 fn ceiling(peak: f64) -> f64 {
@@ -112,15 +108,9 @@ impl Graph {
                 max: 1.,
             });
         }
-        let transform_stroke = match opts
+        let transform_stroke = opts
             .get("transformstroke")
-            .map(|value| value.to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("normal") => false,
-            Some("fixed") => true,
-            Some(value) => bail!("invalid TransformStroke {value}"),
-        };
+            .is_some_and(|value| value.eq_ignore_ascii_case("fixed"));
         let kind = if hist {
             GraphKind::Histogram {
                 overlap: Fill::solid(color(opts, "bothcolor", 0xffff00ff)?),
@@ -132,11 +122,10 @@ impl Graph {
                 .map(|v| v.to_ascii_lowercase())
                 .as_deref()
             {
-                None | Some("miter") => LineJoin::MiterClip,
                 Some("miterorbevel") => LineJoin::Miter,
                 Some("bevel") => LineJoin::Bevel,
                 Some("round") => LineJoin::Round,
-                Some(v) => bail!("invalid LineJoin {v}"),
+                _ => LineJoin::MiterClip,
             };
             let miter = float("miterlimit", 10.) as f32;
             let stroke = StrokeOptions::default()
@@ -159,8 +148,8 @@ impl Graph {
             series,
             kind,
             auto: enabled("autoscale"),
-            left: pair(opts, "graphstart", "left", "right")?,
-            horizontal: pair(opts, "graphorientation", "horizontal", "vertical")?,
+            left: pair(opts, "graphstart", "left"),
+            horizontal: pair(opts, "graphorientation", "horizontal"),
             flip: enabled("flip"),
             fixed_stroke: !hist && transform_stroke,
             anti_alias: enabled("antialias"),

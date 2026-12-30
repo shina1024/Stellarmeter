@@ -110,7 +110,8 @@ fn a_bound_picture_changes_at_update_and_reuses_unchanged_frames() -> Result<()>
     assert_eq!(picture.update(&opts, &values)?, Some((6., 18.)));
     assert_ne!(picture.image.as_ref().unwrap().id, first.id);
     values.get_mut("state").unwrap().text = Some(String::new());
-    assert_eq!(picture.update(&opts, &values)?, Some((1., 1.)));
+    assert_eq!(picture.update(&opts, &values)?, Some((0., 0.)));
+    assert_eq!(picture.update(&opts, &values)?, None);
     assert!(picture.image.is_none());
     Ok(())
 }
@@ -138,5 +139,84 @@ fn hardcoded_files_load_before_the_first_update_and_respect_aspect() -> Result<(
         assert!(picture.image.is_some());
         assert_eq!((w, h), (72., 36.));
     }
+    Ok(())
+}
+
+#[test]
+fn auto_size_truncates_and_uses_padding_for_aspect_ratio() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("sample.png");
+    RgbaImage::new(12, 7).save(&path)?;
+    let name = path.to_string_lossy().into_owned();
+
+    let opts = Options::from([
+        ("imagename".into(), name.clone()),
+        ("padding".into(), "2,0,3,0".into()),
+    ]);
+    let (mut w, mut h) = (20., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert!(picture.image.is_some());
+    assert_eq!((w, h), (20., 14.));
+
+    let opts = Options::from([
+        ("imagename".into(), name),
+        ("padding".into(), "0,2,0,3".into()),
+    ]);
+    let (mut w, mut h) = (0., 20.);
+    Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (42., 20.));
+    Ok(())
+}
+
+#[test]
+fn mask_missing_uses_configured_aspect_and_one_dimension_stretches() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("sample.png");
+    RgbaImage::new(20, 10).save(&path)?;
+    let missing_mask = directory.path().join("missing.png");
+    let mask_path = directory.path().join("mask.png");
+    RgbaImage::new(20, 10).save(&mask_path)?;
+
+    let opts = Options::from([
+        ("imagename".into(), path.to_string_lossy().into_owned()),
+        (
+            "maskimagename".into(),
+            missing_mask.to_string_lossy().into_owned(),
+        ),
+        ("preserveaspectratio".into(), "1".into()),
+    ]);
+    let (mut w, mut h) = (10., 10.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!(picture.fit, Fit::Contain);
+    assert!(!picture.stretch);
+
+    let (mut w, mut h) = (10., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!(picture.fit, Fit::Fill);
+
+    let opts = Options::from([
+        ("imagename".into(), path.to_string_lossy().into_owned()),
+        (
+            "maskimagename".into(),
+            mask_path.to_string_lossy().into_owned(),
+        ),
+        ("preserveaspectratio".into(), "1".into()),
+    ]);
+    let (mut w, mut h) = (10., 10.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!(picture.fit, Fit::Fill);
+    Ok(())
+}
+
+#[test]
+fn zero_auto_dimension_draws_nothing_without_failing() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("wide.png");
+    RgbaImage::new(100, 1).save(&path)?;
+    let opts = Options::from([("imagename".into(), path.to_string_lossy().into_owned())]);
+    let (mut w, mut h) = (1., 0.);
+    let picture = Picture::parse(&opts, &Readings::new(), &mut w, &mut h)?;
+    assert_eq!((w, h), (1., 0.));
+    assert!(picture.image.is_none());
     Ok(())
 }

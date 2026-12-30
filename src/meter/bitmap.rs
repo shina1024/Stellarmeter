@@ -3,7 +3,7 @@ mod tests;
 
 use super::{Align, strip::Strip};
 use crate::{ini::Options, measure::Readings, raster};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use gpui::RenderImage;
 use image::{RgbaImage, imageops};
 use std::{sync::Arc, time::Instant};
@@ -21,7 +21,7 @@ pub struct Bitmap {
     stride: u32,
     zero: bool,
     extend: bool,
-    digits: u32,
+    digits: i32,
     separation: i32,
     align: Align,
     target: Vec<u32>,
@@ -41,13 +41,13 @@ impl Bitmap {
             let value = opts.get(name).map_or(fallback, |raw| {
                 crate::measure::string::read_int(raw, fallback)
             });
-            ensure!(value.abs() <= 16384, "invalid {name}");
+            ensure!(value.unsigned_abs() <= 16384, "invalid {name}");
             Ok(value)
         };
         let count = integer("bitmapframes", 1)?;
         let transitions = integer("bitmaptransitionframes", 0)?;
         ensure!(
-            transitions >= 0 && transitions < count && count % (transitions + 1) == 0,
+            transitions >= 0 && transitions < count,
             "invalid BitmapFrames or BitmapTransitionFrames"
         );
         let strip = Strip::parse(opts, "bitmapimage", count as u32)?;
@@ -55,7 +55,6 @@ impl Bitmap {
         let zero = crate::section::enabled(opts, "bitmapzeroframe");
         let digits = integer("bitmapdigits", 0)?;
         let separation = integer("bitmapseparation", 0)?;
-        ensure!((0..=1024).contains(&digits), "invalid BitmapDigits");
         let align = match opts
             .get("bitmapalign")
             .map(|s| s.to_ascii_lowercase())
@@ -63,8 +62,7 @@ impl Bitmap {
         {
             Some("right") => Align::Right,
             Some("center") => Align::Center,
-            Some("left") | None => Align::Left,
-            Some(name) => bail!("invalid BitmapAlign {name}"),
+            _ => Align::Left,
         };
         let extra = ((digits - 1) * separation).max(0);
         let extent = |length: u32| (length as i32 * digits.max(1) + extra) as f32;
@@ -86,7 +84,7 @@ impl Bitmap {
             stride: (transitions + 1) as u32,
             zero,
             extend,
-            digits: digits as u32,
+            digits,
             separation,
             align,
             target: Vec::new(),
@@ -104,13 +102,27 @@ impl Bitmap {
             return vec![frame.min(count - 1) * self.stride];
         }
         let mut number = (value as i64).max(0) as u64;
-        let mut result = Vec::new();
-        loop {
-            result.push((number % u64::from(count)) as u32 * self.stride);
-            number /= u64::from(count.max(2));
-            if (self.digits == 0 && number == 0) || result.len() == self.digits as usize {
-                break;
+        let total = u64::from(self.strip.count);
+        let real_frames = u64::from(count);
+        let digits = if self.digits > 0 {
+            self.digits as usize
+        } else {
+            let divisor = if total == 1 { 2 } else { total };
+            let mut tmp = number;
+            let mut digits = 0;
+            loop {
+                digits += 1;
+                tmp /= divisor;
+                if tmp == 0 {
+                    break;
+                }
             }
+            digits
+        };
+        let mut result = Vec::with_capacity(digits);
+        for _ in 0..digits {
+            result.push((number % u64::from(count)) as u32 * self.stride);
+            number /= if total == 1 { 2 } else { real_frames };
         }
         result
     }
