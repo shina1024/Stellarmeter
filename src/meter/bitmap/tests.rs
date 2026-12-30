@@ -221,3 +221,71 @@ fn missing_or_empty_bitmap_images_keep_configured_size_and_do_not_draw() -> Resu
     assert_eq!((meter.w, meter.h), (16., 26.));
     Ok(())
 }
+
+#[test]
+fn extended_hit_region_uses_rainmeter_digits_and_alignment() -> Result<()> {
+    for (align, left) in [("Left", 10.), ("Center", -69.), ("Right", -69.)] {
+        let (bitmap, _, w, h) = sample(
+            &[
+                ("bitmapextend", "1"),
+                ("bitmapdigits", "4"),
+                ("bitmapseparation", "2"),
+                ("bitmapalign", align),
+            ],
+            false,
+        )?;
+        assert_eq!(w, 38.);
+        assert_eq!(
+            bitmap.hit_region(10., 20., w, h, [0.; 4]),
+            Some([left, 20., 158., 12.])
+        );
+    }
+
+    let (mut bitmap, mut values, w, h) = sample(
+        &[
+            ("bitmapextend", "1"),
+            ("bitmaptransitionframes", "1"),
+            ("bitmapseparation", "1"),
+        ],
+        false,
+    )?;
+    values.get_mut("test").unwrap().value = 5.;
+    bitmap.update(&values)?;
+    assert_eq!(
+        bitmap.hit_region(0., 0., w, h, [0.; 4]),
+        Some([0., 0., 17., 12.])
+    );
+    values.get_mut("test").unwrap().value = 25.;
+    bitmap.update(&values)?;
+    assert_eq!(
+        bitmap.hit_region(0., 0., w, h, [0.; 4]),
+        Some([0., 0., 26., 12.])
+    );
+    Ok(())
+}
+
+#[test]
+fn extended_bitmap_skin_uses_custom_hit_test_and_mouse_regions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("digits.png");
+    RgbaImage::new(80, 12).save(&path)?;
+    let ini = crate::ini::Ini::parse(
+        format!(
+            "[Rainmeter]\nUpdate=-1\n[Data]\nMeasure=Calc\nFormula=0\n[Bitmap]\nMeter=Bitmap\nMeasureName=Data\nBitmapImage={}\nBitmapFrames=10\nBitmapExtend=1\nBitmapDigits=2\nBitmapSeparation=2\nBitmapAlign=Right\nX=100\nY=20\nPadding=1,2,3,4",
+            path.display()
+        )
+        .as_bytes(),
+    )?;
+    let skin = crate::skin::Skin::from_ini(ini, std::path::Path::new("."))?;
+    assert_eq!((skin.layers[0].meter.w, skin.layers[0].meter.h), (22., 18.));
+    assert!(skin.shaped_input(0));
+    assert_eq!(skin.mouse_regions(0), [[78., 20., 44., 16.]]);
+    assert!(skin.hit_test(0, 78., 20.));
+    assert!(skin.hit_test(0, 121., 35.));
+    assert!(!skin.hit_test(0, 77., 25.));
+    assert!(skin.hit_test(0, 122., 25.));
+    assert!(skin.hit_test(0, 100., 36.));
+    assert!(!skin.hit_test(0, 123., 25.));
+    assert!(!skin.hit_test(0, 100., 37.));
+    Ok(())
+}

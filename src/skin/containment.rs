@@ -95,7 +95,16 @@ impl Skin {
         let mut current = Some(index);
         while let Some(i) = current {
             let layer = &self.layers[i];
-            if matches!(layer.meter.kind, Kind::Shape(_)) {
+            let m = &layer.meter;
+            if matches!(m.kind, Kind::Shape(_))
+                || matches!(
+                    &m.kind,
+                    Kind::Bitmap(bitmap)
+                        if bitmap
+                            .hit_region(m.x, m.y, m.w, m.h, m.padding)
+                            .is_some()
+                )
+            {
                 return true;
             }
             current = layer.container;
@@ -108,6 +117,16 @@ impl Skin {
         let m = &layer.meter;
         let (rect, boxes) = match &m.kind {
             Kind::Shape(drawing) => (None, drawing.hitboxes.as_deref().unwrap_or_default()),
+            Kind::Bitmap(bitmap) => (
+                Some(
+                    bitmap
+                        .hit_region(m.x, m.y, m.w, m.h, m.padding)
+                        .map_or([m.x, m.y, m.w, m.h], |[x, y, w, h]| {
+                            [x, y, w.max(0.), h.max(0.)]
+                        }),
+                ),
+                &[][..],
+            ),
             _ => (Some([m.x, m.y, m.w, m.h]), &[][..]),
         };
         rect.into_iter()
@@ -116,7 +135,20 @@ impl Skin {
     }
 
     pub(crate) fn hit_test(&self, index: usize, x: f32, y: f32) -> bool {
-        let contains = |i| {
+        let contains = |i: usize| {
+            let layer = &self.layers[i];
+            let m = &layer.meter;
+            if !layer.hidden
+                && let Kind::Bitmap(bitmap) = &m.kind
+                && let Some([left, top, w, h]) = bitmap.hit_region(m.x, m.y, m.w, m.h, m.padding)
+            {
+                return w >= 0.
+                    && h >= 0.
+                    && x >= left
+                    && x <= left + w
+                    && y >= top
+                    && y <= top + h;
+            }
             self.local_regions(i)
                 .any(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)
         };

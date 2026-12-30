@@ -19,6 +19,8 @@ pub struct Bitmap {
     displayed: Vec<u32>,
     key: String,
     stride: u32,
+    frames: u32,
+    value: f64,
     zero: bool,
     extend: bool,
     digits: i32,
@@ -84,6 +86,8 @@ impl Bitmap {
             displayed: Vec::new(),
             key,
             stride: (transitions + 1) as u32,
+            frames: count as u32,
+            value: 0.,
             zero,
             extend,
             digits,
@@ -133,15 +137,16 @@ impl Bitmap {
     }
 
     pub fn update(&mut self, readings: &Readings) -> Result<bool> {
-        if self.strip.is_none() {
-            return Ok(false);
-        }
         let reading = &readings[&self.key];
-        let target = self.frames(if self.extend {
+        self.value = if self.extend {
             reading.value
         } else {
             reading.fraction
-        });
+        };
+        if self.strip.is_none() {
+            return Ok(false);
+        }
+        let target = self.frames(self.value);
         if target == self.target {
             return Ok(false);
         }
@@ -214,6 +219,44 @@ impl Bitmap {
             })
     }
 
+    pub(crate) fn hit_region(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        padding: [f32; 4],
+    ) -> Option<[f32; 4]> {
+        if !self.extend {
+            return None;
+        }
+        let digits = if self.digits > 0 {
+            self.digits
+        } else {
+            let mut value = c_int(self.value).max(0);
+            let real_frames = (self.frames / self.stride) as i32;
+            let divisor = if real_frames == 1 { 2 } else { real_frames };
+            let mut digits = 0;
+            loop {
+                digits += 1;
+                value /= divisor;
+                if value <= 0 {
+                    break;
+                }
+            }
+            digits
+        };
+        let meter_w = (w - padding[0]) as i32;
+        let width = (meter_w * digits + (digits - 1) * self.separation) as f32;
+        let height = h - padding[1];
+        let shift = if matches!(self.align, Align::Center | Align::Right) {
+            width / 2.
+        } else {
+            0.
+        };
+        Some([x - shift, y, width, height])
+    }
+
     fn paint(&mut self, frames: &[u32]) -> Result<()> {
         let Some(strip) = &self.strip else {
             self.displayed.clear();
@@ -253,5 +296,13 @@ impl Bitmap {
         };
         self.image = Some(raster::render(pixels));
         Ok(())
+    }
+}
+
+fn c_int(value: f64) -> i32 {
+    if (i32::MIN as f64..=i32::MAX as f64).contains(&value) {
+        value as i32
+    } else {
+        i32::MIN
     }
 }
