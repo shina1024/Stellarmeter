@@ -36,6 +36,16 @@ pub(super) struct Dispatcher {
 impl Global for Dispatcher {}
 
 impl Dispatcher {
+    fn next(&mut self, blocks_quit: impl Fn() -> bool) -> Option<(Source, HostAction)> {
+        while let Some((source, action)) = self.queue.pop_front() {
+            if matches!(action, HostAction::Quit) && blocks_quit() {
+                continue;
+            }
+            return Some((source, action));
+        }
+        None
+    }
+
     fn enqueue(&mut self, source: Source, actions: Vec<HostAction>) -> bool {
         if self.quitting || actions.is_empty() {
             return false;
@@ -90,7 +100,7 @@ fn dispatch(cx: &mut App) {
         return;
     }
     let bus = cx.global_mut::<Dispatcher>();
-    let Some((source, action)) = bus.queue.pop_front() else {
+    let Some((source, action)) = bus.next(crate::gamemode::blocks_quit) else {
         let rescan = bus.rescan;
         *bus = Dispatcher::default();
         manager::synchronize(rescan, cx);
@@ -143,9 +153,6 @@ fn dispatch(cx: &mut App) {
         HostAction::Noop => Ok(()),
         HostAction::Send(target, command) => send(target, *command, cx),
         HostAction::Quit => {
-            if crate::gamemode::blocks_quit() {
-                return;
-            }
             quit(cx);
             return;
         }
@@ -370,6 +377,22 @@ mod tests {
             bounds: Bounds::default(),
             owner: None,
         }
+    }
+
+    #[test]
+    fn blocked_quit_does_not_stall_dispatch() {
+        let mut bus = Dispatcher::default();
+        bus.enqueue(
+            source(),
+            vec![HostAction::Quit, HostAction::RefreshApp, HostAction::Quit],
+        );
+        assert!(matches!(
+            bus.next(|| true),
+            Some((_, HostAction::RefreshApp))
+        ));
+        assert!(bus.next(|| true).is_none());
+        bus.enqueue(source(), vec![HostAction::Quit]);
+        assert!(matches!(bus.next(|| false), Some((_, HostAction::Quit))));
     }
 
     #[test]
