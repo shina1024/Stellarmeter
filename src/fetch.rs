@@ -149,7 +149,14 @@ impl Widget {
                 continue;
             }
             let request = job.clone();
-            let worker = cx.background_spawn(async move { request.fetch() });
+            let permissions = self.flags.permissions;
+            let skin = self.path.clone();
+            let worker = cx.background_spawn(async move {
+                request.prepare(
+                    permissions,
+                    skin.parent().unwrap_or(std::path::Path::new(".")),
+                )
+            });
             let key = name.clone();
             let active = job.clone();
             let task = cx.spawn_in(window, async move |this, cx| {
@@ -164,6 +171,10 @@ impl Widget {
                         return;
                     }
                     widget.jobs.web.remove(&name);
+                    if widget.closing || widget.skin.measures.request_owner(&name, &job).is_none() {
+                        return;
+                    }
+                    let result = result.map(|pending| pending.publish());
                     if let Err(error)
                     | Ok(crate::measure::Response::ParseError(error))
                     | Ok(crate::measure::Response::DownloadError(error)) = &result

@@ -5,6 +5,15 @@ use crate::{
 };
 use std::sync::Arc;
 
+fn download_response(job: &Request, root: &std::path::Path, allow_web: bool) -> Result<Response> {
+    let permissions = stellarmeter_policy::Permissions {
+        allow_write: true,
+        allow_web,
+        ..Default::default()
+    };
+    Ok(job.prepare(permissions, root)?.publish())
+}
+
 fn feed() -> Result<(Skin, Arc<Request>)> {
     let ini = Ini::parse(
         br#"
@@ -224,7 +233,7 @@ fn disabled_download_waits_for_a_url_then_fetches_only_on_request() -> Result<()
         morning(),
     )?;
     let (name, job) = skin.measures.requests(false).pop().unwrap();
-    let response = job.fetch()?;
+    let response = download_response(&job, dir.path(), false)?;
     let changes = skin
         .measures
         .receive(&skin.ini, &name, &job, Some(&response))?;
@@ -260,7 +269,10 @@ fn formula_downloads_use_the_same_skin_folder_as_literal_downloads() -> Result<(
         let mut skin = Skin::load(&path)?;
         skin.tick(morning())?;
         let (_, job) = skin.measures.requests(false).pop().unwrap();
-        assert!(matches!(job.fetch()?, Response::Downloaded(_)));
+        assert!(matches!(
+            download_response(&job, dir.path(), false)?,
+            Response::Downloaded(_)
+        ));
         assert_eq!(
             std::fs::read(dir.path().join("DownloadFile").join(file))?,
             b"download body"
@@ -309,7 +321,7 @@ Text=%1
     skin.tick(morning())?;
     let (name, job) = skin.measures.requests(false).pop().unwrap();
     assert_eq!(name, "download");
-    let response = job.fetch()?;
+    let response = download_response(&job, directory.path(), false)?;
     assert!(matches!(response, Response::Downloaded(_)));
     let changes = skin
         .measures
@@ -365,7 +377,7 @@ Text=%1
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
     let (_, job) = skin.measures.requests(true).pop().unwrap();
-    let response = job.fetch()?;
+    let response = download_response(&job, directory.path(), true)?;
     assert!(matches!(response, Response::DownloadError(_)));
     let changes = skin
         .measures
@@ -480,7 +492,7 @@ Text=%1
     )?;
     let (name, download) = skin.measures.requests(false).pop().unwrap();
     assert_eq!(name, "child");
-    let response = download.fetch()?;
+    let response = download_response(&download, directory.path(), false)?;
     assert!(matches!(response, Response::Downloaded(_)));
     let changes = skin
         .measures

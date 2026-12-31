@@ -134,6 +134,68 @@ pub enum Response {
     DownloadError(anyhow::Error),
 }
 
+pub(crate) struct PendingResponse {
+    response: Response,
+    output: Option<Output>,
+}
+
+enum Output {
+    Cache(tempfile::TempPath),
+    File(tempfile::NamedTempFile, PathBuf),
+}
+
+impl Output {
+    fn stage(root: &Path, path: &Path, bytes: &[u8]) -> Result<Self> {
+        let root = root.canonicalize()?;
+        let parent = path.parent().context("missing output folder")?;
+        let existing = parent
+            .ancestors()
+            .find(|dir| dir.exists())
+            .context("missing parent")?;
+        ensure!(
+            existing.canonicalize()?.starts_with(&root)
+                && !path.components().any(|part| part == Component::ParentDir),
+            "WebParser output must stay inside the skin folder"
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&root)?;
+        file.write_all(bytes)?;
+        Ok(Self::File(file, path.to_owned()))
+    }
+
+    fn publish(self) -> Result<()> {
+        match self {
+            Self::Cache(path) => {
+                path.keep()?;
+            }
+            Self::File(file, path) => {
+                let parent = path.parent().context("missing output folder")?;
+                fs::create_dir_all(parent)?;
+                let root = file.path().parent().context("missing staging folder")?;
+                ensure!(
+                    parent.canonicalize()?.starts_with(root),
+                    "WebParser output left skin folder"
+                );
+                file.persist(path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PendingResponse {
+    pub(crate) fn publish(self) -> Response {
+        if let Some(output) = self.output
+            && let Err(error) = output.publish()
+        {
+            if matches!(self.response, Response::Downloaded(_)) {
+                return Response::DownloadError(error);
+            }
+            eprintln!("WebParser debug output: {error:#}");
+        }
+        self.response
+    }
+}
+
 impl Request {
     fn plain(url: Url) -> Self {
         Self {
@@ -160,44 +222,87 @@ impl Request {
         Self::plain(url).read_bytes()
     }
 
-    pub fn fetch(&self) -> Result<Response> {
+    pub(crate) fn prepare(
+        &self,
+        permissions: stellarmeter_policy::Permissions,
+        root: &Path,
+    ) -> Result<PendingResponse> {
+        ensure!(
+            permissions.allow_web || self.url.scheme() == "file",
+            "WebParser requires --allow-web"
+        );
         if let Some(target) = &self.download {
-            return Ok(match self.download_bytes(target) {
-                Ok(path) => Response::Downloaded(path),
-                Err(error) => Response::DownloadError(error),
-            });
-        }
-        let bytes = self.read_bytes()?;
-        if self.debug == 2
-            && let Some(path) = &self.debug_file
-            && let Err(error) = fs::write(path, &bytes)
-        {
-            eprintln!(
-                "[WebParser] Failed to dump debug data to {}: {error}",
-                path.display()
+            return Ok(
+                match self.download_bytes(target, permissions.allow_write, root) {
+                    Ok((path, output)) => PendingResponse {
+                        response: Response::Downloaded(path),
+                        output: Some(output),
+                    },
+                    Err(error) => PendingResponse {
+                        response: Response::DownloadError(error),
+                        output: None,
+                    },
+                },
             );
         }
+        let bytes = self.read_bytes()?;
+        let output = self.debug_file.as_ref().and_then(|path| {
+            if !permissions.allow_write {
+                eprintln!("WebParser debug output requires --allow-write");
+                return None;
+            }
+            Output::stage(root, path, &bytes)
+                .map_err(|error| eprintln!("WebParser debug output: {error:#}"))
+                .ok()
+        });
         let text = decode_text(&bytes, self.code_page, self.url.scheme() == "file");
-        Ok(self.parse(&text).unwrap_or_else(Response::ParseError))
+        Ok(PendingResponse {
+            response: self.parse(&text).unwrap_or_else(Response::ParseError),
+            output,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fetch(&self) -> Result<Response> {
+        Ok(self
+            .prepare(
+                stellarmeter_policy::Permissions {
+                    allow_web: true,
+                    ..Default::default()
+                },
+                Path::new("."),
+            )?
+            .publish())
     }
 
     pub fn is_download(&self) -> bool {
         self.download.is_some()
     }
 
-    fn download_bytes(&self, target: &DownloadTarget) -> Result<String> {
+    fn download_bytes(
+        &self,
+        target: &DownloadTarget,
+        allow_write: bool,
+        root: &Path,
+    ) -> Result<(String, Output)> {
+        ensure!(
+            allow_write || matches!(target, DownloadTarget::Temp),
+            "DownloadFile requires --allow-write"
+        );
         let bytes = self.read_bytes()?;
-        let path = match target {
-            DownloadTarget::Temp => write_temp(&self.url, &bytes)?,
-            DownloadTarget::File(path) => {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::write(path, &bytes)?;
-                path.clone()
+        match target {
+            DownloadTarget::Temp => {
+                let path = write_temp(&self.url, &bytes)?;
+                Ok((
+                    path.to_string_lossy().into_owned(),
+                    Output::Cache(tempfile::TempPath::try_from_path(path)?),
+                ))
             }
-        };
-        Ok(path.to_string_lossy().into_owned())
+            DownloadTarget::File(path) => Ok((
+                path.to_string_lossy().into_owned(),
+                Output::stage(root, path, &bytes)?,
+            )),
+        }
     }
 
     fn read_bytes(&self) -> Result<Vec<u8>> {
@@ -912,6 +1017,9 @@ impl Web {
     }
 
     pub fn reset(&mut self) {
+        if let Input::Fetch(request) = &mut self.input {
+            *request = Arc::new(request.as_ref().clone());
+        }
         self.value.clear();
         self.pending_download = None;
         self.active_download = None;
@@ -1820,6 +1928,58 @@ mod tests {
     }
 
     #[test]
+    fn local_output_requires_write_and_stale_responses_leave_no_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let source = root.join("source.txt");
+        let target = root.join("saved.txt");
+        fs::write(&source, "old")?;
+        let mut request = Request::plain(Url::from_file_path(&source).unwrap());
+        request.download = Some(DownloadTarget::File(target.clone()));
+        let denied = stellarmeter_policy::Permissions::default();
+        let allowed = stellarmeter_policy::Permissions {
+            allow_write: true,
+            ..denied
+        };
+        assert!(matches!(
+            request.prepare(denied, root)?.publish(),
+            Response::DownloadError(_)
+        ));
+        assert!(!target.exists());
+        let stale = request.prepare(allowed, root)?;
+        fs::write(&source, "new")?;
+        assert!(matches!(
+            request.prepare(allowed, root)?.publish(),
+            Response::Downloaded(_)
+        ));
+        drop(stale);
+        assert_eq!(fs::read(&target)?, b"new");
+        request.download = Some(DownloadTarget::Temp);
+        let cached = request.prepare(denied, root)?;
+        let Response::Downloaded(path) = &cached.response else {
+            panic!("missing cache")
+        };
+        let path = PathBuf::from(path);
+        assert!(path.is_file());
+        drop(cached);
+        assert!(!path.exists());
+        request.download = None;
+        request.debug = 2;
+        request.debug_file = Some(target.clone());
+        fs::write(&source, "debug")?;
+        request.prepare(denied, root)?.publish();
+        drop(request.prepare(allowed, root)?);
+        assert_eq!(fs::read(&target)?, b"new");
+        let other = tempfile::tempdir()?;
+        let outside = other.path().join("dump.txt");
+        request.debug_file = Some(outside.clone());
+        request.prepare(allowed, root)?.publish();
+        assert!(!outside.exists());
+        assert_eq!(fs::read_dir(root)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn downloads_http_bytes_to_downloadfile_and_returns_path() -> Result<()> {
         let bytes = vec![0, 1, 2, 127, 128, 255];
         let (address, server) = serve_once(bytes.clone(), "200 OK")?;
@@ -1833,7 +1993,14 @@ mod tests {
         web.tick();
         let request = web.take_request(true).context("request")?;
         assert!(request.is_download());
-        let response = request.fetch()?;
+        let permissions = stellarmeter_policy::Permissions {
+            allow_web: true,
+            allow_write: true,
+            ..Default::default()
+        };
+        let pending = request.prepare(permissions, directory.path())?;
+        assert!(!target.exists());
+        let response = pending.publish();
         server.join().unwrap();
         let Response::Downloaded(path) = response else {
             panic!("expected downloaded file");
@@ -2016,7 +2183,16 @@ mod tests {
         ]))?;
         web.tick();
         let request = web.take_request(true).context("request")?;
-        let _ = request.fetch()?;
+        let _ = request
+            .prepare(
+                stellarmeter_policy::Permissions {
+                    allow_web: true,
+                    allow_write: true,
+                    ..Default::default()
+                },
+                directory.path(),
+            )?
+            .publish();
         server.join().unwrap();
         assert_eq!(fs::read(logs.join("dump.bin"))?, body);
 
@@ -2032,7 +2208,16 @@ mod tests {
         ]))?;
         web.tick();
         let request = web.take_request(true).context("request")?;
-        let _ = request.fetch()?;
+        let _ = request
+            .prepare(
+                stellarmeter_policy::Permissions {
+                    allow_web: true,
+                    allow_write: true,
+                    ..Default::default()
+                },
+                directory.path(),
+            )?
+            .publish();
         server.join().unwrap();
         assert_eq!(
             fs::read(directory.path().join("WebParserDump.txt"))?,

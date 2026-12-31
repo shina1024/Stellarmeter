@@ -36,14 +36,16 @@ cargo run -- --allow-media examples/Media.ini
 | オプション | 許可する操作 |
 | --- | --- |
 | `--allow-launch` | URL・ファイル・プログラムの起動、RunCommand、WAV 再生、ごみ箱の操作、キーやウィンドウメッセージの送信 |
-| `--allow-web` | WebParser の通信とダウンロード、Ping、歌詞取得、WebNowPlaying・GPMDP との通信 |
+| `--allow-web` | WebParser の通信、Ping、歌詞取得、WebNowPlaying・GPMDP との通信 |
 | `--allow-script` | Lua スクリプトの実行 |
-| `--allow-write` | 設定やファイルの書き込み、壁紙の変更、ドラッグ＆ドロップによる移動・削除など |
+| `--allow-write` | 設定やファイルの書き込み、WebParser の `DownloadFile` と `Debug=2` の保存、壁紙の変更、ドラッグ＆ドロップによる移動・削除など |
 | `--allow-media` | Audio の音量・ミュート・出力先の変更、NowPlaying・iTunes などの再生操作。プレーヤー起動には `--allow-launch`、通信には `--allow-web` も必要です |
 | `--allow-plugins` | 外部プラグイン DLL の実行。組み込み実装だけで動く場合は不要です |
 | `--allow-clipboard` | PluginClipboard によるクリップボードのテキスト取得。履歴はスキンを閉じると破棄されます |
 
 **`--allow-plugins` を指定すると、プレビューや `--check` でも DLL が同じプロセス内でネイティブコードを実行します。** 信頼できる DLL に限って許可してください。DLL の処理には他の許可設定は適用されません。追加の検索先は環境変数 `STELLARMETER_PLUGIN_DIR` にローカルの絶対パスで指定できます。
+
+WebParser で HTTP(S) の取得結果を指定先に保存するには `--allow-web --allow-write` が必要です。ローカルファイルの読み込みには通信許可は不要ですが、指定先への保存には `--allow-write` が必要です。`Debug2File` はスキンフォルダー内に限定されます。`DownloadFile` を省略した場合の一時キャッシュは書き込み許可なしでも使えます。
 
 ## 互換性と制約
 

@@ -877,7 +877,11 @@ OnDownloadErrorAction=[!SetVariable ChildFailed 1]
     let (name, child_job) = measures.requests(false).pop().unwrap();
     assert_eq!(name, "image");
     assert!(child_job.is_download());
-    let response = child_job.fetch()?;
+    let permissions = stellarmeter_policy::Permissions {
+        allow_write: true,
+        ..Default::default()
+    };
+    let response = child_job.prepare(permissions, directory.path())?.publish();
     assert!(matches!(response, web::Response::Downloaded(_)));
     let updates = measures.receive(&ini, "image", &child_job, Some(&response))?;
     assert!(updates.iter().any(|update| {
