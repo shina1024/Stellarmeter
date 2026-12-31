@@ -129,4 +129,4 @@ PR と main への push では Rainmeter 5.0.3.5430 の同梱スキンと AppVer
 
 実機で再比較するには Rainmeter 5.0.3.5430 を終了し、表示倍率 100% の Windows デスクトップで `pwsh -File tools/Compare-Rainmeter.ps1` を実行します。スクリプトは一時コピーで [検証用スキン](tests/fixtures/pixels/Reference.ini) を表示し、256×256 の全画素を Stellarmeter の Direct2D 描画と比較します。比較中はスキンに他のウィンドウを重ねないでください。
 
-[サンプルスキン](examples/) · [管理画面の設計](DESIGN.md) · [サードパーティーのライセンス](THIRD_PARTY_NOTICES.md)
+[サンプルスキン](examples/) · [管理画面の設計](DESIGN.md)

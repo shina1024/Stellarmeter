@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use ureq::{Agent, Proxy, ProxyProtocol};
+use ureq::{Agent, Proxy};
 use url::Url;
 use windows::Win32::Globalization::{
     CP_ACP, CP_UTF8, MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
@@ -285,11 +285,7 @@ impl Request {
         match &self.proxy {
             ProxySetting::Auto => auto_proxy(&self.url),
             ProxySetting::None => Ok(None),
-            ProxySetting::Custom(server) => {
-                let proxy =
-                    Proxy::new(server).with_context(|| format!("invalid ProxyServer {server}"))?;
-                Ok(Some(proxy))
-            }
+            ProxySetting::Custom(server) => build_proxy(server, "").map(Some),
         }
     }
 
@@ -372,30 +368,15 @@ fn select_proxy<'a>(server: &'a str, scheme: &str) -> Option<&'a str> {
 }
 
 fn build_proxy(address: &str, overrides: &str) -> Result<Proxy> {
-    let raw = if address.contains("://") {
-        address.to_owned()
-    } else {
-        format!("http://{address}")
-    };
-    let url = Url::parse(&raw).with_context(|| format!("invalid proxy address {address}"))?;
-    let protocol = match url.scheme() {
-        "https" => ProxyProtocol::Https,
-        "socks4" => ProxyProtocol::Socks4,
-        "socks4a" => ProxyProtocol::Socks4A,
-        "socks" | "socks5" => ProxyProtocol::Socks5,
-        "socks5h" => ProxyProtocol::Socks5h,
-        _ => ProxyProtocol::Http,
-    };
-    let host = url.host_str().context("proxy address is missing a host")?;
-    let port = url.port_or_known_default().unwrap_or(match protocol {
-        ProxyProtocol::Http => 80,
-        ProxyProtocol::Https => 443,
-        _ => 1080,
-    });
-    let mut builder = Proxy::builder(protocol).host(host).port(port);
-    if !url.username().is_empty() {
-        builder = builder.username(url.username());
-        if let Some(password) = url.password() {
+    let proxy = Proxy::new(address).context("invalid proxy address")?;
+    // Preserve WebParser's CONNECT behavior for plain HTTP since ureq 3.6.1.
+    let mut builder = Proxy::builder(proxy.protocol())
+        .host(proxy.host())
+        .port(proxy.port())
+        .force_tunnel(true);
+    if let Some(username) = proxy.username() {
+        builder = builder.username(username);
+        if let Some(password) = proxy.password() {
             builder = builder.password(password);
         }
     }
@@ -2210,6 +2191,17 @@ mod tests {
                 .contains("user-agent: proxy-test/1.0")
         );
         assert!(received.starts_with("GET /page HTTP/1.1"));
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_tunnel_preserves_credentials_and_bypass_rules() -> Result<()> {
+        let proxy = build_proxy("http://user:p%40ss@proxy.example:8080", "local.example")?;
+        assert!(proxy.force_tunnel());
+        assert_eq!(proxy.username(), Some("user"));
+        assert_eq!(proxy.password(), Some("p@ss"));
+        assert!(proxy.is_no_proxy(&"http://local.example/".parse()?));
+        assert!(!proxy.is_no_proxy(&"http://remote.example/".parse()?));
         Ok(())
     }
 

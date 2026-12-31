@@ -45,7 +45,7 @@ use anyhow::Result;
 use chrono::{Local, Locale};
 use gpui::{Context, *};
 use skin::Skin;
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 struct Widget {
     skin: Skin,
@@ -243,7 +243,10 @@ fn run_app(flags: cli::Flags, start: impl FnOnce(&mut gpui::App) + 'static) {
     gpui_platform_windows::drop_effect::set_drop_effect_provider(Some(Box::new(
         input::drop_effect_for_window,
     )));
-    let platform = gpui_platform::current_platform(false);
+    let platform: Rc<dyn Platform> = Rc::new(
+        gpui_platform_windows::WindowsPlatform::new(false)
+            .expect("failed to initialize Windows platform"),
+    );
     let fonts = platform.text_system();
     gpui::Application::with_platform(platform).run(move |cx| {
         cx.set_global(view::Fonts(fonts));
