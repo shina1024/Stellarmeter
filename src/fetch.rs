@@ -55,27 +55,8 @@ impl Widget {
             cx.spawn_in(window, async move |this, cx| {
                 let result = match receiver {
                     Err(error) => Err(error),
-                    Ok(receiver) => {
-                        let start = std::time::Instant::now();
-                        loop {
-                            match receiver.try_recv() {
-                                Ok(result) => break result,
-                                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                    break Err(anyhow::anyhow!("player disconnected"));
-                                }
-                                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                    if Arc::strong_count(&job) == 1 {
-                                        return;
-                                    }
-                                    if start.elapsed().as_secs() >= 15 {
-                                        break Err(anyhow::anyhow!("player timed out"));
-                                    }
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(16))
-                                        .await;
-                                }
-                            }
-                        }
+                    Ok(ticket) => {
+                        crate::measure::MediaJob::wait(ticket, cx.background_executor()).await
                     }
                 };
                 let _ = this.update_in(cx, |this, window, cx| {

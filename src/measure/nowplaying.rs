@@ -11,6 +11,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::{
     Foundation::{AsyncStatus, DateTime as WindowsDateTime, IAsyncOperation},
     Media::{
@@ -60,8 +62,8 @@ use windows::{
             WindowsAndMessaging::{
                 ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, FindWindowW,
                 GetMessageExtraInfo, GetWindowThreadProcessId, IsWindow, MSGFLT_ALLOW,
-                PostMessageW, RegisterClassW, SW_SHOW, SendMessageW, WM_CLOSE, WM_COMMAND,
-                WM_COPYDATA, WM_USER, WNDCLASSW, WS_DISABLED,
+                PostMessageW, RegisterClassW, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_USER,
+                WNDCLASSW, WS_DISABLED,
             },
         },
     },
@@ -1134,24 +1136,32 @@ fn is_window(hwnd: HWND) -> bool {
     unsafe { IsWindow(Some(hwnd)).as_bool() }
 }
 
-fn send_ipc(hwnd: HWND, wparam: isize, lparam: usize) -> isize {
-    // SAFETY: the window handle comes from `find_winamp_window` and the message uses Winamp IPC values.
+fn send_player_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SendMessageTimeoutW,
+    };
+    let mut result = 0;
+    // SAFETY: player messages use integer parameters and the result pointer lives through the call.
     unsafe {
-        SendMessageW(
+        SendMessageTimeoutW(
             hwnd,
-            WM_WA_IPC,
-            Some(WPARAM(wparam as usize)),
-            Some(LPARAM(lparam as isize)),
-        )
-        .0
+            message,
+            WPARAM(wparam),
+            LPARAM(lparam),
+            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            500,
+            Some(&mut result),
+        );
     }
+    result as isize
+}
+
+fn send_ipc(hwnd: HWND, wparam: isize, lparam: usize) -> isize {
+    send_player_message(hwnd, WM_WA_IPC, wparam as usize, lparam as isize)
 }
 
 fn send_command(hwnd: HWND, command: usize) {
-    // SAFETY: the window handle comes from `find_winamp_window` and `command` is a Winamp command ID.
-    unsafe {
-        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
-    }
+    send_player_message(hwnd, WM_COMMAND, command, 0);
 }
 
 fn close_winamp_player(kind: PlayerKind) {
@@ -1165,10 +1175,7 @@ fn close_winamp_player(kind: PlayerKind) {
     if let Some(hwnd) = target
         && is_window(hwnd)
     {
-        // SAFETY: the window handle comes from a live window lookup.
-        unsafe {
-            SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
-        }
+        send_player_message(hwnd, WM_CLOSE, 0, 0);
     }
     invalidate_player_snapshot(kind);
 }
@@ -1663,16 +1670,7 @@ fn parse_aimp_info(bytes: &[u8]) -> Option<AimpInfo> {
 }
 
 fn send_aimp(hwnd: HWND, command: usize, parameter: isize) -> isize {
-    // SAFETY: the window handle comes from AIMP lookup and the message uses AIMP IPC values.
-    unsafe {
-        SendMessageW(
-            hwnd,
-            WM_AIMP_COMMAND,
-            Some(WPARAM(command)),
-            Some(LPARAM(parameter)),
-        )
-        .0
-    }
+    send_player_message(hwnd, WM_AIMP_COMMAND, command, parameter)
 }
 
 fn aimp_status_get(hwnd: HWND, status: usize) -> isize {
@@ -1804,10 +1802,7 @@ fn aimp_command(command: Command) -> Result<()> {
             }
         }
         Command::ClosePlayer => {
-            // SAFETY: the window handle comes from a live AIMP lookup.
-            unsafe {
-                SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
-            }
+            send_player_message(hwnd, WM_CLOSE, 0, 0);
         }
         Command::OpenPlayer | Command::TogglePlayer => {}
     }
@@ -1965,16 +1960,7 @@ fn copy_data_text(lparam: LPARAM) -> Option<(usize, String)> {
 }
 
 fn send_cad(hwnd: HWND, wparam: usize, code: usize) -> isize {
-    // SAFETY: the window handle comes from CAD lookup and the message uses CAD IPC values.
-    unsafe {
-        SendMessageW(
-            hwnd,
-            WM_USER,
-            Some(WPARAM(wparam)),
-            Some(LPARAM(code as isize)),
-        )
-        .0
-    }
+    send_player_message(hwnd, WM_USER, wparam, code as isize)
 }
 
 fn process_executable(hwnd: HWND) -> Option<String> {
@@ -3322,10 +3308,7 @@ fn wmp_command(command: Command) -> Result<()> {
         Command::SetShuffle(_) | Command::SetRepeat(_) => {}
         Command::ClosePlayer => {
             if let Some(hwnd) = find_window("WMPlayerApp", None) {
-                // SAFETY: the window handle comes from a live lookup.
-                unsafe {
-                    SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
-                }
+                send_player_message(hwnd, WM_CLOSE, 0, 0);
                 reset_wmp_player();
             }
         }
