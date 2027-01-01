@@ -482,7 +482,7 @@ MeasureName=Icon
             .unwrap()
             .starts_with("SystemImage:")
     );
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.tick(morning())?;
     assert_eq!(
         Path::new(skin.measures.values["icon"].text.as_ref().unwrap()),
@@ -517,7 +517,7 @@ Text=Hello
     )?;
     let file = dir.path().join("Sample.ini");
     let before = fs::read(&file)?;
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     let error = skin.tick(morning()).err().unwrap();
     assert!(format!("{error:#}").contains(".ico"));
     assert_eq!(fs::read(&file)?, before);

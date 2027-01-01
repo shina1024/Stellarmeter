@@ -48,13 +48,9 @@ pub(super) enum PluginHandle {
 pub struct Measures {
     entries: Vec<(Section, Measure)>,
     plugins: HashMap<String, PluginHandle>,
-    scripts: bool,
+    pub(crate) permissions: Permissions,
     last_clip: Option<String>,
-    allow_plugins: bool,
     pub background_updates: bool,
-    pub allow_writes: bool,
-    pub allow_web: bool,
-    pub allow_launch: bool,
     pub values: Readings,
     pub counter: u64,
 }
@@ -122,13 +118,9 @@ impl Measures {
         Self {
             entries: Vec::new(),
             plugins,
-            scripts: permissions.allow_script,
-            allow_plugins: permissions.allow_plugins,
+            permissions,
             last_clip: None,
             background_updates: false,
-            allow_writes: permissions.allow_write,
-            allow_web: permissions.allow_web,
-            allow_launch: permissions.allow_launch,
             values,
             counter: 0,
         }
@@ -155,8 +147,9 @@ impl Measures {
                 Section::new_with_custom(ini, name, &self.values, Some(&resolver))
             }
             .with_context(|| format!("[{name}]"))?;
-            let mut measure = Measure::parse_for(&section.options, name, self.allow_plugins)
-                .with_context(|| format!("[{name}]"))?;
+            let mut measure =
+                Measure::parse_for(&section.options, name, self.permissions.allow_plugins)
+                    .with_context(|| format!("[{name}]"))?;
             if let Source::UDisk(disks) = &mut measure.source
                 && let Some(parent) = disks.parent_name().map(str::to_owned)
             {
@@ -230,8 +223,8 @@ impl Measures {
             ini,
             &self.values,
             ScriptAccess {
-                scripts: self.scripts,
-                allow_writes: self.allow_writes,
+                scripts: self.permissions.allow_script,
+                allow_writes: self.permissions.allow_write,
                 text_measure,
             },
             &self.entries,
@@ -632,9 +625,7 @@ impl Measures {
             locale: pass.clock.locale,
             counter: self.counter,
             sample: pass.sample,
-            allow_writes: self.allow_writes,
-            allow_web: self.allow_web,
-            allow_launch: self.allow_launch,
+            permissions: self.permissions,
         };
         while pass.index < self.entries.len() {
             let index = pass.index;
@@ -666,8 +657,8 @@ impl Measures {
                     ini,
                     &self.values,
                     ScriptAccess {
-                        scripts: self.scripts,
-                        allow_writes: self.allow_writes,
+                        scripts: self.permissions.allow_script,
+                        allow_writes: self.permissions.allow_write,
                         text_measure,
                     },
                     &*before,
@@ -690,7 +681,7 @@ impl Measures {
                     None
                 };
                 let updated = section.update(ini, &self.values, Some(&resolver), |options| {
-                    Measure::parse_for(options, &section_name, self.allow_plugins)
+                    Measure::parse_for(options, &section_name, self.permissions.allow_plugins)
                 })?;
                 commands.extend(resolver.take_commands());
                 (updated, dynamic)
@@ -701,8 +692,8 @@ impl Measures {
                     ini,
                     &self.values,
                     ScriptAccess {
-                        scripts: self.scripts,
-                        allow_writes: self.allow_writes,
+                        scripts: self.permissions.allow_script,
+                        allow_writes: self.permissions.allow_write,
                         text_measure,
                     },
                     &*before,
@@ -729,8 +720,8 @@ impl Measures {
                         ini,
                         &self.values,
                         ScriptAccess {
-                            scripts: self.scripts,
-                            allow_writes: self.allow_writes,
+                            scripts: self.permissions.allow_script,
+                            allow_writes: self.permissions.allow_write,
                             text_measure,
                         },
                         &*before,
@@ -753,7 +744,7 @@ impl Measures {
             if disabled && let Source::AudioLevel(level) = &mut measure.source {
                 level.disable();
             }
-            if self.scripts
+            if self.permissions.allow_script
                 && let Source::Script(script) = &measure.source
             {
                 let resolver = MeasureResolver::split(
@@ -761,8 +752,8 @@ impl Measures {
                     ini,
                     &self.values,
                     ScriptAccess {
-                        scripts: self.scripts,
-                        allow_writes: self.allow_writes,
+                        scripts: self.permissions.allow_script,
+                        allow_writes: self.permissions.allow_write,
                         text_measure,
                     },
                     &*before,
@@ -775,7 +766,7 @@ impl Measures {
                     caller: &section.name,
                     values: &self.values,
                     custom: Some(&resolver),
-                    allow_writes: self.allow_writes,
+                    allow_writes: self.permissions.allow_write,
                     clock: Some(pass.clock),
                     counter: self.counter,
                     measure: text_measure,
@@ -820,7 +811,7 @@ impl Measures {
                 section.due(None);
             }
             if let Source::File(file) = &mut measure.source {
-                if self.allow_writes {
+                if self.permissions.allow_write {
                     file.enable_icon_export(ini, &section.options)
                         .with_context(|| format!("[{}] IconPath", section.name))?;
                 }
@@ -847,7 +838,7 @@ impl Measures {
             }
             let pending_change = match &mut measure.source {
                 Source::CursorColor(color) => {
-                    color.sample(ini, self.allow_writes, false);
+                    color.sample(ini, self.permissions.allow_write, false);
                     false
                 }
                 Source::DragDrop(dragdrop) => dragdrop.take_pending_change(),
@@ -859,8 +850,8 @@ impl Measures {
                     ini,
                     &self.values,
                     ScriptAccess {
-                        scripts: self.scripts,
-                        allow_writes: self.allow_writes,
+                        scripts: self.permissions.allow_script,
+                        allow_writes: self.permissions.allow_write,
                         text_measure,
                     },
                     &*before,
@@ -1155,7 +1146,7 @@ impl Measures {
         }
         if let Source::CursorColor(color) = &mut measure.source {
             if action.trim().eq_ignore_ascii_case("GetColor") {
-                color.sample(ini, self.allow_writes, true);
+                color.sample(ini, self.permissions.allow_write, true);
             }
             return Ok(Some(Vec::new()));
         }
@@ -1175,8 +1166,8 @@ impl Measures {
                 ini,
                 &self.values,
                 ScriptAccess {
-                    scripts: self.scripts,
-                    allow_writes: self.allow_writes,
+                    scripts: self.permissions.allow_script,
+                    allow_writes: self.permissions.allow_write,
                     text_measure: None,
                 },
                 &*before,

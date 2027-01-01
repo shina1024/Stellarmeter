@@ -59,7 +59,8 @@ Disabled=1
         },
         None,
     )?;
-    let mut requests = measures.requests(false);
+    measures.permissions.allow_web = false;
+    let mut requests = measures.requests();
     assert_eq!(requests.len(), 1);
     let request = requests.pop().unwrap().1;
     Ok((measures, request))

@@ -41,7 +41,7 @@ impl Widget {
         let mut queue = std::collections::VecDeque::from(std::mem::take(&mut effects.commands));
         let mut publications = 0;
         while let Some(effect) = queue.pop_front() {
-            if let Some(flag) = effect.missing_permission(self.flags.permissions) {
+            if let Some(flag) = effect.missing_permission(self.skin.measures.permissions) {
                 eprintln!("Action blocked. Enable {flag} for trusted skins.");
                 continue;
             }

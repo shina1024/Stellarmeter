@@ -44,7 +44,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     Ok((skin, job))
 }
 
@@ -64,9 +65,10 @@ fn refetch_invalidates_the_running_job_and_waits_for_a_measure_update() -> Resul
     for command in ["!WebParser:Refetch Feed", "!CommandMeasure Feed Update"] {
         skin.execute(command, "display", morning())?;
         assert!(skin.measures.request_owner("feed", &previous).is_none());
-        assert!(skin.measures.requests(true).is_empty());
+        skin.measures.permissions.allow_web = true;
+        assert!(skin.measures.requests().is_empty());
         skin.execute("!UpdateMeasure Feed", "display", morning())?;
-        let (_, job) = skin.measures.requests(true).pop().unwrap();
+        let (_, job) = skin.measures.requests().pop().unwrap();
         assert!(!Arc::ptr_eq(&previous, &job));
         assert!(
             skin.measures
@@ -100,7 +102,8 @@ fn clearing_results_stops_at_the_immediate_children_and_preserves_the_rate() -> 
             Some("Sunset")
         );
         skin.tick(morning())?;
-        assert!(skin.measures.requests(true).is_empty());
+        skin.measures.permissions.allow_web = true;
+        assert!(skin.measures.requests().is_empty());
     }
     Ok(())
 }
@@ -162,7 +165,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     receive(
         &mut skin,
         &job,
@@ -196,14 +200,15 @@ fn changing_the_url_preserves_the_last_value_and_rate_until_refetched() -> Resul
             .unwrap()
             .is_empty()
     );
-    assert!(skin.measures.requests(true).is_empty());
+    skin.measures.permissions.allow_web = true;
+    assert!(skin.measures.requests().is_empty());
     assert!(skin.measures.request_owner("feed", &job).is_none());
     skin.execute(
         "[!WebParser:Refetch Feed][!UpdateMeasure Feed]",
         "display",
         morning(),
     )?;
-    assert_eq!(skin.measures.requests(true).len(), 1);
+    assert_eq!(skin.measures.requests().len(), 1);
     Ok(())
 }
 
@@ -220,19 +225,21 @@ fn disabled_download_waits_for_a_url_then_fetches_only_on_request() -> Result<()
     )?;
     let mut skin = Skin::load(&path)?;
     skin.tick(morning())?;
-    assert!(skin.measures.requests(true).is_empty());
+    skin.measures.permissions.allow_web = true;
+    assert!(skin.measures.requests().is_empty());
     skin.execute(
         "[!EnableMeasure Download][!UpdateMeasure Download]",
         "display",
         morning(),
     )?;
-    assert!(skin.measures.requests(true).is_empty());
+    assert!(skin.measures.requests().is_empty());
     skin.execute(
         &format!("[!SetOption Download URL \"{url}\"][!UpdateMeasure Download]"),
         "display",
         morning(),
     )?;
-    let (name, job) = skin.measures.requests(false).pop().unwrap();
+    skin.measures.permissions.allow_web = false;
+    let (name, job) = skin.measures.requests().pop().unwrap();
     let response = download_response(&job, dir.path(), false)?;
     let changes = skin
         .measures
@@ -244,11 +251,11 @@ fn disabled_download_waits_for_a_url_then_fetches_only_on_request() -> Result<()
     );
     for _ in 0..3 {
         skin.tick(morning())?;
-        assert!(skin.measures.requests(false).is_empty());
+        assert!(skin.measures.requests().is_empty());
     }
     skin.execute("[!CommandMeasure Download Update]", "display", morning())?;
     skin.tick(morning())?;
-    assert_eq!(skin.measures.requests(false).len(), 1);
+    assert_eq!(skin.measures.requests().len(), 1);
     Ok(())
 }
 
@@ -268,7 +275,8 @@ fn formula_downloads_use_the_same_skin_folder_as_literal_downloads() -> Result<(
         )?;
         let mut skin = Skin::load(&path)?;
         skin.tick(morning())?;
-        let (_, job) = skin.measures.requests(false).pop().unwrap();
+        skin.measures.permissions.allow_web = false;
+        let (_, job) = skin.measures.requests().pop().unwrap();
         assert!(matches!(
             download_response(&job, dir.path(), false)?,
             Response::Downloaded(_)
@@ -319,7 +327,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (name, job) = skin.measures.requests(false).pop().unwrap();
+    skin.measures.permissions.allow_web = false;
+    let (name, job) = skin.measures.requests().pop().unwrap();
     assert_eq!(name, "download");
     let response = download_response(&job, directory.path(), false)?;
     assert!(matches!(response, Response::Downloaded(_)));
@@ -376,7 +385,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     let response = download_response(&job, directory.path(), true)?;
     assert!(matches!(response, Response::DownloadError(_)));
     let changes = skin
@@ -413,7 +423,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     receive(
         &mut skin,
         &job,
@@ -423,7 +434,7 @@ Text=%1
         layer(&skin, "display").text,
         "https://example.invalid/icons/sun.png"
     );
-    assert!(skin.measures.requests(true).is_empty());
+    assert!(skin.measures.requests().is_empty());
 
     receive(
         &mut skin,
@@ -481,7 +492,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     receive(
         &mut skin,
         &job,
@@ -490,7 +502,8 @@ Text=%1
             "file.bin".into(),
         ])),
     )?;
-    let (name, download) = skin.measures.requests(false).pop().unwrap();
+    skin.measures.permissions.allow_web = false;
+    let (name, download) = skin.measures.requests().pop().unwrap();
     assert_eq!(name, "child");
     let response = download_response(&download, directory.path(), false)?;
     assert!(matches!(response, Response::Downloaded(_)));
@@ -531,7 +544,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     receive(
         &mut skin,
         &job,
@@ -541,7 +555,7 @@ Text=%1
         ])),
     )?;
     assert_eq!(layer(&skin, "display").text, "42");
-    assert!(skin.measures.requests(true).is_empty());
+    assert!(skin.measures.requests().is_empty());
     Ok(())
 }
 
@@ -571,7 +585,8 @@ Text=%1
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
     skin.tick(morning())?;
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     let valid = r#"{"next":"Sunset"}"#;
     receive(
         &mut skin,

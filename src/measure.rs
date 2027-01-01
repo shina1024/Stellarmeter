@@ -186,9 +186,7 @@ struct Frame<'a> {
     locale: Locale,
     counter: u64,
     sample: Sample,
-    allow_writes: bool,
-    allow_web: bool,
-    allow_launch: bool,
+    permissions: stellarmeter_policy::Permissions,
 }
 
 struct Measure {
@@ -467,12 +465,18 @@ impl Measure {
             }
             Source::CpuInfo(info) => (info.read(&mut frame.sample.cpu, &mut text)?, 1.),
             Source::UDisk(disks) => disks.read(&mut text, values),
-            Source::WebNowPlaying(player) => {
-                player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
-            }
-            Source::Gpmdp(player) => {
-                player.read(frame.allow_web, frame.ini, frame.allow_writes, &mut text)
-            }
+            Source::WebNowPlaying(player) => player.read(
+                frame.permissions.allow_web,
+                frame.ini,
+                frame.permissions.allow_write,
+                &mut text,
+            ),
+            Source::Gpmdp(player) => player.read(
+                frame.permissions.allow_web,
+                frame.ini,
+                frame.permissions.allow_write,
+                &mut text,
+            ),
             Source::SysColor(color) => (color.read(&mut text), 1.),
             Source::Chameleon(color) => {
                 let (value, palette) = color.read(frame.ini, values, &mut text);
@@ -491,14 +495,17 @@ impl Measure {
                 text = next_text;
                 (value, total)
             }
-            Source::WindowMessage(window) => window.read(frame.allow_launch, &mut text)?,
+            Source::WindowMessage(window) => {
+                window.read(frame.permissions.allow_launch, &mut text)?
+            }
             Source::Ping(ping) => {
                 ping.tick();
                 (ping.value, 1.)
             }
             Source::PerfMon(perfmon) => perfmon.read()?,
             Source::NowPlaying(nowplaying) => {
-                let (value, total) = nowplaying.read(frame.now, frame.allow_web, &mut text)?;
+                let (value, total) =
+                    nowplaying.read(frame.now, frame.permissions.allow_web, &mut text)?;
                 (value, total)
             }
             Source::Itunes(itunes) => (itunes.read(frame.ini, &mut text)?, 1.),
@@ -729,9 +736,7 @@ pub(crate) fn preview_update(
         locale: clock.locale,
         counter,
         sample: Sample::default(),
-        allow_writes: false,
-        allow_web: false,
-        allow_launch: false,
+        permissions: Default::default(),
     };
     let reading = measure.read(&mut frame, values, custom)?;
     Ok(Some((name.to_ascii_lowercase(), reading)))

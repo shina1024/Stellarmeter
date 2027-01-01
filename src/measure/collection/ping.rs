@@ -12,8 +12,8 @@ fn enabled(section: &Section) -> bool {
 }
 
 impl Measures {
-    pub fn pings(&self, allow_web: bool) -> Vec<(String, Arc<PingJob>)> {
-        if !allow_web {
+    pub fn pings(&self) -> Vec<(String, Arc<PingJob>)> {
+        if !self.permissions.allow_web {
             return Vec::new();
         }
         self.entries

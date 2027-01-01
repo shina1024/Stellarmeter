@@ -17,11 +17,11 @@ pub struct Initialized {
 impl Measures {
     #[cfg(test)]
     pub fn allow_scripts(&mut self, allow: bool) {
-        self.scripts = allow;
+        self.permissions.allow_script = allow;
     }
 
     pub(crate) fn warn_disabled_scripts(&self) {
-        if !self.scripts
+        if !self.permissions.allow_script
             && self
                 .entries
                 .iter()
@@ -49,7 +49,7 @@ impl Measures {
         clock: Clock,
         text_measure: Option<&crate::measure::TextMeasure<'_>>,
     ) -> Result<Option<Initialized>> {
-        if !self.scripts {
+        if !self.permissions.allow_script {
             return Ok(None);
         }
         let mut index = start;
@@ -68,8 +68,8 @@ impl Measures {
                 ini,
                 &self.values,
                 ScriptAccess {
-                    scripts: self.scripts,
-                    allow_writes: self.allow_writes,
+                    scripts: self.permissions.allow_script,
+                    allow_writes: self.permissions.allow_write,
                     text_measure,
                 },
                 &*before,
@@ -82,7 +82,7 @@ impl Measures {
                 caller: &section.name,
                 values: &self.values,
                 custom: Some(&resolver),
-                allow_writes: self.allow_writes,
+                allow_writes: self.permissions.allow_write,
                 clock: Some(clock),
                 counter: self.counter,
                 measure: text_measure,
@@ -125,8 +125,8 @@ impl Measures {
             ini,
             &self.values,
             ScriptAccess {
-                scripts: self.scripts,
-                allow_writes: self.allow_writes,
+                scripts: self.permissions.allow_script,
+                allow_writes: self.permissions.allow_write,
                 text_measure,
             },
             before,
@@ -139,7 +139,7 @@ impl Measures {
             caller: &section.name,
             values: &self.values,
             custom: Some(&resolver),
-            allow_writes: self.allow_writes,
+            allow_writes: self.permissions.allow_write,
             clock: Some(clock),
             counter: self.counter,
             measure: text_measure,

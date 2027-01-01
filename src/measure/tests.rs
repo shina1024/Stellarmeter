@@ -664,9 +664,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
         locale: Locale::en_US,
         counter: 0,
         sample: Sample::default(),
-        allow_writes: false,
-        allow_web: false,
-        allow_launch: false,
+        permissions: Default::default(),
     };
     for (free, expected) in [(75, 0.25), (50, 0.25), (25, 0.75)] {
         frame.sample = Sample {
@@ -703,9 +701,7 @@ fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
             }),
             ..Default::default()
         },
-        allow_writes: false,
-        allow_web: false,
-        allow_launch: false,
+        permissions: Default::default(),
     };
     for (kind, total, expected) in [
         ("PhysicalMemory", false, (25., 100.)),
@@ -814,8 +810,10 @@ StringIndex=2
     let mut live = Measures::parse(&ini)?;
     old.update(&ini, clock, None)?;
     live.update(&ini, clock, None)?;
-    let (_, stale) = old.requests(true).pop().unwrap();
-    let (_, current) = live.requests(true).pop().unwrap();
+    old.permissions.allow_web = true;
+    let (_, stale) = old.requests().pop().unwrap();
+    live.permissions.allow_web = true;
+    let (_, current) = live.requests().pop().unwrap();
     let parts = web::Response::Captures(vec!["City:15".into(), "City".into(), "15".into()]);
     assert!(
         live.receive(&ini, "source", &stale, Some(&parts))?
@@ -865,7 +863,8 @@ OnDownloadErrorAction=[!SetVariable ChildFailed 1]
     };
     let mut measures = Measures::parse(&ini)?;
     measures.update(&ini, clock, None)?;
-    let (name, parent_job) = measures.requests(false).pop().unwrap();
+    measures.permissions.allow_web = false;
+    let (name, parent_job) = measures.requests().pop().unwrap();
     assert_eq!(name, "parent");
     let response = parent_job.fetch()?;
     let updates = measures.receive(&ini, "parent", &parent_job, Some(&response))?;
@@ -874,7 +873,8 @@ OnDownloadErrorAction=[!SetVariable ChildFailed 1]
     }));
     assert_eq!(measures.values["image"].text.as_deref(), Some(""));
 
-    let (name, child_job) = measures.requests(false).pop().unwrap();
+    measures.permissions.allow_web = false;
+    let (name, child_job) = measures.requests().pop().unwrap();
     assert_eq!(name, "image");
     assert!(child_job.is_download());
     let permissions = stellarmeter_policy::Permissions {
@@ -1326,8 +1326,10 @@ DestAddress=127.0.0.1
         locale: Locale::en_US,
     };
     measures.update(&ini, clock, None)?;
-    assert!(measures.pings(false).is_empty());
-    let jobs = measures.pings(true);
+    measures.permissions.allow_web = false;
+    assert!(measures.pings().is_empty());
+    measures.permissions.allow_web = true;
+    let jobs = measures.pings();
     assert_eq!(jobs.len(), 2);
     let (name, job) = jobs.into_iter().find(|(name, _)| name == "probe").unwrap();
     let updates = measures.receive_ping(
@@ -1653,9 +1655,9 @@ Program=
     let updates = measures.run_command(&ini, "runner", "Run")?.unwrap();
     assert_eq!(measures.values["runner"].value, 103.);
     assert_eq!(updates.len(), 1);
-    assert!(measures.runs(true).is_empty());
+    assert!(measures.runs().is_empty());
 
-    measures.allow_launch = true;
+    measures.permissions.allow_launch = true;
     measures.run_command(&ini, "runner", "Close")?;
     assert_eq!(measures.values["runner"].value, 102.);
     measures.run_command(&ini, "runner", "Kill")?;
@@ -1668,7 +1670,7 @@ Program=
     measures.run_command(&ini, "runner", "Run")?;
     assert_eq!(measures.values["runner"].value, 101.);
 
-    let (name, job) = measures.runs(true).pop().unwrap();
+    let (name, job) = measures.runs().pop().unwrap();
     assert_eq!(name, "runner");
     let result = job.run();
     assert_eq!(result.value, 1.);
@@ -1732,7 +1734,7 @@ StartInFolder=sub
     )?;
     let ini = Ini::load(&path, None)?;
     let mut measures = Measures::parse(&ini)?;
-    measures.allow_launch = true;
+    measures.permissions.allow_launch = true;
     measures.update(
         &ini,
         Clock {
@@ -1744,7 +1746,7 @@ StartInFolder=sub
     for name in ["runner", "utf8", "ansi", "folder"] {
         measures.run_command(&ini, name, "Run")?;
         let (_, job) = measures
-            .runs(true)
+            .runs()
             .into_iter()
             .find(|(n, _)| n == name)
             .unwrap();
@@ -1792,7 +1794,7 @@ OutputType=ANSI
 ",
     )?;
     let mut measures = Measures::parse(&ini)?;
-    measures.allow_launch = true;
+    measures.permissions.allow_launch = true;
     measures.update(
         &ini,
         Clock {
@@ -1803,7 +1805,7 @@ OutputType=ANSI
     )?;
 
     measures.run_command(&ini, "runner", "Run")?;
-    let (_, job) = measures.runs(true).pop().unwrap();
+    let (_, job) = measures.runs().pop().unwrap();
     let start = std::time::Instant::now();
     let result = job.run();
     assert_eq!(result.value, 1.);
@@ -1817,7 +1819,7 @@ OutputType=ANSI
 
     measures.run_command(&ini, "killed", "Run")?;
     let (_, job) = measures
-        .runs(true)
+        .runs()
         .into_iter()
         .find(|(name, _)| name == "killed")
         .unwrap();

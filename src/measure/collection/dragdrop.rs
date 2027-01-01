@@ -159,7 +159,7 @@ impl Measures {
             if paths.is_empty() {
                 continue;
             }
-            if dragdrop.modifies_files() && !self.allow_writes {
+            if dragdrop.modifies_files() && !self.permissions.allow_write {
                 eprintln!("DragDrop blocked. Enable --allow-write for trusted skins.");
                 continue;
             }

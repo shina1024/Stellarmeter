@@ -38,7 +38,7 @@ impl Measures {
         Ok(Vec::new())
     }
     fn nowplaying_command(&mut self, name: &str, action: &str) -> Result<bool> {
-        let allow_launch = self.allow_launch;
+        let allow_launch = self.permissions.allow_launch;
         let Some((_, measure)) = self
             .entries
             .iter_mut()
@@ -47,11 +47,11 @@ impl Measures {
             return Ok(false);
         };
         if let Source::Gpmdp(player) = &mut measure.source {
-            player.command(action, self.allow_web)?;
+            player.command(action, self.permissions.allow_web)?;
             return Ok(true);
         }
         if let Source::WebNowPlaying(player) = &mut measure.source {
-            player.command(action, self.allow_web)?;
+            player.command(action, self.permissions.allow_web)?;
             return Ok(true);
         }
         if let Source::Itunes(itunes) = &mut measure.source {
@@ -67,7 +67,7 @@ impl Measures {
     }
 
     fn nowplaying_bang_command(&mut self, name: &str, action: &str) -> Result<bool> {
-        let allow_launch = self.allow_launch;
+        let allow_launch = self.permissions.allow_launch;
         let Some((_, measure)) = self
             .entries
             .iter_mut()

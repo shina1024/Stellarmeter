@@ -81,7 +81,8 @@ impl Measures {
                 continue;
             };
             let mut text = None;
-            let (raw, total) = player.read_snapshot(snapshot.clone(), self.allow_web, &mut text)?;
+            let (raw, total) =
+                player.read_snapshot(snapshot.clone(), self.permissions.allow_web, &mut text)?;
             let track_changed = player.take_track_changed();
             let next = measure.reading(raw, total, text)?;
             let name = section.name.clone();

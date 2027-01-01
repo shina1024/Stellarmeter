@@ -1236,19 +1236,19 @@ Text=[Runner]
 "#,
     )?;
     let mut skin = Skin::from_ini(ini, Path::new("."))?;
-    skin.measures.allow_launch = true;
+    skin.measures.permissions.allow_launch = true;
     skin.tick(morning())?;
     assert_eq!(skin.measures.values["runner"].value, -1.);
     let effects = skin.execute("!RunCommand:Run Runner", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 0.);
     assert!(effects.redraw);
-    assert_eq!(skin.measures.runs(true).len(), 1);
+    assert_eq!(skin.measures.runs().len(), 1);
     skin.execute("!CommandMeasure Runner \"Run\"", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 101.);
     skin.execute("!CommandMeasure Runner \" Run\"", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 100.);
     skin.measures.stop_runs();
-    assert!(skin.measures.runs(true).is_empty());
+    assert!(skin.measures.runs().is_empty());
     skin.execute("!CommandMeasure Runner \"Close\"", "runner", morning())?;
     assert_eq!(skin.measures.values["runner"].value, 102.);
 

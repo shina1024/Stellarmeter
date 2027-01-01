@@ -17,7 +17,7 @@ fn action<'a>(section: &'a Section, key: &str) -> Option<&'a String> {
 }
 
 impl Measures {
-    pub fn requests(&mut self, allow_web: bool) -> Vec<(String, Arc<Request>)> {
+    pub fn requests(&mut self) -> Vec<(String, Arc<Request>)> {
         self.entries
             .iter_mut()
             .filter(|(section, _)| enabled(section))
@@ -25,7 +25,7 @@ impl Measures {
                 let Source::Web(web) = &mut measure.source else {
                     return None;
                 };
-                web.take_request(allow_web)
+                web.take_request(self.permissions.allow_web)
                     .map(|job| (section.name.clone(), job))
             })
             .collect()

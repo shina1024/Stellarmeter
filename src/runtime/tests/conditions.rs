@@ -592,7 +592,8 @@ H=20
     )?;
     skin.tick(morning())?;
     assert_eq!(layer(&skin, "result").text, "Pending");
-    let (_, job) = skin.measures.requests(true).pop().unwrap();
+    skin.measures.permissions.allow_web = true;
+    let (_, job) = skin.measures.requests().pop().unwrap();
     let response = crate::measure::Response::Captures(vec!["42".into()]);
     let received = skin
         .measures

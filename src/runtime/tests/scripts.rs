@@ -545,7 +545,7 @@ function Update() return 0 end
     let state = dir.path().join("state.inc");
     fs::write(&state, "[Variables]\r\nWritten=before\r\n")?;
     skin.measures.allow_scripts(true);
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     let effects = skin.tick(morning())?;
     assert_eq!(skin.ini.variable("sawimmediate"), Some("true"));
     let written = fs::read_to_string(&state)?;
@@ -2252,7 +2252,7 @@ end
     assert_eq!(skin.measures.values["enginename"].value, 0.);
     assert!(dir.path().join("source.txt").exists());
     assert!(!dir.path().join("target.txt").exists());
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.tick(morning())?;
     assert_eq!(skin.measures.values["enginename"].value, 1.);
     assert_eq!(fs::read_to_string(dir.path().join("target.txt"))?, "source");
@@ -2310,7 +2310,7 @@ end
     skin.tick(morning())?;
     assert_eq!(skin.ini.variable("binaryread"), Some("ok"));
     assert!(!resources.join("copy.inc").exists());
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.ini
         .section_mut("variables")
         .insert("writeenabled".into(), "1".into());
@@ -2370,7 +2370,7 @@ end
     assert_eq!(skin.ini.variable("readsuccess"), Some("1"));
     assert!(!resources.join("denied.txt").exists());
     assert_eq!(fs::read_to_string(&path)?, "  -1.25e2,first\r\nnext");
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.ini
         .section_mut("variables")
         .insert("writeenabled".into(), "1".into());
@@ -2399,7 +2399,7 @@ end
     let path = dir.path().join("@Resources/local.txt");
     fs::write(&path, &bytes)?;
     skin.measures.allow_scripts(true);
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.tick(morning())?;
     assert_eq!(skin.measures.values["enginename"].value, bytes.len() as f64);
     assert_eq!(fs::read(path)?, [bytes, vec![b'x']].concat());
@@ -2503,7 +2503,7 @@ end
     assert!(!resources.join("utf8.txt").exists());
     assert!(!foreign.path().join("outside.txt.new").exists());
 
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.ini
         .section_mut("variables")
         .insert("writeenabled".into(), "1".into());

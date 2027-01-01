@@ -13,7 +13,7 @@ impl Measures {
         name: &str,
         action: &str,
     ) -> Result<Option<Vec<MeasureUpdate>>> {
-        let allow_launch = self.allow_launch;
+        let allow_launch = self.permissions.allow_launch;
         let Some((_, measure)) = self.entries.iter_mut().find(|(s, _)| s.name == name) else {
             return Ok(None);
         };
@@ -73,8 +73,8 @@ impl Measures {
         }]))
     }
 
-    pub fn runs(&self, allow_launch: bool) -> Vec<(String, Arc<RunJob>)> {
-        if !allow_launch {
+    pub fn runs(&self) -> Vec<(String, Arc<RunJob>)> {
+        if !self.permissions.allow_launch {
             return Vec::new();
         }
         self.entries

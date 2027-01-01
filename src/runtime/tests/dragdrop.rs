@@ -296,7 +296,7 @@ H=20
     assert_eq!(skin.ini.variable("dropped"), None);
     assert_eq!(skin.measures.values["drop"].text.as_deref(), Some(""));
 
-    skin.measures.allow_writes = true;
+    skin.measures.permissions.allow_write = true;
     skin.dragdrop_drop(&paths, [1., 1.], [2, 2], morning())?;
     let copied = skin_dir.join("Destination/source.txt");
     assert_eq!(std::fs::read(&copied)?, b"payload");
