@@ -2,6 +2,7 @@ use super::pdh::{self, Query};
 use crate::ini::Options;
 use anyhow::Result;
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -16,19 +17,117 @@ struct ProcessSample {
     delta: u64,
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct ProcessId {
+    pid: u32,
+    started: i64,
+}
+
 struct ProcessValue {
+    id: ProcessId,
     name: String,
-    old_value: u64,
-    new_value: u64,
-    found: bool,
+    ticks: u64,
+}
+
+struct Counters {
+    query: Query,
+    cpu: PDH_HCOUNTER,
+    pid: PDH_HCOUNTER,
+    elapsed: PDH_HCOUNTER,
+}
+
+impl Counters {
+    fn open() -> Option<Self> {
+        let query = pdh::open()?;
+        let add = |name| pdh::add_english_counter(query.0, "Process", name, Some("*"));
+        Some(Self {
+            cpu: add("% Processor Time")?,
+            pid: add("ID Process")?,
+            elapsed: add("Elapsed Time")?,
+            query,
+        })
+    }
+
+    fn collect(&mut self) -> Option<Vec<ProcessValue>> {
+        let query = &self.query;
+        // SAFETY: query is an open PDH query owned by this collector.
+        if unsafe { PdhCollectQueryData(query.0) } != 0 {
+            return None;
+        }
+        let cpu = pdh::raw_array_items(self.cpu)?;
+        let ids = pdh::raw_array_items(self.pid)?;
+        let starts = pdh::raw_array_items(self.elapsed)?;
+        Some(
+            cpu.into_iter()
+                .zip(ids)
+                .zip(starts)
+                .filter_map(|((cpu, pid), start)| {
+                    if cpu.name.eq_ignore_ascii_case("_Total")
+                        || cpu.name != pid.name
+                        || cpu.name != start.name
+                        || !pdh::valid_status(cpu.status)
+                        || !pdh::valid_status(pid.status)
+                        || !pdh::valid_status(start.status)
+                    {
+                        return None;
+                    }
+                    Some(ProcessValue {
+                        id: ProcessId {
+                            pid: pid.raw_value.try_into().ok()?,
+                            started: start.raw_value,
+                        },
+                        name: cpu.name,
+                        ticks: cpu.raw_value.try_into().ok()?,
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+#[derive(Default)]
+struct History {
+    previous: HashMap<ProcessId, u64>,
+    samples: Arc<Vec<ProcessSample>>,
+    last_collect: Option<Instant>,
+}
+
+impl History {
+    fn sample(
+        &mut self,
+        now: Instant,
+        collect: impl FnOnce() -> Option<Vec<ProcessValue>>,
+    ) -> Arc<Vec<ProcessSample>> {
+        if self
+            .last_collect
+            .is_some_and(|last| now.duration_since(last) < UPDATE_RATE)
+        {
+            return self.samples.clone();
+        }
+        let items = collect().unwrap_or_default();
+        let mut current = HashMap::with_capacity(items.len());
+        let mut samples = Vec::with_capacity(items.len());
+        for item in items {
+            let delta = self
+                .previous
+                .get(&item.id)
+                .map_or(0, |old| item.ticks.saturating_sub(*old));
+            current.insert(item.id, item.ticks);
+            samples.push(ProcessSample {
+                name: item.name,
+                delta,
+            });
+        }
+        self.previous = current;
+        self.samples = Arc::new(samples);
+        self.last_collect = Some(now);
+        self.samples.clone()
+    }
 }
 
 struct ProcessCollector {
-    query: Option<Query>,
-    counter: PDH_HCOUNTER,
-    processes: Vec<ProcessValue>,
-    samples: Arc<Vec<ProcessSample>>,
-    last_collect: Option<Instant>,
+    counters: Option<Counters>,
+    history: History,
 }
 
 // SAFETY: the PDH handles are only accessed while the collector's Mutex is held.
@@ -36,82 +135,15 @@ unsafe impl Send for ProcessCollector {}
 
 impl ProcessCollector {
     fn new() -> Self {
-        let mut collector = Self {
-            query: None,
-            counter: PDH_HCOUNTER::default(),
-            processes: Vec::new(),
-            samples: Arc::new(Vec::new()),
-            last_collect: None,
-        };
-        if let Some(query) = pdh::open()
-            && let Some(counter) =
-                pdh::add_english_counter(query.0, "Process", "% Processor Time", Some("*"))
-        {
-            collector.query = Some(query);
-            collector.counter = counter;
+        Self {
+            counters: Counters::open(),
+            history: History::default(),
         }
-        collector
     }
 
     fn sample(&mut self) -> Arc<Vec<ProcessSample>> {
-        let now = Instant::now();
-        if self
-            .last_collect
-            .is_none_or(|last| now.duration_since(last) >= UPDATE_RATE)
-        {
-            self.collect();
-            self.last_collect = Some(now);
-        }
-        Arc::clone(&self.samples)
-    }
-
-    fn collect(&mut self) {
-        let Some(query) = &self.query else {
-            self.samples = Arc::new(Vec::new());
-            return;
-        };
-        // SAFETY: query is an open PDH query owned by this collector.
-        if unsafe { PdhCollectQueryData(query.0) } != 0 {
-            self.samples = Arc::new(Vec::new());
-            return;
-        }
-        let Some(items) = pdh::raw_array(self.counter) else {
-            self.samples = Arc::new(Vec::new());
-            return;
-        };
-        let mut processes = Vec::with_capacity(items.len());
-        for (name, new_value) in items {
-            if name.eq_ignore_ascii_case("_Total") {
-                continue;
-            }
-            let mut old_value = 0;
-            for previous in &mut self.processes {
-                if !previous.found && previous.name.eq_ignore_ascii_case(&name) {
-                    old_value = previous.new_value;
-                    previous.found = true;
-                    break;
-                }
-            }
-            processes.push(ProcessValue {
-                name,
-                old_value,
-                new_value,
-                found: false,
-            });
-        }
-        let samples = processes
-            .iter()
-            .map(|process| ProcessSample {
-                name: process.name.clone(),
-                delta: if process.old_value != 0 {
-                    process.new_value.wrapping_sub(process.old_value)
-                } else {
-                    0
-                },
-            })
-            .collect();
-        self.processes = processes;
-        self.samples = Arc::new(samples);
+        self.history
+            .sample(Instant::now(), || self.counters.as_mut()?.collect())
     }
 }
 
@@ -140,7 +172,11 @@ impl AdvancedCPU {
     }
 
     pub fn read(&mut self) -> (f64, f64, Option<String>) {
-        let samples = collector()
+        self.read_from(collector())
+    }
+
+    fn read_from(&mut self, source: &Mutex<ProcessCollector>) -> (f64, f64, Option<String>) {
+        let samples = source
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .sample();
@@ -269,14 +305,67 @@ mod tests {
         assert_eq!(cpu.select(&idle), (0, Some("chrome".into())));
     }
 
+    fn value(pid: u32, started: i64, ticks: u64) -> ProcessValue {
+        ProcessValue {
+            id: ProcessId { pid, started },
+            name: "worker".into(),
+            ticks,
+        }
+    }
+
+    #[test]
+    fn advanced_cpu_tracks_reordered_processes_and_resets_reused_pids() {
+        let mut history = History::default();
+        let start = Instant::now();
+        let first = history.sample(start, || Some(vec![value(1, 10, 900), value(2, 20, 0)]));
+        assert!(first.iter().all(|s| s.delta == 0));
+        let cached = history.sample(start + UPDATE_RATE - Duration::from_nanos(1), || {
+            panic!("early collection")
+        });
+        assert!(Arc::ptr_eq(&first, &cached));
+        let second = history.sample(start + UPDATE_RATE, || {
+            Some(vec![value(2, 20, 5), value(1, 10, 910)])
+        });
+        assert_eq!(second[0].delta, 5);
+        assert_eq!(second[1].delta, 10);
+        let reset = history.sample(start + UPDATE_RATE * 2, || {
+            Some(vec![value(2, 30, 100), value(1, 10, 3)])
+        });
+        assert!(reset.iter().all(|s| s.delta == 0));
+        let next = history.sample(start + UPDATE_RATE * 3, || Some(vec![value(1, 10, 7)]));
+        assert_eq!(next[0].delta, 4);
+        assert_eq!(history.previous.len(), 1);
+        assert!(history.sample(start + UPDATE_RATE * 4, || None).is_empty());
+        let recovered = history.sample(start + UPDATE_RATE * 5, || Some(vec![value(1, 10, 1000)]));
+        assert_eq!(recovered[0].delta, 0);
+    }
+
     #[test]
     fn advanced_cpu_reads_real_process_time_after_the_sampling_interval() {
         let mut cpu = AdvancedCPU::parse(&Options::new()).unwrap();
-        let (first, max, _) = cpu.read();
+        let local = Mutex::new(ProcessCollector::new());
+        let (first, max, _) = cpu.read_from(&local);
         assert_eq!(first, 0.);
         assert_eq!(max, MAX_VALUE);
-        std::thread::sleep(Duration::from_millis(550));
-        let (second, _, _) = cpu.read();
+        let current = || {
+            local
+                .lock()
+                .unwrap()
+                .history
+                .previous
+                .keys()
+                .find(|id| id.pid == std::process::id())
+                .copied()
+                .expect("current process in PDH snapshot")
+        };
+        let id = current();
+        assert!(id.started > 0);
+        std::thread::sleep(UPDATE_RATE);
+        let (second, _, _) = cpu.read_from(&local);
+        assert!(
+            id == current(),
+            "start counter changed for a running process"
+        );
         assert!(second > 0., "process CPU delta was {second}");
     }
 }
