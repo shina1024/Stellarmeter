@@ -46,6 +46,7 @@ pub(super) enum PluginHandle {
 }
 
 pub struct Measures {
+    pub(crate) services: crate::measure::RuntimeServices,
     entries: Vec<(Section, Measure)>,
     plugins: HashMap<String, PluginHandle>,
     pub(crate) permissions: Permissions,
@@ -116,6 +117,7 @@ impl Measures {
             .map(|(name, _)| (name.clone(), Reading::default()))
             .collect();
         Self {
+            services: Default::default(),
             entries: Vec::new(),
             plugins,
             permissions,
@@ -261,6 +263,7 @@ impl Measures {
         let parents = self.nowplaying_parents();
         for (_, measure) in &mut self.entries {
             if let Source::NowPlaying(nowplaying) = &mut measure.source {
+                nowplaying.service = self.services.media.clone();
                 nowplaying.resolve_parent(&parents);
             }
         }
@@ -619,6 +622,7 @@ impl Measures {
         self.resolve_nowplaying_parents();
         let mut parents = self.nowplaying_parents();
         let mut frame = Frame {
+            services: &self.services,
             displays: &ini.displays,
             ini,
             now: pass.clock.now,
@@ -709,6 +713,7 @@ impl Measures {
                     } else {
                         parents.remove(&key);
                     }
+                    next.service = self.services.media.clone();
                     next.resolve_parent(&parents);
                 } else {
                     parents.remove(&key);

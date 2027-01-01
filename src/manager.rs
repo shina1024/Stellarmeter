@@ -521,6 +521,7 @@ impl Manager {
             .permissions
             .for_mode(stellarmeter_policy::ExecutionMode::Preview);
         let result = Widget::load(entry.path.clone(), flags).and_then(|mut widget| {
+            widget.skin.measures.services = cx.global::<crate::measure::RuntimeServices>().clone();
             widget.finish_loading()?;
             crate::fonts::load(&mut widget.skin, cx);
             render_preview(&mut widget, window, cx)?;

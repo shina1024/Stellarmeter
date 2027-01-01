@@ -124,11 +124,14 @@ impl Slot {
     }
 }
 
-thread_local! {
-    static WORKERS: RefCell<HashMap<PlayerKind, Slot>> = RefCell::default();
-}
+#[derive(Default)]
+pub(crate) struct Workers(RefCell<HashMap<PlayerKind, Slot>>);
 
-fn submit<T>(kind: PlayerKind, action: impl FnOnce(&mut Worker) -> Result<T>) -> Result<T> {
+fn submit<T>(
+    pool: &Workers,
+    kind: PlayerKind,
+    action: impl FnOnce(&mut Worker) -> Result<T>,
+) -> Result<T> {
     match kind {
         PlayerKind::Cad | PlayerKind::Foobar2000 => {
             ensure_cad_window().context("CAD notification window")?;
@@ -138,19 +141,20 @@ fn submit<T>(kind: PlayerKind, action: impl FnOnce(&mut Worker) -> Result<T>) ->
         }
         _ => {}
     }
-    WORKERS.with_borrow_mut(|workers| {
-        let key = if kind == PlayerKind::Foobar2000 {
-            PlayerKind::Cad
-        } else {
-            kind
-        };
-        action(workers.entry(key).or_default().worker(key)?)
-    })
+    let workers = &mut *pool.0.borrow_mut();
+    let key = if kind == PlayerKind::Foobar2000 {
+        PlayerKind::Cad
+    } else {
+        kind
+    };
+    action(workers.entry(key).or_default().worker(key)?)
 }
 
 impl MediaJob {
-    pub fn start(&self) -> Result<Shared<Ticket>> {
-        submit(self.kind, |worker| worker.read(self.cover))
+    pub fn start(&self, services: &crate::measure::RuntimeServices) -> Result<Shared<Ticket>> {
+        submit(&services.media.workers, self.kind, |worker| {
+            worker.read(self.cover)
+        })
     }
 
     pub async fn wait(ticket: Shared<Ticket>, executor: &gpui::BackgroundExecutor) -> MediaResult {
@@ -165,12 +169,13 @@ impl MediaJob {
 }
 
 pub(super) fn control(
+    pool: &Workers,
     kind: PlayerKind,
     command: Command,
     path: Option<PathBuf>,
     allow_launch: bool,
 ) -> Result<()> {
-    submit(kind, |worker| {
+    submit(pool, kind, |worker| {
         worker.send(Request::Control {
             command,
             path,

@@ -658,6 +658,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
     let mut schedule = Schedule::parse_with_default(&opts, 1)?;
     let mut reading = Reading::default();
     let mut frame = Frame {
+        services: &Default::default(),
         displays: &Default::default(),
         ini: &Ini::default(),
         now: Local::now(),
@@ -686,6 +687,7 @@ fn memory_holds_value_between_scheduled_samples() -> Result<()> {
 #[test]
 fn memory_measures_report_used_total_and_combined_values() -> Result<()> {
     let mut frame = Frame {
+        services: &Default::default(),
         displays: &Default::default(),
         ini: &Ini::default(),
         now: Local::now(),
@@ -1417,6 +1419,23 @@ DynamicVariables=1
     measures.update(&ini, clock, None)?;
     assert!(measures.values["counter"].value > 0.);
     Ok(())
+}
+
+#[test]
+fn runtime_services_share_only_within_the_same_session() {
+    use std::rc::Rc;
+    let live = RuntimeServices::default();
+    let reload = live.clone();
+    let check = RuntimeServices::default();
+    assert!(Rc::ptr_eq(&live.cpu, &reload.cpu));
+    assert!(Rc::ptr_eq(&live.usage, &reload.usage));
+    assert!(Rc::ptr_eq(&live.media, &reload.media));
+    assert!(!Rc::ptr_eq(&live.cpu, &check.cpu));
+    assert!(!Rc::ptr_eq(&live.usage, &check.usage));
+    assert!(!Rc::ptr_eq(&live.media, &check.media));
+    let owner = Rc::downgrade(&live.media);
+    drop((live, reload));
+    assert!(owner.upgrade().is_none());
 }
 
 #[test]

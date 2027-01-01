@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 struct Opening(std::collections::HashSet<PathBuf>);
 
 impl Global for Opening {}
+impl Global for crate::measure::RuntimeServices {}
 
 fn pending(cx: &App) -> bool {
     !cx.global::<Opening>().0.is_empty()
@@ -29,6 +30,7 @@ pub(crate) fn quit_if_idle(cx: &mut App) {
 }
 
 pub fn install(cx: &mut App, flags: Flags) {
+    cx.set_global(crate::measure::RuntimeServices::default());
     cx.set_quit_mode(QuitMode::Explicit);
     crate::config::refresh_runtime_settings();
     crate::language::refresh();
@@ -415,6 +417,7 @@ impl Widget {
         if !cx.global_mut::<Opening>().0.insert(path.clone()) {
             return;
         }
+        self.skin.measures.services = cx.global::<crate::measure::RuntimeServices>().clone();
         self.skin.ini.set_zoom_factor(self.presentation.zoom);
         crate::fonts::load(&mut self.skin, cx);
         let bounds = Bounds::new(origin, self.window_size());

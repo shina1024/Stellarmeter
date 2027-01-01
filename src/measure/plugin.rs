@@ -139,20 +139,18 @@ thread_local! {
 }
 
 #[cfg(test)]
-static TEST_PLUGIN_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+thread_local! {
+    static TEST_PLUGIN_DIR: RefCell<Option<PathBuf>> = const {RefCell::new(None)};
+}
 
 #[cfg(test)]
-pub(crate) fn set_test_plugin_dir(path: PathBuf) {
-    let slot = TEST_PLUGIN_DIR.get_or_init(|| Mutex::new(None));
-    *slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(path);
+fn set_test_plugin_dir(path: PathBuf) {
+    TEST_PLUGIN_DIR.set(Some(path));
 }
 
 #[cfg(test)]
 fn add_test_plugin_dir(dirs: &mut Vec<PathBuf>) {
-    if let Some(path) = TEST_PLUGIN_DIR
-        .get()
-        .and_then(|value| value.lock().ok()?.clone())
-    {
+    if let Some(path) = TEST_PLUGIN_DIR.with_borrow(Clone::clone) {
         dirs.insert(0, path);
     }
 }

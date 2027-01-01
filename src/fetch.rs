@@ -137,7 +137,7 @@ impl Widget {
         ready: fn(&mut T, Scanned, &mut Window, &mut Context<T>),
     ) {
         for job in self.skin.measures.media_jobs() {
-            let receiver = job.start();
+            let receiver = job.start(&self.skin.measures.services);
             cx.spawn_in(window, async move |this, cx| {
                 let result = match receiver {
                     Err(error) => Err(error),

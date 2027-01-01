@@ -2,9 +2,10 @@ use super::pdh::{self, Query, RawItem};
 use crate::ini::Options;
 use anyhow::Result;
 use std::{
+    cell::RefCell,
     collections::HashMap,
     mem::size_of,
-    sync::{Arc, Mutex, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows::Win32::{
@@ -107,9 +108,6 @@ struct CachedCounter {
     last_collect: Option<Instant>,
 }
 
-// SAFETY: PDH handles are only used while the cache Mutex is held.
-unsafe impl Send for CachedCounter {}
-
 impl CachedCounter {
     fn new(category: &str, counter: &str) -> Self {
         let mut cached = Self {
@@ -170,29 +168,24 @@ impl CachedCounter {
     }
 }
 
-struct Cache(HashMap<CounterKey, CachedCounter>);
-
-// SAFETY: all PDH handles inside the cache are only accessed under its Mutex.
-unsafe impl Send for Cache {}
-
-fn cache() -> &'static Mutex<Cache> {
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Cache(HashMap::new())))
+#[derive(Default)]
+pub(super) struct Cache {
+    counters: RefCell<HashMap<CounterKey, CachedCounter>>,
+    names: RefCell<(Option<Instant>, ProcessNames)>,
 }
 
-fn get_snapshot(category: &str, counter: &str) -> Arc<Snapshot> {
-    let key = CounterKey {
-        category: category.to_owned(),
-        counter: counter.to_owned(),
-    };
-    let mut guard = cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = guard
-        .0
-        .entry(key)
-        .or_insert_with(|| CachedCounter::new(category, counter));
-    entry.snapshot(category, counter)
+impl Cache {
+    fn get_snapshot(&self, category: &str, counter: &str) -> Arc<Snapshot> {
+        let key = CounterKey {
+            category: category.to_owned(),
+            counter: counter.to_owned(),
+        };
+        let mut guard = self.counters.borrow_mut();
+        let entry = guard
+            .entry(key)
+            .or_insert_with(|| CachedCounter::new(category, counter));
+        entry.snapshot(category, counter)
+    }
 }
 
 fn open_counter(category: &str, counter: &str) -> Option<(Query, PDH_HCOUNTER)> {
@@ -248,14 +241,8 @@ impl Drop for ProcessHandle {
 }
 
 type ProcessNames = Arc<HashMap<u32, String>>;
-type ProcessNameCache = Mutex<(Option<Instant>, ProcessNames)>;
-
-fn process_names() -> ProcessNames {
-    static NAMES: OnceLock<ProcessNameCache> = OnceLock::new();
-    let mut guard = NAMES
-        .get_or_init(|| Mutex::new((None, Arc::new(HashMap::new()))))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+fn process_names(cache: &Cache) -> ProcessNames {
+    let mut guard = cache.names.borrow_mut();
     let now = Instant::now();
     if guard
         .0
@@ -464,12 +451,12 @@ impl UsageMonitor {
         })
     }
 
-    pub fn read(&mut self) -> (f64, f64, Option<String>) {
+    pub(super) fn read(&mut self, cache: &Cache) -> (f64, f64, Option<String>) {
         if self.config.category.is_empty() || self.config.counter.is_empty() {
             return (0.0, self.config.max_value, None);
         }
-        let snapshot = get_snapshot(&self.config.category, &self.config.counter);
-        let data = build_data(&snapshot, &self.config);
+        let snapshot = cache.get_snapshot(&self.config.category, &self.config.counter);
+        let data = build_data(&snapshot, &self.config, cache);
         let instance = select_instance(&data, &self.config);
         let mut value = instance.value;
         if self.config.raw_value {
@@ -496,8 +483,8 @@ impl UsageMonitor {
     }
 }
 
-fn build_data(snapshot: &Snapshot, config: &Config) -> CounterData {
-    let by_name = build_by_name(snapshot, config);
+fn build_data(snapshot: &Snapshot, config: &Config, cache: &Cache) -> CounterData {
+    let by_name = build_by_name(snapshot, config, cache);
     let total = if !snapshot.has_values {
         Some(0.0)
     } else {
@@ -530,13 +517,17 @@ fn build_data(snapshot: &Snapshot, config: &Config) -> CounterData {
     }
 }
 
-fn build_by_name(snapshot: &Snapshot, config: &Config) -> HashMap<String, CounterInstance> {
+fn build_by_name(
+    snapshot: &Snapshot,
+    config: &Config,
+    cache: &Cache,
+) -> HashMap<String, CounterInstance> {
     let rollup_separator = if config.category.eq_ignore_ascii_case("Process V2") {
         ':'
     } else {
         '#'
     };
-    let pid_names = config.pid_to_name.then(process_names);
+    let pid_names = config.pid_to_name.then(|| process_names(cache));
     let mut by_name: HashMap<String, CounterInstance> = HashMap::new();
     let mut instance_counts: HashMap<String, u32> = HashMap::new();
     for (index, raw) in snapshot.raw.iter().enumerate() {
@@ -776,7 +767,7 @@ mod tests {
         )
         .unwrap()
         .config;
-        let data = build_data(&snapshot(), &config);
+        let data = build_data(&snapshot(), &config, &Cache::default());
         assert_eq!(data.sum, 35.0);
         assert_eq!(data.total, Some(35.0));
         assert_eq!(data.by_usage.len(), 1);
@@ -786,7 +777,7 @@ mod tests {
 
         let mut separate = config.clone();
         separate.rollup = false;
-        let data = build_data(&snapshot(), &separate);
+        let data = build_data(&snapshot(), &separate, &Cache::default());
         assert_eq!(data.by_usage.len(), 3);
         assert_eq!(data.by_usage[0].name, "chrome#1");
         assert_eq!(data.by_usage[0].value, 20.0);
@@ -802,7 +793,7 @@ mod tests {
         )
         .unwrap()
         .config;
-        let data = build_data(&snapshot(), &whitelist);
+        let data = build_data(&snapshot(), &whitelist, &Cache::default());
         assert_eq!(data.by_usage.len(), 1);
         assert_eq!(data.by_usage[0].name, "chrome#1");
     }
@@ -836,7 +827,7 @@ mod tests {
         )
         .unwrap();
         percent.config.category = "Process".into();
-        let data = build_data(&snapshot, &percent.config);
+        let data = build_data(&snapshot, &percent.config, &Cache::default());
         let instance = select_instance(&data, &percent.config);
         assert_eq!(instance.value, 25.0);
         assert_eq!(instance.total, Some(100.0));
@@ -872,7 +863,8 @@ mod tests {
             "UsageMonitor",
         )
         .unwrap();
-        let (value, _, text) = processes.read();
+        let cache = Cache::default();
+        let (value, _, text) = processes.read(&cache);
         assert!(value > 0., "process count was {value}");
         assert_eq!(text.as_deref(), Some("Total"));
 
@@ -885,9 +877,9 @@ mod tests {
             "UsageMonitor",
         )
         .unwrap();
-        idle.read();
+        idle.read(&cache);
         std::thread::sleep(Duration::from_millis(1100));
-        let (value, _, text) = idle.read();
+        let (value, _, text) = idle.read(&cache);
         assert!(value > 0., "idle CPU value was {value}");
         assert_eq!(text.as_deref(), Some("Idle"));
     }

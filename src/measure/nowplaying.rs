@@ -143,13 +143,18 @@ const DISPID_PROPERTYPUT: i32 = -3;
 const LYRICS_URL: &str = "https://www.letras.mus.br/winamp.php?musica=";
 const LYRICS_LIMIT: u64 = 2 * 1024 * 1024;
 
-static SNAPSHOT: OnceLock<Mutex<Option<(Instant, Snapshot)>>> = OnceLock::new();
-static PLAYER_SNAPSHOT: OnceLock<Mutex<HashMap<PlayerKind, (Instant, Snapshot)>>> = OnceLock::new();
+static NOTIFICATION_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static CAD_STATE: OnceLock<Mutex<CadState>> = OnceLock::new();
 static WLM_STATE: OnceLock<Mutex<WlmState>> = OnceLock::new();
-static LYRICS: OnceLock<Mutex<HashMap<String, LyricsEntry>>> = OnceLock::new();
+#[derive(Default)]
+pub(crate) struct MediaService {
+    pub(super) workers: worker::Workers,
+    lyrics: std::sync::Arc<Mutex<HashMap<String, LyricsEntry>>>,
+}
 
 thread_local! {
+    static SNAPSHOT: RefCell<Option<(Instant, Snapshot)>> = const {RefCell::new(None)};
+    static PLAYER_SNAPSHOTS: RefCell<HashMap<PlayerKind, CachedSnapshot>> = RefCell::default();
     static WMP_PLAYER: RefCell<Option<IWMPPlayer4>> = const { RefCell::new(None) };
     static ITUNES_APP: RefCell<Option<IDispatch>> = const { RefCell::new(None) };
 }
@@ -456,6 +461,7 @@ mod worker;
 pub(crate) use worker::{MediaJob, MediaResult};
 
 pub struct NowPlaying {
+    pub(super) service: std::rc::Rc<MediaService>,
     name: String,
     player: Player,
     parent_kind: Option<PlayerKind>,
@@ -497,6 +503,7 @@ impl NowPlaying {
             due: false,
             job: None,
             background: false,
+            service: Default::default(),
         })
     }
 
@@ -661,7 +668,13 @@ impl NowPlaying {
             return Ok(());
         };
         if self.background {
-            return worker::control(player, command, self.player_path.clone(), allow_launch);
+            return worker::control(
+                &self.service.workers,
+                player,
+                command,
+                self.player_path.clone(),
+                allow_launch,
+            );
         }
         Backend::default().execute(player, command, self.player_path.as_deref(), allow_launch)
     }
@@ -913,7 +926,12 @@ impl NowPlaying {
         if !allow_web || snapshot.track_key.is_empty() {
             return String::new();
         }
-        lyrics_for(&snapshot.track_key, &snapshot.title, &snapshot.artist)
+        lyrics_for(
+            &self.service,
+            &snapshot.track_key,
+            &snapshot.title,
+            &snapshot.artist,
+        )
     }
 }
 
@@ -974,18 +992,33 @@ struct AudioTags {
     year: i64,
 }
 
+struct CachedSnapshot {
+    at: Option<Instant>,
+    revision: u64,
+    value: Snapshot,
+}
+
+fn notification_revision(kind: PlayerKind) -> Option<u64> {
+    matches!(
+        kind,
+        PlayerKind::Cad | PlayerKind::Foobar2000 | PlayerKind::Wlm
+    )
+    .then(|| NOTIFICATION_REVISION.load(std::sync::atomic::Ordering::Acquire))
+}
+
 fn player_snapshot(kind: PlayerKind) -> Snapshot {
-    let cache = PLAYER_SNAPSHOT.get_or_init(|| Mutex::new(HashMap::new()));
-    let previous = if let Ok(guard) = cache.lock() {
-        if let Some((at, value)) = guard.get(&kind)
-            && at.elapsed() < SNAPSHOT_TTL
-        {
-            return value.clone();
-        }
-        guard.get(&kind).map(|(_, value)| value.clone())
-    } else {
-        None
-    };
+    let revision = notification_revision(kind).unwrap_or_default();
+    let previous = PLAYER_SNAPSHOTS.with_borrow(|cache| {
+        cache.get(&kind).map(|item| {
+            let fresh =
+                item.revision == revision && item.at.is_some_and(|at| at.elapsed() < SNAPSHOT_TTL);
+            (fresh, item.value.clone())
+        })
+    });
+    if let Some((true, value)) = previous {
+        return value;
+    }
+    let previous = previous.map(|(_, value)| value);
     let next = match kind {
         PlayerKind::Windows => Snapshot::default(),
         PlayerKind::Winamp | PlayerKind::MediaMonkey => {
@@ -997,20 +1030,28 @@ fn player_snapshot(kind: PlayerKind) -> Snapshot {
         PlayerKind::Wmp => wmp_snapshot(),
         PlayerKind::Wlm => wlm_snapshot(),
     };
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(kind, (Instant::now(), next.clone()));
-    }
+    PLAYER_SNAPSHOTS.with_borrow_mut(|cache| {
+        cache.insert(
+            kind,
+            CachedSnapshot {
+                at: Some(Instant::now()),
+                revision,
+                value: next.clone(),
+            },
+        );
+    });
     next
 }
 
 fn invalidate_player_snapshot(kind: PlayerKind) {
-    if let Some(cache) = PLAYER_SNAPSHOT.get()
-        && let Ok(mut guard) = cache.lock()
-        && let Some((at, _)) = guard.get_mut(&kind)
-    {
-        *at = Instant::now()
-            .checked_sub(SNAPSHOT_TTL + Duration::from_millis(1))
-            .unwrap_or_else(Instant::now);
+    if notification_revision(kind).is_some() {
+        NOTIFICATION_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+    } else {
+        PLAYER_SNAPSHOTS.with_borrow_mut(|cache| {
+            if let Some(item) = cache.get_mut(&kind) {
+                item.at = None;
+            }
+        });
     }
 }
 
@@ -3324,8 +3365,8 @@ enum LyricsEntry {
     Failed(Instant),
 }
 
-fn lyrics_for(track_key: &str, title: &str, artist: &str) -> String {
-    let cache = LYRICS.get_or_init(|| Mutex::new(HashMap::new()));
+fn lyrics_for(service: &MediaService, track_key: &str, title: &str, artist: &str) -> String {
+    let cache = service.lyrics.clone();
     let Ok(mut guard) = cache.lock() else {
         return String::new();
     };
@@ -3353,9 +3394,7 @@ fn lyrics_for(track_key: &str, title: &str, artist: &str) -> String {
     thread::spawn(move || {
         let entry = fetch_lyrics_network(&title, &artist)
             .map_or_else(|| LyricsEntry::Failed(Instant::now()), LyricsEntry::Ready);
-        if let Some(cache) = LYRICS.get()
-            && let Ok(mut guard) = cache.lock()
-        {
+        if let Ok(mut guard) = cache.lock() {
             if guard.len() > 128 {
                 guard.clear();
             }
@@ -3420,26 +3459,20 @@ fn encode_url(value: &str) -> String {
 }
 
 fn snapshot(now: DateTime<Local>) -> Snapshot {
-    let cache = SNAPSHOT.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, value)) = guard.as_ref()
-        && at.elapsed() < SNAPSHOT_TTL
-    {
-        return value.clone();
+    if let Some(value) = SNAPSHOT.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|(at, _)| at.elapsed() < SNAPSHOT_TTL)
+            .map(|(_, value)| value.clone())
+    }) {
+        return value;
     }
     let next = fetch_snapshot(now);
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), next.clone()));
-    }
+    SNAPSHOT.set(Some((Instant::now(), next.clone())));
     next
 }
 
 fn invalidate_snapshot() {
-    if let Some(cache) = SNAPSHOT.get()
-        && let Ok(mut guard) = cache.lock()
-    {
-        *guard = None;
-    }
+    SNAPSHOT.set(None);
 }
 
 fn fetch_snapshot(now: DateTime<Local>) -> Snapshot {

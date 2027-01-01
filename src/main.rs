@@ -173,6 +173,7 @@ impl Widget {
         let mut skin =
             Skin::prepare_window(&self.path, self.skin.ini.library(), self.flags.permissions)?;
         let area = desktop::bounds(window)?;
+        skin.measures.services = self.skin.measures.services.clone();
         skin.ini.set_zoom_factor(zoom);
         self.presentation.position_vars(area, &mut skin.ini);
         skin.ini.window_settings = Some(self.window_settings());

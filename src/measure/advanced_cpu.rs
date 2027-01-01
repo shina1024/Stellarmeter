@@ -2,8 +2,9 @@ use super::pdh::{self, Query};
 use crate::ini::Options;
 use anyhow::Result;
 use std::{
+    cell::RefCell,
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows::Win32::System::Performance::{PDH_HCOUNTER, PdhCollectQueryData};
@@ -125,31 +126,19 @@ impl History {
     }
 }
 
-struct ProcessCollector {
-    counters: Option<Counters>,
+#[derive(Default)]
+pub(super) struct ProcessCollector {
+    counters: std::cell::OnceCell<Option<Counters>>,
     history: History,
 }
 
-// SAFETY: the PDH handles are only accessed while the collector's Mutex is held.
-unsafe impl Send for ProcessCollector {}
-
 impl ProcessCollector {
-    fn new() -> Self {
-        Self {
-            counters: Counters::open(),
-            history: History::default(),
-        }
-    }
-
     fn sample(&mut self) -> Arc<Vec<ProcessSample>> {
-        self.history
-            .sample(Instant::now(), || self.counters.as_mut()?.collect())
+        self.counters.get_or_init(Counters::open);
+        self.history.sample(Instant::now(), || {
+            self.counters.get_mut()?.as_mut()?.collect()
+        })
     }
-}
-
-fn collector() -> &'static Mutex<ProcessCollector> {
-    static COLLECTOR: OnceLock<Mutex<ProcessCollector>> = OnceLock::new();
-    COLLECTOR.get_or_init(|| Mutex::new(ProcessCollector::new()))
 }
 
 pub struct AdvancedCPU {
@@ -171,15 +160,11 @@ impl AdvancedCPU {
         })
     }
 
-    pub fn read(&mut self) -> (f64, f64, Option<String>) {
-        self.read_from(collector())
-    }
-
-    fn read_from(&mut self, source: &Mutex<ProcessCollector>) -> (f64, f64, Option<String>) {
-        let samples = source
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .sample();
+    pub(super) fn read(
+        &mut self,
+        source: &RefCell<ProcessCollector>,
+    ) -> (f64, f64, Option<String>) {
+        let samples = source.borrow_mut().sample();
         let (value, text) = self.select(&samples);
         (value as f64, MAX_VALUE, text)
     }
@@ -343,14 +328,13 @@ mod tests {
     #[test]
     fn advanced_cpu_reads_real_process_time_after_the_sampling_interval() {
         let mut cpu = AdvancedCPU::parse(&Options::new()).unwrap();
-        let local = Mutex::new(ProcessCollector::new());
-        let (first, max, _) = cpu.read_from(&local);
+        let local = RefCell::new(ProcessCollector::default());
+        let (first, max, _) = cpu.read(&local);
         assert_eq!(first, 0.);
         assert_eq!(max, MAX_VALUE);
         let current = || {
             local
-                .lock()
-                .unwrap()
+                .borrow()
                 .history
                 .previous
                 .keys()
@@ -361,7 +345,7 @@ mod tests {
         let id = current();
         assert!(id.started > 0);
         std::thread::sleep(UPDATE_RATE);
-        let (second, _, _) = cpu.read_from(&local);
+        let (second, _, _) = cpu.read(&local);
         assert!(
             id == current(),
             "start counter changed for a running process"

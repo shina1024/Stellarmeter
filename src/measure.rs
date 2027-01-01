@@ -179,7 +179,15 @@ pub enum MeasureBangKind {
     WindowMessage,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct RuntimeServices {
+    cpu: std::rc::Rc<std::cell::RefCell<advanced_cpu::ProcessCollector>>,
+    usage: std::rc::Rc<usage_monitor::Cache>,
+    media: std::rc::Rc<nowplaying::MediaService>,
+}
+
 struct Frame<'a> {
+    services: &'a RuntimeServices,
     displays: &'a crate::displays::Displays,
     ini: &'a crate::ini::Ini,
     now: DateTime<Local>,
@@ -448,7 +456,7 @@ impl Measure {
                 (0., 1.)
             }
             Source::AdvancedCPU(cpu) => {
-                let (value, total, next_text) = cpu.read();
+                let (value, total, next_text) = cpu.read(&frame.services.cpu);
                 text = next_text;
                 (value, total)
             }
@@ -548,7 +556,7 @@ impl Measure {
                 (run.value, 1.)
             }
             Source::UsageMonitor(monitor) => {
-                let (value, total, output) = monitor.read();
+                let (value, total, output) = monitor.read(&frame.services.usage);
                 text = output;
                 (value, total)
             }
@@ -730,6 +738,7 @@ pub(crate) fn preview_update(
         locale: Locale::en_US,
     });
     let mut frame = Frame {
+        services: &Default::default(),
         displays: &ini.displays,
         ini,
         now: clock.now,
