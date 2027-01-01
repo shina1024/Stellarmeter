@@ -17,12 +17,7 @@ use windows::{
     core::PCWSTR,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Skin,
-    Custom,
-    Selection,
-}
+pub use crate::effect::MenuKind as Kind;
 
 const ID_OPEN_FOLDER: u32 = 1000;
 const ID_EDIT_SKIN: u32 = 1001;

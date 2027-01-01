@@ -944,13 +944,13 @@ Plugin=MediaKey.dll
     assert_eq!(measures.values["modern"].value, 0.);
     assert_eq!(measures.values["legacy"].value, 0.);
     for (command, expected) in [
-        ("NextTrack", crate::desktop::keys::Key::MediaNextTrack),
-        ("PrevTrack", crate::desktop::keys::Key::MediaPrevTrack),
-        ("Stop", crate::desktop::keys::Key::MediaStop),
-        ("PlayPause", crate::desktop::keys::Key::MediaPlayPause),
-        ("VolumeMute", crate::desktop::keys::Key::VolumeMute),
-        ("VolumeDown", crate::desktop::keys::Key::VolumeDown),
-        ("VolumeUp", crate::desktop::keys::Key::VolumeUp),
+        ("NextTrack", crate::effect::Key::MediaNextTrack),
+        ("PrevTrack", crate::effect::Key::MediaPrevTrack),
+        ("Stop", crate::effect::Key::MediaStop),
+        ("PlayPause", crate::effect::Key::MediaPlayPause),
+        ("VolumeMute", crate::effect::Key::VolumeMute),
+        ("VolumeDown", crate::effect::Key::VolumeDown),
+        ("VolumeUp", crate::effect::Key::VolumeUp),
     ] {
         assert_eq!(
             measures.media_key_command("modern", command)?,

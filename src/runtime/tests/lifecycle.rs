@@ -80,7 +80,7 @@ Text=test"#)?, Path::new("."))?;
         Effect::Media(MediaCommand::Audio(_, AudioAction::SetVolume { relative: true, value: 0, .. })),
         Effect::Window(crate::bang::WindowAction::Move(4, 9)),
         Effect::Clipboard(last),
-        Effect::Sound(crate::desktop::sound::Command::Stop),
+        Effect::Sound(crate::effect::Sound::Stop),
         Effect::Media(MediaCommand::Measure(_, action))
     ] if first == "first" && last == "last" && action == "ChangeVolume 0"));
     Ok(())

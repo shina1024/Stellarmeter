@@ -8,14 +8,7 @@ use windows::{
     core::PCWSTR,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SendRequest {
-    pub class: String,
-    pub name: String,
-    pub message: u32,
-    pub wparam: u32,
-    pub lparam: u32,
-}
+pub use crate::effect::SendRequest;
 
 pub struct WindowMessage {
     class: String,

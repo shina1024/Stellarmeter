@@ -58,20 +58,8 @@ enum Kind {
     Child(Child),
 }
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct Command {
-    pub background: bool,
-    action: Action,
-}
-
-#[derive(Debug, PartialEq)]
-enum Action {
-    Open(char),
-    Eject(char),
-    EjectDrive(Vec<char>),
-    RemoveAll,
-    DisMount(char),
-}
+use crate::effect::DiskAction as Action;
+pub(crate) use crate::effect::DiskCommand as Command;
 
 pub(crate) struct Measure {
     kind: Kind,

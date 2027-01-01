@@ -1,3 +1,6 @@
+mod commands;
+pub use commands::*;
+
 pub enum Effect {
     Host(crate::bang::HostAction),
     Window(crate::bang::WindowAction),
@@ -5,16 +8,16 @@ pub enum Effect {
     Open(Vec<String>),
     Properties(String),
     ContextMenu(String),
-    Key(crate::desktop::keys::Key),
-    WindowMessage(crate::measure::window::SendRequest),
-    UDisk(crate::measure::udisk::Command),
-    Recycle(crate::recycle::RecycleCommand),
-    Sound(crate::desktop::sound::Command),
+    Key(Key),
+    WindowMessage(SendRequest),
+    UDisk(DiskCommand),
+    Recycle(RecycleCommand),
+    Sound(Sound),
     Timer(crate::timer::Request),
     MouseCapture(crate::measure::MouseCaptureCommand),
     Clipboard(String),
-    Wallpaper(crate::desktop::wallpaper::Request),
-    SkinMenu(crate::desktop::menu::Kind),
+    Wallpaper(Wallpaper),
+    SkinMenu(MenuKind),
     Visibility(crate::skin::VisibilityChange),
     Media(crate::measure::MediaCommand),
 }

@@ -1,40 +1,19 @@
-use crate::{config, ini::Ini};
+use crate::config;
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use std::{
     ffi::c_void,
     fs,
     os::windows::{ffi::OsStrExt, fs::MetadataExt},
-    path::{Path, PathBuf},
 };
 use windows::Win32::{
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
     UI::WindowsAndMessaging::{SPI_SETDESKWALLPAPER, SPIF_UPDATEINIFILE, SystemParametersInfoW},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Style {
-    Center,
-    Tile,
-    Stretch,
-    Fit,
-    Fill,
-    Span,
-}
-
+pub use crate::effect::Wallpaper as Request;
+use crate::effect::WallpaperStyle as Style;
 impl Style {
-    pub fn parse(raw: &str) -> Result<Self> {
-        Ok(match raw.to_ascii_lowercase().as_str() {
-            "center" => Self::Center,
-            "tile" => Self::Tile,
-            "stretch" => Self::Stretch,
-            "fit" => Self::Fit,
-            "fill" => Self::Fill,
-            "span" => Self::Span,
-            _ => anyhow::bail!("invalid SetWallpaper position"),
-        })
-    }
-
     fn registry(self) -> (&'static str, &'static str) {
         match self {
             Self::Center => ("0", "0"),
@@ -45,28 +24,6 @@ impl Style {
             Self::Span => ("22", "0"),
         }
     }
-}
-
-#[derive(Clone)]
-pub struct Request {
-    pub file: PathBuf,
-    pub style: Option<Style>,
-}
-
-pub fn resolve(ini: &Ini, file: &str) -> Result<PathBuf> {
-    ensure!(!file.trim().is_empty(), "missing SetWallpaper file");
-    let path = Path::new(file);
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        Path::new(
-            ini.variable("currentpath")
-                .context("missing skin directory")?,
-        )
-        .join(path)
-    };
-    ensure!(config::local_path(&path), "expected a local file");
-    Ok(path)
 }
 
 pub fn apply(request: &Request) -> Result<()> {
@@ -119,6 +76,8 @@ pub fn apply(request: &Request) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ini::Ini, runtime::wallpaper_path as resolve};
+    use std::path::PathBuf;
 
     #[test]
     fn style_parsing_and_registry_values_match_rainmeter() -> Result<()> {

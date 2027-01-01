@@ -1,9 +1,5 @@
-use crate::{config, ini::Ini};
-use anyhow::{Context, Result, ensure};
-use std::{
-    os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
-};
+use anyhow::{Result, ensure};
+use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows::{
     Win32::Media::Audio::{
         PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT, SND_PURGE,
@@ -11,27 +7,7 @@ use windows::{
     core::PCWSTR,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Command {
-    Play { file: PathBuf, looped: bool },
-    Stop,
-}
-
-pub fn resolve(ini: &Ini, file: &str) -> Result<PathBuf> {
-    ensure!(!file.trim().is_empty(), "missing Play sound file");
-    let path = Path::new(file);
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        Path::new(
-            ini.variable("currentpath")
-                .context("missing skin directory")?,
-        )
-        .join(path)
-    };
-    ensure!(config::local_path(&path), "expected a local file");
-    Ok(path)
-}
+use crate::effect::Sound as Command;
 
 pub fn execute(command: Command) -> Result<()> {
     match command {
@@ -61,7 +37,8 @@ fn play(path: &Path, looped: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::{ini::Ini, runtime::sound_path as resolve};
+    use std::{fs, path::PathBuf};
 
     #[test]
     fn resolve_uses_the_skin_directory_for_relative_paths() -> Result<()> {

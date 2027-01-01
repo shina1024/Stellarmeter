@@ -42,7 +42,7 @@ pub enum Bang {
     Play(String, bool),
     PlayStop,
     SetClip(String),
-    SetWallpaper(String, Option<crate::desktop::wallpaper::Style>),
+    SetWallpaper(String, Option<crate::effect::WallpaperStyle>),
     Log(String, LogLevel),
     Command(String, String),
     NowPlaying(String, String),
@@ -56,7 +56,7 @@ pub enum Bang {
     AudioGroup(String, crate::measure::AudioAction),
     TextEdit(String, TextEdit),
     TextEditGroup(String, TextEdit),
-    SendKey(crate::desktop::keys::Key),
+    SendKey(crate::effect::Key),
     EditSkin,
     EditSkinFile(String, String),
     SkinMenu,
@@ -887,7 +887,7 @@ impl Bang {
             ("setwallpaper", [file, rest @ ..]) if !group && rest.len() <= 1 => {
                 let style = rest
                     .first()
-                    .map(|raw| crate::desktop::wallpaper::Style::parse(raw))
+                    .map(|raw| crate::effect::WallpaperStyle::parse(raw))
                     .transpose()?;
                 Self::SetWallpaper((*file).into(), style)
             }
@@ -899,7 +899,7 @@ impl Bang {
                 Self::Log((*message).into(), level)
             }
             ("sendkey", [key]) => Self::SendKey(
-                crate::desktop::keys::Key::parse(key)
+                crate::effect::Key::parse(key)
                     .map_err(|_| anyhow::anyhow!("!SendKey: Unknown key: {key}"))?,
             ),
             ("windowmessage:send", [message, wparam, lparam]) => Self::Command(
@@ -1131,7 +1131,7 @@ mod tests {
         else {
             bail!("expected send key")
         };
-        assert_eq!(key, crate::desktop::keys::Key::MediaPlayPause);
+        assert_eq!(key, crate::effect::Key::MediaPlayPause);
         assert!(Bang::parse("!SendKey Nope", "test", &values, &ini).is_err());
         assert!(Bang::parse("!SendKey", "test", &values, &ini).is_err());
         Ok(())
@@ -1617,7 +1617,7 @@ mod tests {
             bail!("expected SetWallpaper with position");
         };
         assert_eq!(file, r"C:\Images\wall.png");
-        assert_eq!(style, crate::desktop::wallpaper::Style::Fill);
+        assert_eq!(style, crate::effect::WallpaperStyle::Fill);
 
         let Bang::SetWallpaper(file, None) = parse(r#"!SetWallpaper "C:\Images\wall.png""#)? else {
             bail!("expected SetWallpaper without position");

@@ -984,8 +984,8 @@ Text=Media
             })
             .collect::<Vec<_>>(),
         [
-            crate::desktop::keys::Key::MediaNextTrack,
-            crate::desktop::keys::Key::VolumeUp,
+            crate::effect::Key::MediaNextTrack,
+            crate::effect::Key::VolumeUp,
         ]
     );
     let effects = skin.execute("[!CommandMeasure Legacy playpause]", "legacy", morning())?;
@@ -998,7 +998,7 @@ Text=Media
                 _ => panic!("expected Key"),
             })
             .collect::<Vec<_>>(),
-        [crate::desktop::keys::Key::MediaPlayPause]
+        [crate::effect::Key::MediaPlayPause]
     );
     let effects = skin.execute(
         "[!CommandMeasure Media unknown][!SendKey VolumeUp]",
@@ -1014,7 +1014,7 @@ Text=Media
                 _ => panic!("expected Key"),
             })
             .collect::<Vec<_>>(),
-        [crate::desktop::keys::Key::VolumeUp]
+        [crate::effect::Key::VolumeUp]
     );
     Ok(())
 }
@@ -1054,14 +1054,14 @@ Text=Window
             })
             .collect::<Vec<_>>(),
         [
-            crate::measure::window::SendRequest {
+            crate::effect::SendRequest {
                 class: "StellarmeterMissingClass".into(),
                 name: String::new(),
                 message: 1024,
                 wparam: 5,
                 lparam: 6,
             },
-            crate::measure::window::SendRequest {
+            crate::effect::SendRequest {
                 class: "StellarmeterMissingClass".into(),
                 name: String::new(),
                 message: 1024,
@@ -1090,7 +1090,7 @@ Text=Window
                 _ => panic!("expected WindowMessage"),
             })
             .collect::<Vec<_>>(),
-        [crate::measure::window::SendRequest {
+        [crate::effect::SendRequest {
             class: "StellarmeterMissingClass".into(),
             name: String::new(),
             message: 1024,
@@ -1140,9 +1140,9 @@ Text=Bin
             })
             .collect::<Vec<_>>(),
         [
-            crate::recycle::RecycleCommand::Empty,
-            crate::recycle::RecycleCommand::EmptySilent,
-            crate::recycle::RecycleCommand::Open,
+            crate::effect::RecycleCommand::Empty,
+            crate::effect::RecycleCommand::EmptySilent,
+            crate::effect::RecycleCommand::Open,
         ]
     );
     let effects = skin.execute(
@@ -1159,7 +1159,7 @@ Text=Bin
                 _ => panic!("expected Recycle"),
             })
             .collect::<Vec<_>>(),
-        [crate::recycle::RecycleCommand::EmptySilent]
+        [crate::effect::RecycleCommand::EmptySilent]
     );
     let effects = skin.execute(
         r#"[!CommandMeasure Bin "Nope"][!SetVariable After yes]"#,
@@ -1202,16 +1202,16 @@ fn play_commands_emit_ordered_sound_effects() -> Result<()> {
             })
             .collect::<Vec<_>>(),
         [
-            crate::desktop::sound::Command::Play {
+            crate::effect::Sound::Play {
                 file: dir.path().join("click.wav"),
                 looped: false,
             },
-            crate::desktop::sound::Command::Play {
+            crate::effect::Sound::Play {
                 file: dir.path().join(r"sub\loop.wav"),
                 looped: true,
             },
-            crate::desktop::sound::Command::Stop,
-            crate::desktop::sound::Command::Play {
+            crate::effect::Sound::Stop,
+            crate::effect::Sound::Play {
                 file: std::path::PathBuf::from(r"C:\Sounds\abs.wav"),
                 looped: false,
             },

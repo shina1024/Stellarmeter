@@ -1012,7 +1012,7 @@ impl Measures {
         &self,
         name: &str,
         action: &str,
-    ) -> Result<Option<Vec<crate::desktop::keys::Key>>> {
+    ) -> Result<Option<Vec<crate::effect::Key>>> {
         let Some((_, measure)) = self
             .entries
             .iter()
@@ -1023,9 +1023,7 @@ impl Measures {
         if !matches!(measure.source, Source::MediaKey) {
             return Ok(None);
         }
-        let keys: Vec<_> = crate::desktop::keys::Key::command(action)
-            .into_iter()
-            .collect();
+        let keys: Vec<_> = crate::effect::Key::command(action).into_iter().collect();
         if keys.is_empty() {
             crate::debug::push_log(
                 "Error",
@@ -1040,7 +1038,7 @@ impl Measures {
         &self,
         name: &str,
         action: &str,
-    ) -> Result<Option<Vec<crate::measure::window::SendRequest>>> {
+    ) -> Result<Option<Vec<crate::effect::SendRequest>>> {
         let Some((_, measure)) = self
             .entries
             .iter()

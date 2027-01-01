@@ -195,7 +195,7 @@ Text=Label
         request.file,
         std::path::PathBuf::from(r"C:\Images\wall.png")
     );
-    assert_eq!(request.style, Some(crate::desktop::wallpaper::Style::Fill));
+    assert_eq!(request.style, Some(crate::effect::WallpaperStyle::Fill));
     Ok(())
 }
 
@@ -213,12 +213,12 @@ fn skin_menu_bangs_emit_full_and_custom_menu_effects() -> Result<()> {
     let effects = skin.execute("!SkinMenu", "caption", morning())?;
     assert!(matches!(
         effects.commands.as_slice(),
-        [Effect::SkinMenu(crate::desktop::menu::Kind::Skin)]
+        [Effect::SkinMenu(crate::effect::MenuKind::Skin)]
     ));
     let effects = skin.execute("!SkinCustomMenu", "caption", morning())?;
     assert!(matches!(
         effects.commands.as_slice(),
-        [Effect::SkinMenu(crate::desktop::menu::Kind::Custom)]
+        [Effect::SkinMenu(crate::effect::MenuKind::Custom)]
     ));
     Ok(())
 }

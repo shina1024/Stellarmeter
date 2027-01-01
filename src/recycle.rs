@@ -13,26 +13,7 @@ use windows::{
 
 static EMPTYING: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecycleCommand {
-    Open,
-    Empty,
-    EmptySilent,
-}
-
-impl RecycleCommand {
-    pub fn parse(action: &str) -> Option<Self> {
-        if action.eq_ignore_ascii_case("openbin") {
-            Some(Self::Open)
-        } else if action.eq_ignore_ascii_case("emptybin") {
-            Some(Self::Empty)
-        } else if action.eq_ignore_ascii_case("emptybinsilent") {
-            Some(Self::EmptySilent)
-        } else {
-            None
-        }
-    }
-}
+pub use crate::effect::RecycleCommand;
 
 pub fn execute(command: RecycleCommand, skin: &Path, cx: &App) -> Result<()> {
     match command {

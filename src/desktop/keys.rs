@@ -9,44 +9,9 @@ use windows::Win32::UI::{
     WindowsAndMessaging::GetMessageExtraInfo,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    MediaNextTrack,
-    MediaPrevTrack,
-    MediaStop,
-    MediaPlayPause,
-    VolumeMute,
-    VolumeDown,
-    VolumeUp,
-}
+use crate::effect::Key;
 
 impl Key {
-    pub fn parse(name: &str) -> Result<Self> {
-        Ok(match name.to_ascii_lowercase().as_str() {
-            "medianexttrack" => Self::MediaNextTrack,
-            "mediaprevtrack" => Self::MediaPrevTrack,
-            "mediastop" => Self::MediaStop,
-            "mediaplaypause" => Self::MediaPlayPause,
-            "volumemute" => Self::VolumeMute,
-            "volumedown" => Self::VolumeDown,
-            "volumeup" => Self::VolumeUp,
-            _ => bail!("unknown key {name}"),
-        })
-    }
-
-    pub fn command(name: &str) -> Option<Self> {
-        Some(match name.to_ascii_lowercase().as_str() {
-            "nexttrack" => Self::MediaNextTrack,
-            "prevtrack" => Self::MediaPrevTrack,
-            "stop" => Self::MediaStop,
-            "playpause" => Self::MediaPlayPause,
-            "volumemute" => Self::VolumeMute,
-            "volumedown" => Self::VolumeDown,
-            "volumeup" => Self::VolumeUp,
-            _ => return None,
-        })
-    }
-
     fn virtual_key(self) -> VIRTUAL_KEY {
         match self {
             Self::MediaNextTrack => VK_MEDIA_NEXT_TRACK,

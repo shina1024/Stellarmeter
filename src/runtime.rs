@@ -13,6 +13,32 @@ mod effects;
 pub use crate::effect::Effect;
 pub use effects::Effects;
 
+pub(crate) fn sound_path(ini: &crate::ini::Ini, file: &str) -> Result<std::path::PathBuf> {
+    ensure!(!file.trim().is_empty(), "missing Play sound file");
+    local_path(ini, file)
+}
+
+pub(crate) fn wallpaper_path(ini: &crate::ini::Ini, file: &str) -> Result<std::path::PathBuf> {
+    ensure!(!file.trim().is_empty(), "missing SetWallpaper file");
+    local_path(ini, file)
+}
+
+fn local_path(ini: &crate::ini::Ini, file: &str) -> Result<std::path::PathBuf> {
+    use std::path::Path;
+    let path = Path::new(file);
+    let path = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        Path::new(
+            ini.variable("currentpath")
+                .context("missing skin directory")?,
+        )
+        .join(path)
+    };
+    ensure!(crate::config::local_path(&path), "expected a local file");
+    Ok(path)
+}
+
 impl Skin {
     fn apply(
         &mut self,
@@ -346,25 +372,22 @@ impl Skin {
             Bang::Open(args) => work.effects.commands.push(Effect::Open(args)),
             Bang::Play(file, looped) => {
                 if !file.is_empty() {
-                    let file = crate::desktop::sound::resolve(&self.ini, &file)?;
-                    work.effects.commands.push(Effect::Sound(
-                        crate::desktop::sound::Command::Play { file, looped },
-                    ));
+                    let file = sound_path(&self.ini, &file)?;
+                    work.effects
+                        .commands
+                        .push(Effect::Sound(crate::effect::Sound::Play { file, looped }));
                 }
             }
             Bang::PlayStop => work
                 .effects
                 .commands
-                .push(Effect::Sound(crate::desktop::sound::Command::Stop)),
+                .push(Effect::Sound(crate::effect::Sound::Stop)),
             Bang::SetClip(text) => work.effects.commands.push(Effect::Clipboard(text)),
             Bang::SetWallpaper(file, style) => {
-                let file = crate::desktop::wallpaper::resolve(&self.ini, &file)?;
+                let file = wallpaper_path(&self.ini, &file)?;
                 work.effects
                     .commands
-                    .push(Effect::Wallpaper(crate::desktop::wallpaper::Request {
-                        file,
-                        style,
-                    }));
+                    .push(Effect::Wallpaper(crate::effect::Wallpaper { file, style }));
             }
             Bang::Log(message, level) => {
                 let source = match (
@@ -403,12 +426,12 @@ impl Skin {
             Bang::SkinMenu => {
                 work.effects
                     .commands
-                    .push(Effect::SkinMenu(crate::desktop::menu::Kind::Skin));
+                    .push(Effect::SkinMenu(crate::effect::MenuKind::Skin));
             }
             Bang::SkinCustomMenu => {
                 work.effects
                     .commands
-                    .push(Effect::SkinMenu(crate::desktop::menu::Kind::Custom));
+                    .push(Effect::SkinMenu(crate::effect::MenuKind::Custom));
             }
         }
 
