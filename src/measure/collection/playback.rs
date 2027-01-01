@@ -1,4 +1,5 @@
 use super::{MeasureUpdate, Measures, Source};
+use crate::measure::nowplaying::PlayerKind;
 use crate::{
     ini::Ini,
     measure::{MediaJob, MediaResult},
@@ -7,6 +8,31 @@ use anyhow::Result;
 use std::{collections::HashMap, sync::Arc};
 
 impl Measures {
+    fn nowplaying_parents(&self) -> HashMap<String, PlayerKind> {
+        self.entries
+            .iter()
+            .filter_map(|(section, measure)| {
+                let Source::NowPlaying(nowplaying) = &measure.source else {
+                    return None;
+                };
+                nowplaying
+                    .direct_kind()
+                    .map(|kind| (section.name.to_ascii_lowercase(), kind))
+            })
+            .collect()
+    }
+
+    pub(super) fn resolve_nowplaying_parents(&mut self) -> HashMap<String, PlayerKind> {
+        let parents = self.nowplaying_parents();
+        for (_, measure) in &mut self.entries {
+            if let Source::NowPlaying(nowplaying) = &mut measure.source {
+                nowplaying.service = self.services.media.clone();
+                nowplaying.resolve_parent(&parents);
+            }
+        }
+        parents
+    }
+
     pub fn media_jobs(&mut self) -> Vec<Arc<MediaJob>> {
         let mut pending = HashMap::new();
         for (section, measure) in &mut self.entries {
@@ -83,26 +109,12 @@ impl Measures {
             let mut text = None;
             let (raw, total) =
                 player.read_snapshot(snapshot.clone(), self.permissions.allow_web, &mut text)?;
-            let track_changed = player.take_track_changed();
             let next = measure.reading(raw, total, text)?;
-            let name = section.name.clone();
-            let changed = self
-                .values
-                .get(&name)
-                .is_none_or(|old| old.value != next.value || old.text != next.text);
-            self.values.insert(name.clone(), next);
-            let mut actions = measure
-                .events
-                .evaluate(section, &self.values, changed, ini)?;
-            if track_changed
-                && let Some(action) = section
-                    .options
-                    .get("trackchangeaction")
-                    .filter(|v| !v.is_empty())
-            {
-                actions.push(action.clone());
-            }
-            updates.push(MeasureUpdate { name, actions });
+            let actions = measure.publish(section, &mut self.values, next, false, ini)?;
+            updates.push(MeasureUpdate {
+                name: section.name.clone(),
+                actions,
+            });
         }
         Ok(updates)
     }

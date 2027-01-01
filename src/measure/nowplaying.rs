@@ -4314,6 +4314,36 @@ mod tests {
     }
 
     #[test]
+    fn background_readings_publish_changes_before_update_and_track_actions() -> Result<()> {
+        use crate::measure::{Clock, Measures};
+        let ini = crate::ini::Ini::parse(b"[Song]\nMeasure=NowPlaying\nPlayerName=Windows\nPlayerType=Title\nDynamicVariables=1\nOnChangeAction=change\nOnUpdateAction=update\nTrackChangeAction=track")?;
+        let mut measures = Measures::parse(&ini)?;
+        measures.background_updates = true;
+        let clock = Clock {
+            now: Local::now(),
+            locale: chrono::Locale::en_US,
+        };
+        for (title, expected) in [
+            ("first", vec!["update", "track"]),
+            ("first", vec!["update"]),
+            ("second", vec!["change", "update", "track"]),
+        ] {
+            assert!(measures.update(&ini, clock, None)?.is_none());
+            let job = measures.media_jobs().pop().unwrap();
+            let result = Snapshot {
+                active: true,
+                title: title.into(),
+                track_key: title.into(),
+                ..Default::default()
+            };
+            let updates = measures.receive_media(&ini, &job, Ok(result))?;
+            assert_eq!(measures.values["song"].text.as_deref(), Some(title));
+            assert_eq!(updates[0].actions, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn track_changes_fire_once_per_new_track() -> Result<()> {
         let opts = Options::from([
             ("measure".into(), "NowPlaying".into()),
