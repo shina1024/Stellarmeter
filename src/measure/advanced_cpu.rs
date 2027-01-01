@@ -1,4 +1,3 @@
-use super::pdh::{self, Query};
 use crate::ini::Options;
 use anyhow::Result;
 use std::{
@@ -7,7 +6,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use windows::Win32::System::Performance::{PDH_HCOUNTER, PdhCollectQueryData};
+use stellarmeter_platform::pdh::{self, Counter, Query};
 
 const MAX_VALUE: f64 = 10_000_000.0;
 const UPDATE_RATE: Duration = Duration::from_millis(500);
@@ -31,33 +30,29 @@ struct ProcessValue {
 }
 
 struct Counters {
-    query: Query,
-    cpu: PDH_HCOUNTER,
-    pid: PDH_HCOUNTER,
-    elapsed: PDH_HCOUNTER,
+    cpu: Counter,
+    pid: Counter,
+    elapsed: Counter,
 }
 
 impl Counters {
     fn open() -> Option<Self> {
-        let query = pdh::open()?;
-        let add = |name| pdh::add_english_counter(query.0, "Process", name, Some("*"));
+        let query = Query::open()?;
+        let add = |name| query.add_english_counter("Process", name, Some("*"));
         Some(Self {
             cpu: add("% Processor Time")?,
             pid: add("ID Process")?,
             elapsed: add("Elapsed Time")?,
-            query,
         })
     }
 
     fn collect(&mut self) -> Option<Vec<ProcessValue>> {
-        let query = &self.query;
-        // SAFETY: query is an open PDH query owned by this collector.
-        if unsafe { PdhCollectQueryData(query.0) } != 0 {
+        if !self.cpu.collect_query() {
             return None;
         }
-        let cpu = pdh::raw_array_items(self.cpu)?;
-        let ids = pdh::raw_array_items(self.pid)?;
-        let starts = pdh::raw_array_items(self.elapsed)?;
+        let cpu = self.cpu.raw_array_items()?;
+        let ids = self.pid.raw_array_items()?;
+        let starts = self.elapsed.raw_array_items()?;
         Some(
             cpu.into_iter()
                 .zip(ids)

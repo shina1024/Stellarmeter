@@ -2,12 +2,13 @@ mod batch;
 mod window;
 use super::Effects;
 use crate::{
-    bang::{self, Bang},
+    bang::Bang,
     measure::{Clock, Interrupted, Pass, ScriptCommand},
     section::Target,
     skin::Skin,
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
+use stellarmeter_runtime::action::{self, CommandBudget};
 pub use window::WindowEvent;
 
 enum Step {
@@ -28,25 +29,16 @@ enum Step {
 pub(super) struct Work {
     pub(super) effects: Effects,
     pending: Vec<Step>,
-    commands: usize,
+    commands: CommandBudget,
 }
 
 impl Work {
-    fn count(&mut self, name: &str, count: usize) -> Result<()> {
-        self.commands += count;
-        ensure!(
-            self.commands <= 1024,
-            "action loop or command limit in [{name}]"
-        );
-        Ok(())
-    }
-
     pub(super) fn script(&mut self, name: &str, commands: Vec<ScriptCommand>) -> Result<()> {
         for command in commands.into_iter().rev() {
             match command {
                 ScriptCommand::Raw(text) => self.action(name, &text)?,
                 ScriptCommand::Parsed(bang) => {
-                    self.count(name, 1)?;
+                    self.commands.count(name, 1)?;
                     self.pending.push(Step::Script(name.into(), bang));
                 }
             }
@@ -67,8 +59,10 @@ impl Work {
         if raw.is_empty() {
             return Ok(());
         }
-        let commands = bang::split_action(raw, name)?;
-        self.count(name, commands.len())?;
+        let commands = action::split(raw, || {
+            crate::debug::push_log("Warning", name, "Ignoring incomplete trailing action");
+        });
+        self.commands.count(name, commands.len())?;
         self.pending.push(Step::Action(
             name.into(),
             commands.into_iter().rev().map(str::to_owned).collect(),

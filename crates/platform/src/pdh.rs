@@ -1,24 +1,48 @@
-use std::mem::size_of;
+use std::{mem::size_of, rc::Rc};
 use windows::{
     Win32::System::Performance::{
         PDH_COUNTER_PATH_ELEMENTS_W, PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT,
         PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
         PDH_PATH_WBEM_NONE, PDH_RAW_COUNTER, PDH_RAW_COUNTER_ITEM_W, PdhAddCounterW,
-        PdhAddEnglishCounterW, PdhCloseQuery, PdhGetFormattedCounterArrayW, PdhGetRawCounterArrayW,
-        PdhGetRawCounterValue, PdhMakeCounterPathW, PdhOpenQueryW,
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhGetRawCounterArrayW, PdhGetRawCounterValue, PdhMakeCounterPathW, PdhOpenQueryW,
     },
     core::{PCWSTR, PWSTR},
 };
 
 const PDH_FMT_NOCAP100: u32 = 0x8000;
 
-pub(super) struct RawItem {
+pub struct RawItem {
     pub name: String,
     pub raw_value: i64,
     pub status: u32,
 }
 
-pub(super) struct Query(pub PDH_HQUERY);
+pub struct Query(PDH_HQUERY);
+
+pub struct Counter {
+    query: Rc<Query>,
+    handle: PDH_HCOUNTER,
+}
+
+impl Counter {
+    pub fn collect_query(&self) -> bool {
+        // SAFETY: Each counter keeps its parent query open until the last counter is dropped.
+        unsafe { PdhCollectQueryData(self.query.0) == 0 }
+    }
+
+    pub fn raw_value(&self, first_instance: bool) -> Option<u64> {
+        raw_value(self.handle, first_instance)
+    }
+
+    pub fn raw_array_items(&self) -> Option<Vec<RawItem>> {
+        raw_array_items(self.handle)
+    }
+
+    pub fn formatted_array(&self) -> Option<Vec<(String, f64, u32)>> {
+        formatted_array(self.handle)
+    }
+}
 
 impl Drop for Query {
     fn drop(&mut self) {
@@ -31,39 +55,49 @@ impl Drop for Query {
     }
 }
 
-pub(super) fn open() -> Option<Query> {
-    let mut query = PDH_HQUERY::default();
-    // SAFETY: query is a valid output pointer and the data source is the live local machine.
-    (unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } == 0).then_some(Query(query))
-}
-
-pub(super) fn add_english_counter(
-    query: PDH_HQUERY,
-    object: &str,
-    counter: &str,
-    instance: Option<&str>,
-) -> Option<PDH_HCOUNTER> {
-    let path = make_path(object, counter, instance)?;
-    let mut handle = PDH_HCOUNTER::default();
-    // SAFETY: query is open and path is a NUL-terminated UTF-16 counter path.
-    let status = unsafe { PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut handle) };
-    (status == 0).then_some(handle)
-}
-
-pub(super) fn add_counter(
-    query: PDH_HQUERY,
-    object: &str,
-    counter: &str,
-    instance: Option<&str>,
-) -> Option<PDH_HCOUNTER> {
-    if let Some(handle) = add_english_counter(query, object, counter, instance) {
-        return Some(handle);
+impl Query {
+    pub fn open() -> Option<Rc<Self>> {
+        let mut query = PDH_HQUERY::default();
+        // SAFETY: query is a valid output pointer and the data source is the live local machine.
+        (unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } == 0)
+            .then(|| Rc::new(Query(query)))
     }
-    let path = make_path(object, counter, instance)?;
-    let mut handle = PDH_HCOUNTER::default();
-    // SAFETY: query is open and path is a NUL-terminated UTF-16 counter path.
-    let status = unsafe { PdhAddCounterW(query, PCWSTR(path.as_ptr()), 0, &mut handle) };
-    (status == 0).then_some(handle)
+
+    pub fn add_english_counter(
+        self: &Rc<Self>,
+        object: &str,
+        counter: &str,
+        instance: Option<&str>,
+    ) -> Option<Counter> {
+        let path = make_path(object, counter, instance)?;
+        let mut handle = PDH_HCOUNTER::default();
+        // SAFETY: query is open and path is a NUL-terminated UTF-16 counter path.
+        let status =
+            unsafe { PdhAddEnglishCounterW(self.0, PCWSTR(path.as_ptr()), 0, &mut handle) };
+        (status == 0).then(|| Counter {
+            query: Rc::clone(self),
+            handle,
+        })
+    }
+
+    pub fn add_counter(
+        self: &Rc<Self>,
+        object: &str,
+        counter: &str,
+        instance: Option<&str>,
+    ) -> Option<Counter> {
+        if let Some(handle) = self.add_english_counter(object, counter, instance) {
+            return Some(handle);
+        }
+        let path = make_path(object, counter, instance)?;
+        let mut handle = PDH_HCOUNTER::default();
+        // SAFETY: query is open and path is a NUL-terminated UTF-16 counter path.
+        let status = unsafe { PdhAddCounterW(self.0, PCWSTR(path.as_ptr()), 0, &mut handle) };
+        (status == 0).then(|| Counter {
+            query: Rc::clone(self),
+            handle,
+        })
+    }
 }
 
 fn make_path(object: &str, counter: &str, instance: Option<&str>) -> Option<Vec<u16>> {
@@ -102,7 +136,7 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
-pub(super) fn raw_value(counter: PDH_HCOUNTER, first_instance: bool) -> Option<u64> {
+fn raw_value(counter: PDH_HCOUNTER, first_instance: bool) -> Option<u64> {
     if first_instance {
         let items = raw_array(counter)?;
         items.first().map(|(_, value)| *value)
@@ -114,7 +148,7 @@ pub(super) fn raw_value(counter: PDH_HCOUNTER, first_instance: bool) -> Option<u
     }
 }
 
-pub(super) fn raw_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, u64)>> {
+fn raw_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, u64)>> {
     Some(
         raw_array_items(counter)?
             .into_iter()
@@ -124,7 +158,7 @@ pub(super) fn raw_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, u64)>> {
     )
 }
 
-pub(super) fn raw_array_items(counter: PDH_HCOUNTER) -> Option<Vec<RawItem>> {
+fn raw_array_items(counter: PDH_HCOUNTER) -> Option<Vec<RawItem>> {
     let mut size = 0u32;
     let mut count = 0u32;
     // SAFETY: the null-buffer call only requests the required byte size.
@@ -155,7 +189,7 @@ pub(super) fn raw_array_items(counter: PDH_HCOUNTER) -> Option<Vec<RawItem>> {
     Some(values)
 }
 
-pub(super) fn formatted_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, f64, u32)>> {
+fn formatted_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, f64, u32)>> {
     let format = PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100);
     let mut size = 0u32;
     let mut count = 0u32;
@@ -197,7 +231,7 @@ pub(super) fn formatted_array(counter: PDH_HCOUNTER) -> Option<Vec<(String, f64,
     Some(values)
 }
 
-pub(super) fn valid_status(status: u32) -> bool {
+pub fn valid_status(status: u32) -> bool {
     status == PDH_CSTATUS_VALID_DATA || status == PDH_CSTATUS_NEW_DATA
 }
 

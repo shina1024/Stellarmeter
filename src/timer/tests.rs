@@ -7,6 +7,7 @@ use crate::{
 use anyhow::{Result, bail};
 use chrono::{Local, Locale};
 use std::path::Path;
+use std::time::Duration;
 
 fn clock() -> Clock {
     Clock {
@@ -68,6 +69,9 @@ fn repeats_are_lazy_and_wait_only_between_repetitions() -> Result<()> {
 
 #[test]
 fn invalid_repeats_and_unknown_actions_match_rainmeter() -> Result<()> {
+    let steps = |actions: &str, timer: &Section| {
+        stellarmeter_runtime::timer::steps(actions, &timer.options)
+    };
     let timer = section()?;
     assert_eq!(steps("Repeat Add, 5", &timer), []);
     assert_eq!(
@@ -109,13 +113,6 @@ fn invalid_repeats_and_unknown_actions_match_rainmeter() -> Result<()> {
             },
         ]
     );
-    assert_eq!(parse_ulong("4+4"), 4);
-    assert_eq!(parse_ulong("abc"), 0);
-    assert_eq!(parse_ulong("-1"), u32::MAX);
-    assert_eq!(parse_ulong("+5"), 5);
-    assert_eq!(parse_int("2abc"), 2);
-    assert_eq!(parse_int("x"), 0);
-    assert_eq!(parse_int("-1"), -1);
     Ok(())
 }
 

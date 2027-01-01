@@ -121,7 +121,11 @@ cargo run -- --check examples/Clock.ini
 
 ## 開発時の検証
 
-数式・正規表現・INI のテキスト解析・更新スケジュールは、リポジトリのルートで `cargo test --locked -p stellarmeter-core` を実行すると単独で検証できます。PCRE2 のビルドには C コンパイラーを使います。CI ではこのテストを Linux でも実行します。
+数式・正規表現・INI 解析・更新スケジュール・アクション評価・画像変換は、リポジトリのルートで次のコマンドを実行すると Windows API や GPUI を使わずに検証できます。PCRE2 のビルドには C コンパイラーを使います。CI ではこのテストを Linux でも実行します。
+
+```sh
+cargo test --locked -p stellarmeter-core -p stellarmeter-runtime -p stellarmeter-render
+```
 
 Windows で全体を検証するには、以下を実行します。
 

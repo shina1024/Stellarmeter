@@ -2,9 +2,9 @@ mod audio;
 mod routing;
 mod textedit;
 mod window;
-pub use textedit::TextEdit;
-pub type Input = Option<std::sync::Arc<[String]>>;
 pub use routing::HostAction;
+pub use stellarmeter_runtime::Input;
+pub use textedit::TextEdit;
 pub use window::WindowAction;
 
 use crate::mouse_actions::MouseActionMode;
@@ -107,13 +107,6 @@ impl LogLevel {
             Self::Debug => "Debug",
         }
     }
-}
-
-fn execute_body(input: &str) -> Option<&str> {
-    let rest = input.strip_prefix('!')?;
-    rest.get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("execute"))
-        .map(|_| &rest[7..])
 }
 
 fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
@@ -314,75 +307,8 @@ pub(super) fn bang_not_applicable(command: &str) -> anyhow::Error {
     anyhow::anyhow!("!{name}: Bang does not apply to a skin")
 }
 
-fn bracket_commands<'a>(input: &'a str, source: Option<&str>) -> Result<Vec<&'a str>> {
-    let mut rest = input.trim();
-    let mut actions = Vec::new();
-    while let Some(start) = rest.find('[') {
-        rest = &rest[start..];
-        let mut depth = 0;
-        let mut quoted = false;
-        let Some(end) = rest.char_indices().find_map(|(idx, ch)| {
-            match ch {
-                '"' => quoted = !quoted,
-                '[' if !quoted => depth += 1,
-                ']' if !quoted => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(idx);
-                    }
-                }
-                _ => {}
-            }
-            None
-        }) else {
-            if let Some(source) = source {
-                crate::debug::push_log("Warning", source, "Ignoring incomplete trailing action");
-            }
-            break;
-        };
-        let action = rest[1..end].trim();
-        if !action.is_empty() {
-            actions.push(action);
-        }
-        rest = rest[end + 1..].trim_start();
-    }
-    Ok(actions)
-}
-
-fn split_into<'a>(input: &'a str, actions: &mut Vec<&'a str>, source: Option<&str>) -> Result<()> {
-    let rest = input.trim();
-    let rest = if let Some(body) = execute_body(rest) {
-        let Some(start) = body.find('[') else {
-            return Ok(());
-        };
-        &body[start..]
-    } else {
-        rest
-    };
-    if rest.starts_with('[') {
-        for command in bracket_commands(rest, source)? {
-            if execute_body(command).is_some() {
-                split_into(command, actions, source)?;
-            } else {
-                actions.push(command);
-            }
-        }
-    } else if !rest.is_empty() {
-        actions.push(rest);
-    }
-    Ok(())
-}
-
 pub fn split(input: &str) -> Result<Vec<&str>> {
-    let mut actions = Vec::new();
-    split_into(input, &mut actions, None)?;
-    Ok(actions)
-}
-
-pub fn split_action<'a>(input: &'a str, source: &str) -> Result<Vec<&'a str>> {
-    let mut actions = Vec::new();
-    split_into(input, &mut actions, Some(source))?;
-    Ok(actions)
+    Ok(stellarmeter_runtime::action::split(input, || {}))
 }
 
 fn bang_uint(raw: &str) -> Result<u32> {

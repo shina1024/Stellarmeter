@@ -2,7 +2,7 @@ mod background;
 mod bang;
 mod check;
 mod cli;
-mod com;
+use stellarmeter_platform::com;
 mod config;
 mod debug;
 mod desktop;

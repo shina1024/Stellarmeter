@@ -23,7 +23,10 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "stellarmeter-core",
+ "stellarmeter-platform",
  "stellarmeter-policy",
+ "stellarmeter-render",
+ "stellarmeter-runtime",
  "sys-locale",
  "tempfile",
  "tiny-skia",
@@ -3077,8 +3080,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarmeter-platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "stellarmeter-policy"
 version = "0.1.0"
+
+[[package]]
+name = "stellarmeter-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "tiny-skia",
+]
+
+[[package]]
+name = "stellarmeter-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "stellarmeter-core",
+]
 
 [[package]]
 name = "strict-num"

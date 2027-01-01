@@ -22,7 +22,6 @@ pub use mouse::{MouseCaptureCommand, MouseCommandResult};
 mod network;
 mod nowplaying;
 pub(crate) use nowplaying::{MediaJob, MediaResult};
-mod pdh;
 mod perfmon;
 mod ping;
 pub use ping::{PingJob, PingResult};

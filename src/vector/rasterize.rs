@@ -64,12 +64,7 @@ impl Mesh {
     }
 }
 
-pub fn into_rgba(pixels: Pixmap) -> Result<RgbaImage> {
-    let (w, h) = (pixels.width(), pixels.height());
-    let mut image = RgbaImage::from_raw(w, h, pixels.take()).context("invalid vector surface")?;
-    raster::unpremultiply(&mut image);
-    Ok(image)
-}
+pub use stellarmeter_render::into_rgba;
 
 impl Drawing {
     pub fn paint_into(&self, pixels: &mut Pixmap, transform: Transform) {

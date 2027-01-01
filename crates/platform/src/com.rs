@@ -5,14 +5,14 @@ use windows::Win32::{
         COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize,
     },
 };
-pub(crate) struct Com(std::marker::PhantomData<*mut ()>);
+pub struct Com(std::marker::PhantomData<*mut ()>);
 
 impl Com {
-    pub(crate) fn enter() -> Result<Option<Self>> {
+    pub fn enter() -> Result<Option<Self>> {
         Self::with(COINIT_MULTITHREADED)
     }
 
-    pub(crate) fn enter_sta() -> Result<Option<Self>> {
+    pub fn enter_sta() -> Result<Option<Self>> {
         Self::with(COINIT_APARTMENTTHREADED)
     }
 

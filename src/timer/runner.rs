@@ -1,7 +1,8 @@
 use super::{List, Request, Step};
 use crate::Widget;
 use gpui::{Context, Task, Window};
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
+use stellarmeter_runtime::timer::{Event, events};
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum Key {
@@ -69,41 +70,29 @@ impl Widget {
         }
         let owner = key.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            for step in steps {
-                let (name, interval, count) = match &step {
-                    Step::Wait(delay) => {
-                        cx.background_executor().timer(*delay).await;
-                        continue;
+            for event in events(&steps) {
+                if let Event::Wait(delay) = event {
+                    cx.background_executor().timer(delay).await;
+                    continue;
+                }
+                let running = this.update_in(cx, |widget, window, cx| {
+                    if !widget.timers.owns(&owner, id) {
+                        return false;
                     }
-                    Step::Run {
-                        key,
-                        interval,
-                        count,
-                    } => (key, *interval, *count),
-                    Step::Inline(action) => (action, Duration::ZERO, 1),
-                };
-                for index in 0..count {
-                    if index > 0 {
-                        cx.background_executor().timer(interval).await;
-                    }
-                    let running = this.update_in(cx, |widget, window, cx| {
-                        if !widget.timers.owns(&owner, id) {
-                            return false;
-                        }
-                        let command = if matches!(step, Step::Inline(_)) {
-                            Some(name.clone())
-                        } else {
-                            widget
-                                .skin
-                                .measures
-                                .action_timer(&section)
-                                .and_then(|s| s.options.get(name))
-                                .cloned()
-                        };
-                        if let Some(command) = command {
-                            if input.is_some() {
-                                let result = {
-                                    let measure = |label: &crate::meter::Label,
+                    let command = match event {
+                        Event::Inline(action) => Some(action.to_owned()),
+                        Event::Lookup(name) => widget
+                            .skin
+                            .measures
+                            .action_timer(&section)
+                            .and_then(|s| s.options.get(name))
+                            .cloned(),
+                        Event::Wait(_) => unreachable!(),
+                    };
+                    if let Some(command) = command {
+                        if input.is_some() {
+                            let result = {
+                                let measure = |label: &crate::meter::Label,
                                                    text: &str,
                                                    wrap: Option<f32>,
                                                    accurate: bool|
@@ -112,29 +101,28 @@ impl Widget {
                                             window, label, text, wrap, accurate,
                                         ))
                                     };
-                                    widget.skin.execute_input_measured(
-                                        &command,
-                                        &section,
-                                        widget.clock(),
-                                        input.clone(),
-                                        Some(&measure),
-                                    )
-                                };
-                                match result {
-                                    Ok(effects) => widget.apply_effects(effects, window, cx),
-                                    Err(error) => {
-                                        eprintln!("[{section}] delayed action: {error:#}")
-                                    }
+                                widget.skin.execute_input_measured(
+                                    &command,
+                                    &section,
+                                    widget.clock(),
+                                    input.clone(),
+                                    Some(&measure),
+                                )
+                            };
+                            match result {
+                                Ok(effects) => widget.apply_effects(effects, window, cx),
+                                Err(error) => {
+                                    eprintln!("[{section}] delayed action: {error:#}")
                                 }
-                            } else {
-                                widget.run_action(&section, &command, window, cx);
                             }
+                        } else {
+                            widget.run_action(&section, &command, window, cx);
                         }
-                        widget.timers.owns(&owner, id)
-                    });
-                    if !matches!(running, Ok(true)) {
-                        return;
                     }
+                    widget.timers.owns(&owner, id)
+                });
+                if !matches!(running, Ok(true)) {
+                    return;
                 }
             }
             let _ = this.update_in(cx, |widget, _, _| {

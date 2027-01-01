@@ -1,4 +1,3 @@
-use super::pdh::{self, Query, RawItem};
 use crate::ini::Options;
 use anyhow::Result;
 use std::{
@@ -8,14 +7,12 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use stellarmeter_platform::pdh::{self, Counter, Query, RawItem};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
-    System::{
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        },
-        Performance::{PDH_HCOUNTER, PdhCollectQueryData},
+    System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
     },
 };
 
@@ -102,28 +99,17 @@ impl Snapshot {
 }
 
 struct CachedCounter {
-    query: Option<Query>,
-    counter: PDH_HCOUNTER,
+    counter: Option<Counter>,
     snapshot: Arc<Snapshot>,
     last_collect: Option<Instant>,
 }
 
 impl CachedCounter {
     fn new(category: &str, counter: &str) -> Self {
-        let mut cached = Self {
-            query: None,
-            counter: PDH_HCOUNTER::default(),
+        Self {
+            counter: open_counter(category, counter),
             snapshot: Snapshot::empty(),
             last_collect: None,
-        };
-        cached.reopen(category, counter);
-        cached
-    }
-
-    fn reopen(&mut self, category: &str, counter: &str) {
-        if let Some((query, handle)) = open_counter(category, counter) {
-            self.query = Some(query);
-            self.counter = handle;
         }
     }
 
@@ -133,29 +119,26 @@ impl CachedCounter {
             .last_collect
             .is_none_or(|last| now.duration_since(last) >= UPDATE_RATE);
         if due {
-            if self.query.is_none() {
-                self.reopen(category, counter);
+            if self.counter.is_none() {
+                self.counter = open_counter(category, counter);
             }
-            if self.query.is_some() {
-                self.collect();
-            }
+            self.collect();
             self.last_collect = Some(now);
         }
         Arc::clone(&self.snapshot)
     }
 
     fn collect(&mut self) {
-        let Some(query) = &self.query else {
+        let Some(counter) = &self.counter else {
             return;
         };
-        // SAFETY: query is an open PDH query owned by this cache entry.
-        if unsafe { PdhCollectQueryData(query.0) } != 0 {
+        if !counter.collect_query() {
             return;
         }
-        let Some(raw) = pdh::raw_array_items(self.counter) else {
+        let Some(raw) = counter.raw_array_items() else {
             return;
         };
-        let formatted = pdh::formatted_array(self.counter);
+        let formatted = counter.formatted_array();
         let has_values = formatted.is_some();
         let values = formatted
             .as_ref()
@@ -188,11 +171,11 @@ impl Cache {
     }
 }
 
-fn open_counter(category: &str, counter: &str) -> Option<(Query, PDH_HCOUNTER)> {
-    let query = pdh::open()?;
-    let handle = pdh::add_counter(query.0, category, counter, Some("*"))
-        .or_else(|| pdh::add_counter(query.0, category, counter, None))?;
-    Some((query, handle))
+fn open_counter(category: &str, counter: &str) -> Option<Counter> {
+    let query = Query::open()?;
+    query
+        .add_counter(category, counter, Some("*"))
+        .or_else(|| query.add_counter(category, counter, None))
 }
 
 fn match_values(raw: &[RawItem], formatted: &[(String, f64, u32)]) -> Vec<f64> {

@@ -1,7 +1,6 @@
-use super::pdh::{self, Query};
 use crate::ini::Options;
 use anyhow::Result;
-use windows::Win32::System::Performance::{PDH_HCOUNTER, PdhCollectQueryData};
+use stellarmeter_platform::pdh::{Counter, Query};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Config {
@@ -13,9 +12,7 @@ struct Config {
 
 pub struct PerfMon {
     config: Config,
-    query: Option<Query>,
-    counter: PDH_HCOUNTER,
-    first_instance: bool,
+    counter: Option<(Counter, bool)>,
     old_value: u64,
     first_time: bool,
 }
@@ -37,30 +34,20 @@ impl PerfMon {
                 .to_owned(),
             difference: bool_option(opts, "perfmondifference", true),
         };
-        let (query, counter, first_instance) =
-            match open(&config.object, &config.counter, &config.instance) {
-                Some((query, counter, first_instance)) => (Some(query), counter, first_instance),
-                None => (None, PDH_HCOUNTER::default(), false),
-            };
+        let counter = open(&config.object, &config.counter, &config.instance);
         Ok(Self {
             config,
-            query,
             counter,
-            first_instance,
             old_value: 0,
             first_time: true,
         })
     }
 
     pub fn read(&mut self) -> Result<(f64, f64)> {
-        let value = if let Some(query) = &self.query {
-            // SAFETY: query is an open PDH query owned by this measure.
-            let collected = unsafe { PdhCollectQueryData(query.0) } == 0;
-            if collected {
-                pdh::raw_value(self.counter, self.first_instance).unwrap_or(0)
-            } else {
-                0
-            }
+        let value = if let Some((counter, first_instance)) = &self.counter
+            && counter.collect_query()
+        {
+            counter.raw_value(*first_instance).unwrap_or(0)
         } else {
             0
         };
@@ -68,10 +55,8 @@ impl PerfMon {
     }
 
     pub fn inherit(&mut self, previous: &mut Self) {
-        if self.config == previous.config && previous.query.is_some() {
-            std::mem::swap(&mut self.query, &mut previous.query);
-            self.counter = previous.counter;
-            self.first_instance = previous.first_instance;
+        if self.config == previous.config && previous.counter.is_some() {
+            std::mem::swap(&mut self.counter, &mut previous.counter);
             self.old_value = previous.old_value;
             self.first_time = previous.first_time;
         }
@@ -97,21 +82,20 @@ fn bool_option(opts: &Options, key: &str, default: bool) -> bool {
     crate::section::enabled_or(opts, key, default)
 }
 
-fn open(object: &str, counter: &str, instance: &str) -> Option<(Query, PDH_HCOUNTER, bool)> {
+fn open(object: &str, counter: &str, instance: &str) -> Option<(Counter, bool)> {
     if object.is_empty() || counter.is_empty() {
         return None;
     }
-    let query = pdh::open()?;
+    let query = Query::open()?;
     if instance.is_empty() {
-        if let Some(counter) = pdh::add_english_counter(query.0, object, counter, None) {
-            return Some((query, counter, false));
+        if let Some(counter) = query.add_english_counter(object, counter, None) {
+            return Some((counter, false));
         }
-        if let Some(counter) = pdh::add_english_counter(query.0, object, counter, Some("*")) {
-            return Some((query, counter, true));
+        if let Some(counter) = query.add_english_counter(object, counter, Some("*")) {
+            return Some((counter, true));
         }
-    } else if let Some(counter) = pdh::add_english_counter(query.0, object, counter, Some(instance))
-    {
-        return Some((query, counter, false));
+    } else if let Some(counter) = query.add_english_counter(object, counter, Some(instance)) {
+        return Some((counter, false));
     }
     None
 }
@@ -124,7 +108,7 @@ mod tests {
     fn perfmon_defaults_to_difference_and_handles_empty_options() -> Result<()> {
         let mut perfmon = PerfMon::parse(&Options::new())?;
         assert!(perfmon.config.difference);
-        assert!(perfmon.query.is_none());
+        assert!(perfmon.counter.is_none());
         assert_eq!(perfmon.read()?, (0., 1.));
         assert_eq!(perfmon.read()?, (0., 1.));
 
@@ -135,7 +119,7 @@ mod tests {
         ]);
         let perfmon = PerfMon::parse(&opts)?;
         assert!(!perfmon.config.difference);
-        assert!(perfmon.query.is_some());
+        assert!(perfmon.counter.is_some());
         Ok(())
     }
 
@@ -148,9 +132,7 @@ mod tests {
                 instance: String::new(),
                 difference: true,
             },
-            query: None,
-            counter: PDH_HCOUNTER::default(),
-            first_instance: false,
+            counter: None,
             old_value: 0,
             first_time: true,
         };
@@ -177,7 +159,7 @@ mod tests {
             ("perfmoncounter".into(), "% Processor Time".into()),
         ]);
         let mut processor = PerfMon::parse(&opts)?;
-        assert!(processor.first_instance);
+        assert!(matches!(processor.counter, Some((_, true))));
         assert_eq!(processor.read()?, (0., 1.));
         let (delta, _) = processor.read()?;
         assert!(delta >= 0.);
