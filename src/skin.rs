@@ -1,7 +1,6 @@
 mod containment;
 mod context;
 mod layout;
-mod schedule;
 use crate::{
     ini::{Ini, Options},
     layer::Layer,
@@ -12,33 +11,13 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub use context::ContextEntry;
-use schedule::Schedule;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use stellarmeter_core::schedule::Schedule;
+pub use stellarmeter_core::schedule::{Visibility, VisibilityChange};
 use stellarmeter_policy::Permissions;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Visibility {
-    #[default]
-    Unknown,
-    Visible,
-    Occluded,
-    Hidden,
-}
-
-impl Visibility {
-    pub fn visible(self) -> bool {
-        !matches!(self, Self::Occluded | Self::Hidden)
-    }
-}
-
-pub struct VisibilityChange {
-    pub action: bool,
-    pub resume: bool,
-    pub shown: bool,
-}
 
 pub struct Skin {
     pub initialized: bool,
@@ -269,10 +248,10 @@ impl Skin {
     }
 
     pub(crate) fn advance_skipped(&mut self) {
-        if self.schedule.skipped_updates == 0 {
+        let skipped = self.schedule.take_skipped_updates();
+        if skipped == 0 {
             return;
         }
-        let skipped = std::mem::take(&mut self.schedule.skipped_updates);
         for section in self
             .layers
             .iter_mut()

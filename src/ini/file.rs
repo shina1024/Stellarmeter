@@ -1,27 +1,12 @@
 use super::{Ini, Options};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
 
-pub(super) struct Section {
-    pub name: String,
-    pub spelling: String,
-    entries: Vec<(String, String)>,
-}
-
-impl Section {
-    pub fn into_options(self) -> (String, Options) {
-        let values = self
-            .entries
-            .into_iter()
-            .filter(|(key, _)| !key.starts_with("@include"))
-            .collect();
-        (self.name, values)
-    }
-}
+pub(super) use stellarmeter_core::ini::Section;
+pub(crate) use stellarmeter_core::ini::{header, trim};
 
 fn legacy(bytes: &[u8], page: u32) -> Result<String> {
     use windows::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
@@ -68,63 +53,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<String> {
     }
 }
 
-pub(crate) fn trim(value: &str) -> &str {
-    value.trim_matches(|c| c <= ' ')
-}
-
-pub(crate) fn header(line: &str) -> Option<&str> {
-    let rest = trim(line).strip_prefix('[')?;
-    Some(trim(rest.split_once(']').map_or(rest, |(name, _)| name)))
-}
-
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Section>> {
-    let source = decode(bytes)?;
-    let mut sections = Vec::new();
-    let mut seen = HashSet::new();
-    let mut keys = HashSet::new();
-    let mut reading = false;
-    for line in source.split(['\r', '\n']) {
-        let line = trim(line);
-        if line.is_empty() || line.starts_with(';') {
-            continue;
-        }
-        if let Some(header) = header(line) {
-            let name = header.to_ascii_lowercase();
-            reading = !name.is_empty() && seen.insert(name.clone());
-            keys.clear();
-            if reading {
-                sections.push(Section {
-                    name,
-                    spelling: header.into(),
-                    entries: Vec::new(),
-                });
-            }
-            continue;
-        }
-        if !reading {
-            continue;
-        }
-        let (Some(section), Some((key, value))) = (sections.last_mut(), line.split_once('='))
-        else {
-            continue;
-        };
-        let key = trim(key).to_ascii_lowercase();
-        if key.is_empty() || !keys.insert(key.clone()) {
-            continue;
-        }
-        let value = trim(value);
-        let value = if key == "substitute" {
-            value
-        } else {
-            value
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| value.strip_prefix('\'')?.strip_suffix('\''))
-                .unwrap_or(value)
-        };
-        section.entries.push((key, value.to_owned()));
-    }
-    Ok(sections)
+    Ok(stellarmeter_core::ini::parse(&decode(bytes)?))
 }
 
 impl Ini {

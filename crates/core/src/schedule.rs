@@ -1,6 +1,26 @@
-use super::{Visibility, VisibilityChange};
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    Unknown,
+    Visible,
+    Occluded,
+    Hidden,
+}
+
+impl Visibility {
+    pub fn visible(self) -> bool {
+        !matches!(self, Self::Occluded | Self::Hidden)
+    }
+}
+
+pub struct VisibilityChange {
+    pub action: bool,
+    pub resume: bool,
+    pub shown: bool,
+}
 
 #[derive(Default)]
 pub struct Schedule {
@@ -8,12 +28,12 @@ pub struct Schedule {
     pub invisible_update: Option<Duration>,
     pub visibility: Visibility,
     pub force_visible: bool,
-    pub(super) skipped_updates: u64,
+    skipped_updates: u64,
     last_update: Option<Instant>,
 }
 
 impl Schedule {
-    pub(super) fn parse(raw: &str) -> Result<Self> {
+    pub fn parse(raw: &str) -> Result<Self> {
         let (interval, invisible_update) = parse_update(raw)?;
         Ok(Self {
             interval,
@@ -22,7 +42,7 @@ impl Schedule {
         })
     }
 
-    pub(super) fn due(&mut self, now: Instant) -> bool {
+    pub fn due(&mut self, now: Instant) -> bool {
         if !self.force_visible
             && let Some(invisible) = self.invisible_update
             && !self.visibility.visible()
@@ -39,6 +59,10 @@ impl Schedule {
         }
 
         true
+    }
+
+    pub fn take_skipped_updates(&mut self) -> u64 {
+        std::mem::take(&mut self.skipped_updates)
     }
 
     pub fn set_visibility(&mut self, visibility: Visibility) -> VisibilityChange {
@@ -101,4 +125,25 @@ fn parse_update(raw: &str) -> Result<(Option<Duration>, Option<Duration>)> {
         })
         .transpose()?;
     Ok((update, invisible))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_ticks_resume_once_and_keep_the_visible_interval() -> Result<()> {
+        let mut schedule = Schedule::parse("(10 * 2) | Invisible 100")?;
+        let start = Instant::now();
+        assert_eq!(schedule.interval, Some(Duration::from_millis(20)));
+        assert!(schedule.due(start));
+        schedule.set_visibility(Visibility::Hidden);
+        assert!(!schedule.due(start + Duration::from_millis(99)));
+        assert!(schedule.due(start + Duration::from_millis(100)));
+        let change = schedule.set_visibility(Visibility::Visible);
+        assert!(change.action && change.resume && change.shown);
+        assert_eq!(schedule.take_skipped_updates(), 1);
+        assert_eq!(schedule.take_skipped_updates(), 0);
+        Ok(())
+    }
 }

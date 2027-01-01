@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 #[cfg(test)]
 pub use reference::expand;
 pub use reference::{CustomResolver, expand_custom_in, expand_in, expand_input_with};
-use std::path::PathBuf;
+pub use stellarmeter_core::section::{Schedule, Target, group_matches};
 
 pub struct Section {
     pub name: String,
@@ -51,7 +51,7 @@ impl Section {
             .is_some_and(|s| s == "0");
         Ok(Self {
             name: name.into(),
-            schedule: Schedule::parse_with_default(&options, default_divider)?,
+            schedule: Schedule::new(section_divider(&options, default_divider)),
             options,
             default_divider,
             dirty: pending_matrix,
@@ -81,13 +81,8 @@ impl Section {
             return Ok(None);
         }
         let parsed = parse(&options).with_context(|| format!("[{}]", self.name))?;
-        let mut schedule = Schedule::parse_with_default(&options, self.default_divider)?;
-        if schedule.divider == self.schedule.divider {
-            schedule.remaining = self.schedule.remaining;
-        } else {
-            schedule.force_ready();
-        }
-        self.schedule = schedule;
+        self.schedule
+            .set_divider(section_divider(&options, self.default_divider));
         self.options = options;
         self.dirty = false;
         Ok(Some(parsed))
@@ -134,108 +129,9 @@ impl Section {
     }
 }
 
-pub fn group_matches(groups: &str, selector: &str) -> bool {
-    let members = groups.split('|').map(str::trim).collect::<Vec<_>>();
-    let selector = selector.trim();
-    let mut mode = None;
-    let mut matches = false;
-    let mut first = true;
-    let mut start = 0;
-    for (index, delimiter) in selector
-        .char_indices()
-        .chain(std::iter::once((selector.len(), '\0')))
-    {
-        if delimiter != '&' && delimiter != '|' && delimiter != '\0' {
-            continue;
-        }
-        if delimiter != '\0' {
-            if mode.is_some_and(|mode| mode != delimiter) {
-                return false;
-            }
-            mode = Some(delimiter);
-        }
-        let token = selector[start..index].trim();
-        let belongs = !token.is_empty()
-            && members
-                .iter()
-                .any(|member| member.eq_ignore_ascii_case(token));
-        if first {
-            matches = belongs;
-            first = false;
-        } else {
-            matches = if mode == Some('&') {
-                matches && belongs
-            } else {
-                matches || belongs
-            };
-        }
-        if delimiter == '\0' {
-            return matches;
-        }
-        start = index + delimiter.len_utf8();
-    }
-    false
-}
-
-#[derive(Clone)]
-pub enum Target {
-    All,
-    Name(String),
-    Group(String),
-    Path(PathBuf),
-}
-
-pub struct Schedule {
-    divider: i32,
-    remaining: Option<u32>,
-}
-
-impl Schedule {
-    pub fn parse_with_default(opts: &Options, default_divider: i32) -> Result<Self> {
-        let divider = opts
-            .get("updatedivider")
-            .map_or(default_divider, |v| update_divider(v, default_divider));
-        Ok(Self {
-            divider,
-            remaining: Some(0),
-        })
-    }
-
-    fn reset(&mut self) {
-        self.remaining = u32::try_from(self.divider).ok().map(|n| n - 1);
-    }
-
-    pub fn ready(&self) -> bool {
-        self.remaining == Some(0)
-    }
-
-    pub fn force_ready(&mut self) {
-        if self.remaining.is_some() {
-            self.remaining = Some(0);
-        }
-    }
-
-    pub fn due(&mut self) -> bool {
-        match self.remaining {
-            None => false,
-            Some(0) => {
-                self.reset();
-                true
-            }
-            Some(n) => {
-                self.remaining = Some(n - 1);
-                false
-            }
-        }
-    }
-
-    pub fn advance(&mut self, skipped: u64) {
-        if self.divider > 0
-            && let Some(remaining) = self.remaining
-        {
-            self.remaining = Some(u64::from(remaining).saturating_sub(skipped) as u32);
-        }
-    }
+pub(crate) fn section_divider(opts: &Options, default: i32) -> i32 {
+    opts.get("updatedivider")
+        .map_or(default, |value| update_divider(value, default))
 }
 
 fn update_divider(raw: &str, default: i32) -> i32 {
@@ -369,21 +265,8 @@ pub(crate) fn resolve_with_custom(
 
 #[cfg(test)]
 mod tests {
-    use super::{Schedule, enabled_or, group_matches, update_divider};
+    use super::{Schedule, enabled_or, section_divider, update_divider};
     use crate::ini::Options;
-
-    #[test]
-    fn group_selectors_support_any_and_all_membership() {
-        assert!(group_matches("First|Second", "second"));
-        assert!(group_matches("First|Second", "First | Third"));
-        assert!(!group_matches("First|Second", "First&Third"));
-        assert!(group_matches("First|Second|Third", "First & third"));
-        assert!(!group_matches("First|Second|Third", "First|Second&Third"));
-        assert!(!group_matches("First|Second", "First&&Second"));
-        assert!(group_matches("First|Second", "First|"));
-        assert!(!group_matches("", "First"));
-        assert!(!group_matches("First", ""));
-    }
 
     #[test]
     fn update_divider_fallbacks_match_rainmeter_read_int() -> anyhow::Result<()> {
@@ -392,11 +275,11 @@ mod tests {
         assert_eq!(update_divider("2.9", 3), 2);
         assert_eq!(update_divider("0", 3), 1);
         assert_eq!(update_divider("-1", 3), -1);
-        let schedule = Schedule::parse_with_default(
+        let schedule = Schedule::new(section_divider(
             &Options::from([("updatedivider".into(), "2147483648".into())]),
             4,
-        )?;
-        assert_eq!(schedule.divider, 4);
+        ));
+        assert_eq!(schedule.divider(), 4);
         Ok(())
     }
 

@@ -124,43 +124,34 @@ impl Parser<'_> {
     }
 
     fn literal(&mut self) -> Result<f64> {
-        let text = wide(self.rest);
-        let start = text.as_ptr();
-        let mut end: *const u16 = std::ptr::null();
-        let (value, consumed) = if self.rest.starts_with("0x") {
-            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
-            let value = unsafe { wcstoll(start, &mut end, 16) };
-            (value as f64, unsafe { end.offset_from(start) } as usize)
-        } else if self.rest.starts_with("0o") {
-            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
-            let value = unsafe { wcstoll(start.add(2), &mut end, 8) };
-            (
-                value as f64,
-                2 + unsafe { end.offset_from(start.add(2)) } as usize,
-            )
-        } else if self.rest.starts_with("0b") {
-            // SAFETY: text is NUL-terminated; wcstoll stops inside it and sets end.
-            let value = unsafe { wcstoll(start.add(2), &mut end, 2) };
-            (
-                value as f64,
-                2 + unsafe { end.offset_from(start.add(2)) } as usize,
-            )
-        } else {
-            // SAFETY: text is NUL-terminated; wcstod stops inside it and sets end.
-            let value = unsafe { wcstod(start, &mut end) };
-            (value, unsafe { end.offset_from(start) } as usize)
+        use std::ffi::{CString, c_char};
+        unsafe extern "C" {
+            fn strtod(s: *const c_char, end: *mut *mut c_char) -> f64;
+            fn strtoll(s: *const c_char, end: *mut *mut c_char, base: i32) -> i64;
+        }
+
+        let (prefix, radix) = match self.rest.as_bytes() {
+            [b'0', b'x', ..] => (0, 16),
+            [b'0', b'o', ..] => (2, 8),
+            [b'0', b'b', ..] => (2, 2),
+            _ => (0, 0),
         };
-        ensure!(consumed > 0, "invalid numeric literal");
-        self.rest = &self.rest[consumed..];
+        let digits = &self.rest[prefix..];
+        let limit = digits.find(|c: char| !c.is_ascii()).unwrap_or(digits.len());
+        let text = CString::new(&digits[..limit])?;
+        let start = text.as_ptr();
+        let mut end = std::ptr::null_mut();
+        // SAFETY: both conversions read a NUL-terminated ASCII buffer and return an end pointer into it.
+        let (value, consumed) = unsafe {
+            let value = if radix == 0 {
+                strtod(start, &mut end)
+            } else {
+                strtoll(start, &mut end, radix) as f64
+            };
+            (value, end.offset_from(start) as usize)
+        };
+        ensure!(prefix + consumed > 0, "invalid numeric literal");
+        self.rest = &digits[consumed..];
         Ok(value)
     }
-}
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-unsafe extern "C" {
-    fn wcstod(s: *const u16, end: *mut *const u16) -> f64;
-    fn wcstoll(s: *const u16, end: *mut *const u16, base: i32) -> i64;
 }

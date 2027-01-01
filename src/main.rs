@@ -11,7 +11,6 @@ mod editor;
 mod effect;
 mod fetch;
 mod fonts;
-mod formula;
 mod gamemode;
 mod host;
 mod ini;
@@ -25,7 +24,6 @@ mod measure;
 mod meter;
 mod metrics;
 mod mouse_actions;
-mod pattern;
 mod persist;
 mod placement;
 mod raster;
@@ -46,6 +44,7 @@ use chrono::{Local, Locale};
 use gpui::{Context, *};
 use skin::Skin;
 use std::{path::PathBuf, rc::Rc};
+use stellarmeter_core::{formula, pattern};
 
 struct Widget {
     skin: Skin,

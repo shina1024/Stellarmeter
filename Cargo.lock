@@ -18,12 +18,11 @@ dependencies = [
  "lofty",
  "lyon",
  "mlua",
- "pcre2",
- "pcre2-sys",
  "raw-window-handle",
  "resvg 0.51.0",
  "roxmltree",
  "serde_json",
+ "stellarmeter-core",
  "stellarmeter-policy",
  "sys-locale",
  "tempfile",
@@ -3067,6 +3066,15 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stellarmeter-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pcre2",
+ "pcre2-sys",
+]
 
 [[package]]
 name = "stellarmeter-policy"

@@ -10,65 +10,7 @@ use std::{
     path::{Component, Path, PathBuf, Prefix},
 };
 
-pub type Options = HashMap<String, String>;
-
-const RAINMETER_VERSION: [u32; 4] = [5, 0, 3, 5430];
-
-fn app_version_parts(raw: &str) -> Option<Vec<u32>> {
-    if raw.is_empty()
-        || !raw
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-    {
-        return None;
-    }
-    Some(
-        raw.split('.')
-            .map(|part| part.parse::<u32>().unwrap_or(0))
-            .collect(),
-    )
-}
-
-fn app_version_string(raw: &str) -> String {
-    if raw.contains('.') {
-        return raw.to_owned();
-    }
-    let packed = if raw.starts_with('(') && raw.ends_with(')') {
-        crate::formula::number(raw)
-            .ok()
-            .filter(|value| *value >= 0. && *value <= f64::from(u32::MAX))
-            .map_or(0, |value| value as u32)
-    } else {
-        let digits: String = raw
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .map(char::from)
-            .collect();
-        digits.parse::<u32>().unwrap_or(0)
-    };
-    if packed % 1000 != 0 {
-        format!(
-            "{}.{}.{}",
-            packed / 1_000_000,
-            (packed / 1_000) % 1_000,
-            packed % 1_000
-        )
-    } else {
-        format!("{}.{}", packed / 1_000_000, (packed / 1_000) % 1_000)
-    }
-}
-
-fn version_is_newer(required: &[u32], supported: &[u32]) -> bool {
-    let len = required.len().max(supported.len());
-    for index in 0..len {
-        let left = required.get(index).copied().unwrap_or(0);
-        let right = supported.get(index).copied().unwrap_or(0);
-        if left != right {
-            return left > right;
-        }
-    }
-    false
-}
+pub use stellarmeter_core::ini::Options;
 
 fn folder(path: &Path) -> String {
     format!(
@@ -288,12 +230,7 @@ impl Ini {
             .and_then(|s| s.get("appversion"))
         {
             let raw = self.expand(raw, "rainmeter")?;
-            let raw = app_version_string(raw.trim());
-            if let Some(required) = app_version_parts(&raw)
-                && version_is_newer(&required, &RAINMETER_VERSION)
-            {
-                bail!("AppVersion {raw} requires a newer Rainmeter version");
-            }
+            stellarmeter_core::ini::check_app_version(&raw)?;
         }
         Ok(())
     }

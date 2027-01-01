@@ -198,7 +198,7 @@ pub fn number_prefix(value: &str, mut lookup: impl FnMut(&str) -> Result<f64>) -
     Formula::parse(&value[..end])?.eval(&mut lookup)
 }
 
-pub(crate) fn truncate_i64(value: f64) -> i64 {
+pub fn truncate_i64(value: f64) -> i64 {
     if value.is_finite() && value < 9_223_372_036_854_775_808. {
         value as i64
     } else {
@@ -216,6 +216,20 @@ pub fn format_result(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_offsets_keep_unicode_references_intact() -> Result<()> {
+        let formula = Formula::parse("1.5e2 + 0x10 + 0o10 + 0b10 + 温度")?;
+        assert_eq!(
+            formula.eval(&mut |name| {
+                assert_eq!(name, "温度");
+                Ok(5.)
+            })?,
+            181.
+        );
+        assert!(Formula::parse("1温度").is_err());
+        Ok(())
+    }
 
     #[test]
     fn rainmeter_operators_and_precedence() -> Result<()> {
